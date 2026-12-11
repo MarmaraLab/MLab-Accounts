@@ -1,0 +1,116 @@
+# MLab Accounts
+
+A central authentication and identity service for a school's students (and probably
+staff), plus the projects that sign in through it. The project is open source and
+self-hosted, and any Linux machine should be able to run it with very little setup.
+
+Planned systems that will depend on it:
+- a custom lab PC login with revert-to-boot
+- PC management
+- personal file storage
+- screen monitoring
+- school Wi-Fi via 802.1X/RADIUS, replacing the school's MAC whitelisting, if the school agrees
+- an offline classroom unlock: a teacher-issued, time-limited code that opens lab PCs when the
+  network or DC is unreachable
+
+These systems need more than web login (OIDC), so PC-login and RADIUS support are design
+requirements. Students use the web apps both **inside and outside the school**, so the web side
+needs a public entry point. The school network can't be relied on for inbound access.
+
+## Status
+
+**Design phase. There is no code yet.** We are deciding these, in order:
+
+1. **Student identity model**: proposed in ADR 0001 (never-reused `{yy}-{number}` usernames,
+   class as yearly group membership, no email, word-based slips that must be changed).
+2. **Auth backend**: proposed is Samba AD (Windows domain + SMB home drives) plus Authelia
+   (web OIDC) plus our own school registry (ADR 0002). Validated end to end with a Windows 11 Pro
+   laptop in `spikes/samba-ad-trial/`.
+3. **Deployment and network access**: proposed in ADR 0003 (on-site server, AD realm `ad.<domain>`,
+   public web entry via Cloudflare Tunnel pending school approval and a port 7844 test).
+
+Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
+
+## Repository layout
+
+This folder is a monorepo: the core auth service plus the systems that connect to it.
+
+| Path               | Purpose                                                              |
+| ------------------ | -------------------------------------------------------------------- |
+| `docs/decisions/`  | ADRs, numbered, one decision per file. Format is in its README.       |
+| `spikes/`          | Throwaway experiments that inform ADRs. They're not production code; keep each one's findings in its README. |
+| `auth/` (planned)  | The core identity/auth service. The name isn't final.                 |
+| `apps/<name>/` (planned) | Each system that authenticates against the core. Each has its own README, plus its own `CLAUDE.md` when it has its own rules. |
+| `deploy/` (planned) | Compose files, bootstrap script, ops notes.                          |
+
+Create a planned directory only when there's something to put in it.
+
+## Hard constraints
+
+- **Portable, one-step setup.** A fresh Linux machine goes from nothing to running with one
+  bootstrap script and one `.env` file. The host will change (a Vultr test VPS now, a
+  self-hosted machine later), so nothing may depend on a specific host, IP, cloud vendor or
+  hosted service. Moving hosts means: restore the data backup, copy `.env`, run bootstrap.
+- **Small footprint.** The whole auth stack should use about 1 GB of RAM or less. The final
+  self-hosted machine has 6 GB, but other services share it. The Vultr test VPS has 1 vCPU and
+  1 GB, and can be upgraded to 2–3 GB at extra cost. Heavy components need an explicit
+  justification in an ADR.
+- **Open source.** No secrets, real hostnames or IPs, or student data in git. All config comes
+  from environment variables, each documented in `.env.example`.
+- **Students are (probably) minors.** Treat everything as personal data under KVKK/GDPR-style
+  rules. Store only the fields a feature needs. No national ID numbers (TC Kimlik No), no
+  birthdates unless a feature truly requires them. Data stays on infrastructure we control.
+- **Passwords** live only in Samba AD (ADR 0002). Our code never stores or logs them. A
+  plaintext password exists only at the moment an initial one is generated for a slip. Never
+  derive passwords from a student's number, name or birthdate.
+
+## Student data: known pitfalls
+
+For each student the source data is a **student number, full name and class** (e.g. `10-B`).
+Design around these:
+
+- **Class changes every school year.** Store it as an enrollment (student, class, year), not
+  as part of the identity. Never put it in a username or key.
+- **School numbers are (most probably) reused**, and most accounts churn yearly. Usernames are
+  therefore `{yy}-{number}` and never reissued (ADR 0001): Authelia keys OIDC `sub` by username.
+  The plain number lives in `employeeID`. Nothing keys on the number or the name.
+- **Turkish names.** They contain `ç ğ ı İ ö ş ü`, can change, and can collide. Case
+  conversions must be locale-aware (`tr`): plain `toLowerCase()`/`upper()` gets `I/ı` and
+  `İ/i` wrong. Where ASCII is required, transliterate explicitly:
+  `ç→c ğ→g ı→i İ→i ö→o ş→s ü→u`.
+- **Imports come from spreadsheets** (probably e-Okul exports). Expect messy whitespace and
+  casing, combined name fields, and duplicate rows.
+
+## Working rules
+
+- Real student data never goes in the repo. Keep it under `data/`, which is gitignored. Tests,
+  fixtures and examples use synthetic data (made-up names and numbers).
+- Secrets live in `.env` (gitignored). Every variable is listed in `.env.example` with a comment.
+- Use proven libraries or products for protocol and crypto work (OIDC/OAuth2, token signing,
+  password hashing). Don't hand-roll these.
+- Check the existing ADRs before proposing a change in their area. To reverse one, write a new
+  ADR that supersedes it; don't edit the old one.
+- Deployment targets (server addresses, SSH users) are private and kept in `CLAUDE.local.md`
+  (gitignored, absent on most machines). Don't change anything on a server without the user's
+  go-ahead.
+
+## Open questions for the user
+
+- School context: grade range, number of students, and are students minors?
+- Does the school already give students Google Workspace or Microsoft 365 accounts?
+- Who else needs accounts (teachers, admins, parents), and with which roles?
+- Leaver grace period before files and accounts are deleted (30 days suggested).
+- Will the school (data controller) approve Cloudflare as a processor? See ADR 0003.
+
+Known facts:
+- Lab PCs run Windows 11 Pro, with a few exceptions, and are **on Wi-Fi**, not wired. Logons depend on
+  the school Wi-Fi, which makes the offline classroom unlock important.
+- License: **AGPL-3.0** (`LICENSE`).
+- The production server will be on-site at the school.
+- Personal files are opened directly from the PCs as a drive.
+- School numbers are most probably reused; usernames are `{yy}-{number}` (ADR 0001, format
+  confirmed).
+- Wi-Fi (802.1X) is a later phase: the user doesn't administer the school network yet.
+- The user owns a domain with DNS on Cloudflare (name in `CLAUDE.local.md`). The plan is to make
+  the AD realm a subdomain of it, and to issue public web names with Let's Encrypt via the DNS-01
+  challenge.

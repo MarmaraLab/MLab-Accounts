@@ -1,0 +1,131 @@
+# Samba AD + Authelia trial
+
+Spike for ADR 0002 after lab PCs (Windows 11 Pro) and personal network drives came into scope.
+The Samba AD DC is built from Ubuntu 26.04 LTS packages (Samba 4.23.6). Authelia is 4.39.28. Each
+is capped at 1 CPU. All services use host networking, so LAN clients reach the DC at `DC_IP`
+the way they would reach a natively installed DC.
+
+```sh
+./setup.sh                                  # .env + secrets/ (gitignored): passwords, trial CA, DC cert, OIDC key
+docker compose up -d --build --wait
+docker compose run --rm -v "$OUT":/out tester python /work/trial.py provision "$ADMIN_PW" /out/ad-slips.csv
+./homes.sh "$OUT/ad-slips.csv"              # H: folders + SMB tests as a student
+./quotas.sh 1g 1409=100m                    # per-student quotas: default, then overrides
+```
+
+The DC container is **privileged** (trial only). It loop-mounts a `HOMES_IMG_SIZE` (default
+2G) XFS image from the `samba-homes` volume at `/srv/users`, standing in for a real home-folder
+partition.
+
+The domain is `AD.MLAB.TEST` (NetBIOS `MLAB`); the DC is `dc1.ad.mlab.test`. Students come from
+`../idp-trial/fixtures/students.csv`.
+
+## Results (2026-12-11)
+
+| Check | Result |
+| --- | --- |
+| Registry creates 30 students over LDAPS | **0.8 s**, no failures. Slip password, "must change at next logon", `employeeID`, `department`, `H:` home drive and class group all set in one LDAP add. |
+| Slip format `kalem-deniz-47` vs AD default complexity | Accepted (lowercase + digit + symbol is 3 of the 4 categories) |
+| Bare student number as username (`1409`) | OK |
+| Turkish names | `displayName "Ayşe Nur Yılmaz"` round-trips |
+| Per-student `H:` folders with private ACLs | 30 folders in 9.6 s (done over SMB, as the registry would) |
+| First use of slip password over SMB | `NT_STATUS_PASSWORD_MUST_CHANGE` |
+| Password change, then own folder | Write and list OK |
+| Another student's folder / listing the share root | `ACCESS_DENIED` / `ACCESS_DENIED` |
+| Web app login via Authelia (OIDC code + PKCE) | Works. Plain claims: `name`, `preferred_username "1409"`, `groups ["class-9-A"]`, `student_number "1409"`, `class "9-A"`. No decode helper needed. |
+| 28 simultaneous logins via Authelia | **0.96 s** in total |
+| RAM after tests | DC ~227 MiB, Authelia ~80 MiB (**~307 MiB** in total) |
+| Windows 11 Pro domain join | **Joined** (`Add-Computer`, computer account created) |
+| Windows logon as student `MLAB\663` with the slip password | Forced to change it at the logon screen. The change went to the DC over Kerberos `kpasswd`. |
+| `H:` drive at Windows logon | Mapped automatically (SMB 3.1.1, signed). A file saved in Explorer arrived in `/srv/users/663`, owned by `MLAB\663`. |
+| Group Policy | Computer boot policy and user logon policy (1 s) processed against the DC |
+| RAM after the Windows logon | DC ~244 MiB, Authelia ~46 MiB |
+
+## Problems found and fixed
+
+- **Samba's auto-generated TLS cert has a negative serial**, which Go clients (Authelia) reject.
+  Fix: issue the DC a proper certificate from a CA (`setup.sh` makes a trial CA). Production needs
+  this anyway.
+- **IPv6 broke the domain join.** Windows asked the router's IPv6 DNS server first, got
+  "name does not exist" for the AD zone, and gave up. The DC had also published an IPv6 (AAAA)
+  record that the host firewall didn't allow. Fixes: bind the DC to its IPv4 address only, and
+  make AD-zone lookups go to the DC. In the trial that's a Windows NRPT rule for `ad.mlab.test`;
+  at school it should be the DC as the DNS server for both IPv4 and IPv6, or the same NRPT rule
+  in the image. **Lab PC DNS must be designed with IPv6 in mind.**
+- `docker compose exec` swallows a shell loop's stdin. Use `</dev/null`.
+- Python's `csv` writes CRLF by default. It broke password parsing here, as it did class
+  matching in the earlier trial.
+
+## Windows-side behaviour to expect
+
+- After the join, the sign-in screen defaults to the domain. Local accounts need `.\name`, and
+  `MLAB/663` (forward slash) fails with "network path not found".
+- PIN / Windows Hello sign-in is off by default on domain-joined PCs.
+- The network switches to the **DomainAuthenticated** firewall profile. Inbound rules created for
+  Private/Public (e.g. OpenSSH) stop applying, so management tools must allow the Domain profile.
+- PCs register their own DNS names in the AD zone only if the DC is their DNS server. That is
+  needed for tools that find PCs by name (screen monitoring, management).
+
+## Group Policy from the command line (tested 2026-12-11)
+
+The policy is kept as code in `gpo/lab-pc-signin.json` and applied with `samba-tool` alone, with
+no Windows admin tools:
+
+```sh
+samba-tool ou create "OU=LabPCs,OU=MLab"
+samba-tool computer move <PC-NAME> "OU=LabPCs,OU=MLab,DC=ad,DC=mlab,DC=test"
+samba-tool gpo create "MLab Lab PC sign-in"        # prints the GPO GUID
+samba-tool gpo load <GUID> < gpo/lab-pc-signin.json
+samba-tool gpo setlink "OU=LabPCs,OU=MLab,DC=ad,DC=mlab,DC=test" <GUID>
+```
+
+After `gpupdate`, the laptop listed "MLab Lab PC sign-in" among its applied GPOs, its DN was in
+`OU=LabPCs`, and both registry values were set. `samba-tool gpo` needs the DC to resolve through
+its own DNS (`nameserver 127.0.0.1`); the entrypoint now does that.
+
+## Per-student quotas (tested 2026-12-11)
+
+Home folders sit on their own XFS filesystem mounted with `prjquota`. `quotas.sh` makes each
+student folder an XFS project numbered by the user's RID, and sets a hard block limit: 1 GB by
+default, 100 MB for 1409.
+
+| Check | Result |
+| --- | --- |
+| Apply quotas to 30 folders | 0.3 s, 30 distinct project IDs; files inherit their folder's ID |
+| `df` on a student folder | the student's limit (`100M` / `1.0G`), not the 2 GB filesystem |
+| What SMB reports to clients | `102400 blocks of size 1024` for 1409, i.e. 100 MB. No `dfree command` needed: Samba's statvfs on the folder returns the project limit |
+| Windows 11 maps `\\dc1.ad.mlab.test\users\1409` | Shows **100.0 MB total**. This is exactly what 1409's `H:` shows |
+| smbclient uploads 150 MB as 1409 | `NT_STATUS_DISK_FULL` at 97 MB. smbd was fine; smbclient dropped its own connection |
+| Windows writes 120 MB with flush to server | Stops at 99 MB: "There is not enough space on the disk." |
+| Existing folders moved onto the new filesystem | `tar --xattrs --xattrs-include='*' --acls --numeric-owner` kept owners, POSIX ACLs and `security.NTACL` |
+
+Pitfalls the registry must handle:
+- **Run `xfs_quota` once per folder.** Within one run, `project -s -p <path>` adds the path to
+  a list, and every later setup re-tags all listed paths. A single run for 30 students tagged
+  all 30 folders with the last student's ID.
+- `ldbsearch` returns `objectSid` before `sAMAccountName`. Pair attributes per record (reset on
+  `dn:`), not by line order.
+- Windows caches writes to the share. Without a flush, the quota error arrives when the file is
+  closed, not on the write. Explorer checks free space before copying, so it refuses an
+  over-quota copy upfront.
+- In a container, a new loop device made by the kernel has no `/dev` node: `losetup -f` prints
+  `/dev/loopN (lost)`. The entrypoint creates the node. Production uses a real partition and
+  avoids this.
+
+## Lab PC sign-in baseline (to set by GPO)
+
+- **Assign a default domain for logon = `MLAB`.** Students type only `25-1409`. Windows already
+  defaults "Other user" to the joined domain, but the policy makes it explicit.
+- **Interactive logon: Don't display last signed-in.** On shared PCs, the next student must not
+  see the previous student's username. The trial laptop currently shows the last user.
+- Local accounts stay reachable as `.\name` for admins.
+
+## Notes for the design
+
+- First login must happen where a password change is possible: the Windows logon screen, or a
+  change page we provide. Authelia can't log in an account that is still flagged
+  "must change", and password reset is disabled because students have no email.
+- In production the registry should use a delegated service account limited to the student OUs,
+  not Administrator.
+- Windows Pro has no built-in reset-on-reboot (UWF is Education/Enterprise only). Reverted PCs
+  also need machine-account password changes disabled by GPO.

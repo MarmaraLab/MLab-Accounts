@@ -1,0 +1,74 @@
+# Samba AD + Authelia trial stack (local only).
+# Run: ./setup.sh && docker compose up -d --build --wait
+# All services use host networking: the DC must be reachable by LAN clients at DC_IP (like a
+# natively installed DC), and Authelia/tester then reach it locally without host-firewall changes.
+name: samba-ad-trial
+
+x-hosts: &hosts
+  extra_hosts:
+    - "dc1.ad.mlab.test:127.0.0.1"
+    - "auth.mlab.test:127.0.0.1"
+
+services:
+  dc1:
+    build: ./samba
+    network_mode: host
+    # Trial only: loop-mounts an XFS disk image as the home-folder filesystem, which needs a
+    # privileged container. Production mounts a real partition instead (ADR 0003). Privileged
+    # also covers SYS_ADMIN, which Samba needs to store NT ACLs in security.* xattrs.
+    privileged: true
+    cpus: 1
+    environment:
+      REALM: AD.MLAB.TEST
+      DOMAIN: MLAB
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      AUTHELIA_SVC_PASSWORD: ${AUTHELIA_SVC_PASSWORD}
+      DC_IP: ${DC_IP}
+      DC_IFACE: ${DC_IFACE}
+      HOMES_IMG_SIZE: ${HOMES_IMG_SIZE:-2G}
+    volumes:
+      - ./secrets:/secrets:ro
+      - samba-etc:/etc/samba
+      - samba-lib:/var/lib/samba
+      - samba-homes:/var/lib/mlab-homes  # holds homes.img, mounted at /srv/users
+    healthcheck:
+      test: [CMD, bash, -c, "exec 3<>/dev/tcp/127.0.0.1/636"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  authelia:
+    image: authelia/authelia:4.39.28
+    network_mode: host
+    <<: *hosts
+    cpus: 1
+    environment:
+      X_AUTHELIA_CONFIG_FILTERS: template
+      AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET: ${AUTHELIA_JWT_SECRET}
+      AUTHELIA_SESSION_SECRET: ${AUTHELIA_SESSION_SECRET}
+      AUTHELIA_STORAGE_ENCRYPTION_KEY: ${AUTHELIA_STORAGE_KEY}
+      AUTHELIA_AUTHENTICATION_BACKEND_LDAP_PASSWORD: ${AUTHELIA_SVC_PASSWORD}
+      AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET: ${AUTHELIA_OIDC_HMAC}
+    volumes:
+      - ./authelia/configuration.yml:/config/configuration.yml:ro
+      - ./secrets:/secrets:ro
+      - authelia-data:/data
+    depends_on:
+      dc1: { condition: service_healthy }
+
+  # Plays the school registry and the client apps. Run: docker compose run --rm tester python /work/trial.py
+  tester:
+    profiles: [test]
+    network_mode: host
+    <<: *hosts
+    build: ./tester
+    volumes:
+      - .:/work:ro
+      - ../idp-trial/fixtures:/fixtures:ro
+
+volumes:
+  samba-etc:
+  samba-lib:
+  samba-homes:
+  authelia-data:

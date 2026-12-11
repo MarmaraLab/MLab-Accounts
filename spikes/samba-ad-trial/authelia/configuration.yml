@@ -1,0 +1,74 @@
+# Authelia trial config (local only). Secrets come from env vars (.env) and /secrets (gitignored).
+server:
+  address: 'tcp://127.0.0.1:9091/'  # host networking: local only
+  tls:
+    certificate: '/secrets/tls.crt'
+    key: '/secrets/tls.key'
+
+log:
+  level: 'info'
+
+authentication_backend:
+  password_reset:
+    disable: true  # students have no real email
+  ldap:
+    implementation: 'activedirectory'
+    address: 'ldaps://dc1.ad.mlab.test:636'
+    tls:
+      skip_verify: true  # trial: Samba's self-signed cert
+      server_name: 'dc1.ad.mlab.test'
+    base_dn: 'DC=ad,DC=mlab,DC=test'
+    user: 'CN=authelia-svc,CN=Users,DC=ad,DC=mlab,DC=test'
+    attributes:
+      extra:
+        employeeID:
+          name: 'student_number'
+          multi_valued: false
+          value_type: 'string'
+        department:
+          name: 'class'
+          multi_valued: false
+          value_type: 'string'
+
+session:
+  cookies:
+    - domain: 'mlab.test'
+      authelia_url: 'https://auth.mlab.test:9091'
+
+storage:
+  local:
+    path: '/data/db.sqlite3'
+
+notifier:
+  filesystem:
+    filename: '/data/notification.txt'
+
+access_control:
+  default_policy: 'one_factor'
+
+identity_providers:
+  oidc:
+    jwks:
+      - key: {{ secret "/secrets/oidc-jwk.pem" | mindent 10 "|" | msquote }}
+    claims_policies:
+      school:
+        custom_claims:
+          student_number:
+            attribute: 'student_number'
+          class:
+            attribute: 'class'
+    scopes:
+      school:
+        claims: ['student_number', 'class']
+    clients:
+      - client_id: 'trial-app'
+        client_name: 'Trial app'
+        public: true
+        redirect_uris: ['http://127.0.0.1:9999/cb']
+        scopes: ['openid', 'profile', 'groups', 'school']
+        authorization_policy: 'one_factor'
+        consent_mode: 'implicit'
+        require_pkce: true
+        pkce_challenge_method: 'S256'
+        token_endpoint_auth_method: 'none'
+        claims_policy: 'school'

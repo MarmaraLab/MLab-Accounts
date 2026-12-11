@@ -1,0 +1,8 @@
+# Kanidm trial config (local only). Based on upstream examples/server_container.toml (v1.12.3).
+version = "2"
+bindaddress = "0.0.0.0:8443"
+db_path = "/data/kanidm.db"
+tls_chain = "/data/chain.pem"
+tls_key = "/data/key.pem"
+domain = "localhost"
+origin = "https://localhost:8443"

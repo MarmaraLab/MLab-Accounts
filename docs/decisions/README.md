@@ -1,0 +1,31 @@
+# Architecture decision records
+
+Each significant design decision gets one short file: `NNNN-kebab-title.md`, numbered in order.
+An ADR is never rewritten after it's accepted. To change a decision, write a new ADR and mark
+the old one `Superseded by NNNN`.
+
+## Index
+
+| #    | Decision                                                        | Status   |
+| ---- | --------------------------------------------------------------- | -------- |
+| 0001 | Student identity model: never-reused `{yy}-{number}` usernames   | Proposed |
+| 0002 | Auth backend: Samba AD + Authelia + our school registry         | Proposed |
+| 0003 | Deployment and network access: on-site server, Cloudflare Tunnel | Proposed |
+
+## Template
+
+```markdown
+# NNNN: Title
+
+- Status: Proposed | Accepted | Superseded by NNNN
+- Date: YYYY-MM-DD
+
+## Context
+What forces the decision: constraints, facts, options considered.
+
+## Decision
+What we chose, stated plainly.
+
+## Consequences
+What gets easier, what gets harder, what we must now do.
+```

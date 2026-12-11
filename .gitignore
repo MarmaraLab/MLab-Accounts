@@ -1,0 +1,25 @@
+# Secrets and machine-local config
+.env
+.env.*
+!.env.example
+CLAUDE.local.md
+secrets/
+.claude/settings.local.json
+
+# Real student data: never commit. Synthetic fixtures are allowed.
+data/
+backups/
+*.dump
+*.csv
+*.xls
+*.xlsx
+!**/fixtures/**/*.csv
+
+# Tooling
+node_modules/
+.venv/
+__pycache__/
+dist/
+build/
+*.log
+.DS_Store
