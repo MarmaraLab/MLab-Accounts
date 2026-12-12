@@ -19,14 +19,14 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-**Design phase. There is no code yet.** We are deciding these, in order:
+ADRs 0001–0003 are accepted. The first code, the school registry (`registry/`), is in progress.
 
-1. **Student identity model**: proposed in ADR 0001 (never-reused `{yy}-{number}` usernames,
+1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
-2. **Auth backend**: proposed is Samba AD (Windows domain + SMB home drives) plus Authelia
+2. **Auth backend**: Samba AD (Windows domain + SMB home drives) plus Authelia
    (web OIDC) plus our own school registry (ADR 0002). Validated end to end with a Windows 11 Pro
    laptop in `spikes/samba-ad-trial/`.
-3. **Deployment and network access**: proposed in ADR 0003 (on-site server, AD realm `ad.<domain>`,
+3. **Deployment and network access**: ADR 0003 (on-site server, AD realm `ad.<domain>`,
    public web entry via Cloudflare Tunnel pending school approval and a port 7844 test).
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
@@ -39,11 +39,18 @@ This folder is a monorepo: the core auth service plus the systems that connect t
 | ------------------ | -------------------------------------------------------------------- |
 | `docs/decisions/`  | ADRs, numbered, one decision per file. Format is in its README.       |
 | `spikes/`          | Throwaway experiments that inform ADRs. They're not production code; keep each one's findings in its README. |
-| `auth/` (planned)  | The core identity/auth service. The name isn't final.                 |
+| `registry/`        | The school registry (ADR 0004): imports student lists and manages AD accounts, home folders, quotas and password slips. |
 | `apps/<name>/` (planned) | Each system that authenticates against the core. Each has its own README, plus its own `CLAUDE.md` when it has its own rules. |
 | `deploy/` (planned) | Compose files, bootstrap script, ops notes.                          |
 
 Create a planned directory only when there's something to put in it.
+
+## Commands
+
+- Registry tests: `cd registry && uv sync && uv run pytest` (synthetic data only).
+- Registry against the local trial: create `registry/.env` from the trial block in
+  `registry/.env.example`, then run `uv run mlab-registry import <file>`. It's a dry run unless
+  `--apply` is given.
 
 ## Hard constraints
 

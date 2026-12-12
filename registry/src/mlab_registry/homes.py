@@ -1,0 +1,70 @@
+"""Home folders on the file server: folder, NT ACL and XFS project quota (ADR 0003 / 0004).
+
+All jobs of a run go to the server as one shell script: locally, or behind MLAB_HOMES_EXEC
+(e.g. `docker compose exec -T dc1` in the trial).
+"""
+
+from __future__ import annotations
+
+import re
+import shlex
+import subprocess
+from dataclasses import dataclass
+
+from mlab_registry.config import Config
+
+# Owner Administrators; SYSTEM, Administrators and the student get full control, inherited by
+# everything inside. Protected, so nothing inherits from the share root (where Domain Users only
+# have traverse rights).
+SDDL = "O:BAG:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{sid})"
+
+
+class HomesError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class HomeJob:
+    username: str
+    sid: str
+    quota: str  # e.g. "1g"; empty: no quota
+
+    @property
+    def rid(self) -> int:
+        return int(self.sid.rsplit("-", 1)[1])
+
+
+def script(cfg: Config, jobs: list[HomeJob]) -> str:
+    q = shlex.quote
+    lines = ["set -eu"]
+    for job in jobs:
+        # Defence in depth: these values end up in a shell script run as root.
+        if not re.fullmatch(r"[0-9]{2}-[0-9]+[a-z]?", job.username):
+            raise HomesError(f"unexpected username {job.username!r}")
+        if not re.fullmatch(r"S-1-5-21(-[0-9]+){4}", job.sid):
+            raise HomesError(f"unexpected SID {job.sid!r}")
+        if job.quota and not re.fullmatch(r"[0-9]+[kmgt]?", job.quota):
+            raise HomesError(f"unexpected quota {job.quota!r}")
+        folder = f"{cfg.homes_path}/{job.username}"
+        lines.append(f"mkdir -p {q(folder)}")
+        lines.append(f"samba-tool ntacl set {q(SDDL.format(sid=job.sid))} {q(folder)}"
+                     f" --service={q(cfg.share_name)}")
+        if job.quota:
+            # One xfs_quota run per folder: within a run, "project -p" paths accumulate.
+            lines.append(f"xfs_quota -x -c {q(f'project -s -p {folder} {job.rid}')}"
+                         f" -c {q(f'limit -p bhard={job.quota} {job.rid}')} {q(cfg.homes_path)} >/dev/null")
+        lines.append(f"echo {q('done ' + job.username)}")
+    return "\n".join(lines) + "\n"
+
+
+def ensure(cfg: Config, jobs: list[HomeJob]) -> list[str]:
+    """Create or repair the folders. Idempotent. Returns the usernames done."""
+    if not jobs:
+        return []
+    proc = subprocess.run([*cfg.homes_exec, "sh", "-s"], input=script(cfg, jobs),
+                          capture_output=True, text=True)
+    done = [line[5:] for line in proc.stdout.splitlines() if line.startswith("done ")]
+    if proc.returncode != 0:
+        raise HomesError(f"home folders failed after {len(done)} of {len(jobs)}: "
+                         f"{proc.stderr.strip()[-600:]}")
+    return done

@@ -1,7 +1,6 @@
 # 0001: Student identity model
 
-- Status: Proposed. The username format was confirmed by the user on 2026-12-11; staff accounts
-  and the leaver grace period are still open.
+- Status: Accepted (2026-12-11). Staff accounts and the leaver grace period are still open.
 - Date: 2026-12-11
 
 ## Context

@@ -1,6 +1,6 @@
 # 0002: Auth backend
 
-- Status: Proposed
+- Status: Accepted (2026-12-11)
 - Date: 2026-12-11
 
 ## Context

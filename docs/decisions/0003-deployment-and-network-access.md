@@ -1,6 +1,7 @@
 # 0003: Deployment and network access
 
-- Status: Proposed. Parts are still open (see the end).
+- Status: Accepted (2026-12-11). The items under "Still open" and the school's approval of
+  Cloudflare are still open.
 - Date: 2026-12-11
 
 ## Context

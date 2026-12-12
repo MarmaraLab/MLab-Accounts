@@ -83,6 +83,12 @@ After `gpupdate`, the laptop listed "MLab Lab PC sign-in" among its applied GPOs
 `OU=LabPCs`, and both registry values were set. `samba-tool gpo` needs the DC to resolve through
 its own DNS (`nameserver 127.0.0.1`); the entrypoint now does that.
 
+## Registry on the trial (2026-12-11)
+
+`registry/` (ADR 0004) now manages students here, with `{yy}-{number}` accounts in `OU=Students`.
+It owns the `class-*` groups. The bare-number accounts created by `trial.py` (`1409`, `663`, ...)
+are left as legacy test accounts outside the class groups.
+
 ## Per-student quotas (tested 2026-12-11)
 
 Home folders sit on their own XFS filesystem mounted with `prjquota`. `quotas.sh` makes each

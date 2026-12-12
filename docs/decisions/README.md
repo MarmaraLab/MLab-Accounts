@@ -8,9 +8,10 @@ the old one `Superseded by NNNN`.
 
 | #    | Decision                                                        | Status   |
 | ---- | --------------------------------------------------------------- | -------- |
-| 0001 | Student identity model: never-reused `{yy}-{number}` usernames   | Proposed |
-| 0002 | Auth backend: Samba AD + Authelia + our school registry         | Proposed |
-| 0003 | Deployment and network access: on-site server, Cloudflare Tunnel | Proposed |
+| 0001 | Student identity model: never-reused `{yy}-{number}` usernames   | Accepted |
+| 0002 | Auth backend: Samba AD + Authelia + our school registry         | Accepted |
+| 0003 | Deployment and network access: on-site server, Cloudflare Tunnel | Accepted |
+| 0004 | School registry: Python CLI, SQLite, LDAPS                       | Proposed |
 
 ## Template
 
