@@ -128,6 +128,9 @@ internal static class Native
     public const int InterfaceStateConnected = 1;
     public const int RadioOn = 1;
     public const int RadioOff = 2;
+    /// <summary>ERROR_NDIS_DOT11_POWER_STATE_INVALID: the interface's radio is off.</summary>
+    public const uint ErrorDot11PowerStateInvalid = 0x80342002;
+    public const uint ErrorInvalidState = 5023;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct WLAN_PHY_RADIO_STATE

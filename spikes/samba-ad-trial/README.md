@@ -114,7 +114,7 @@ are left as legacy test accounts outside the class groups.
 - The server ran from this machine: `mlab-pcs serve`, with a certificate from the trial CA. The CA
   was imported into the laptop's `LocalMachine\Root`.
 - The agent was installed with `mlab-agent install --server https://pcs.ad.mlab.test:8443`.
-- No Wi-Fi settings were sent, so the Wi-Fi lock wasn't tested.
+- Round 1 sent no Wi-Fi settings. Round 2, below, tested the Wi-Fi lock.
 
 | Tested | Result |
 | --- | --- |
@@ -147,6 +147,56 @@ are left as legacy test accounts outside the class groups.
   design. Teachers should tell students to sign out.
 - **SSH to the laptop slowed to about 10 s per connection** while the DC was down, probably from
   name lookups to it. Logons and the agent were unaffected.
+
+### Round 2: Wi-Fi lock and lockdown GPO
+
+The server sent the trial network's name and key. The lockdown GPO is
+[`gpo/lab-pc-lockdown.json`](gpo/lab-pc-lockdown.json), linked to `OU=LabPCs` with loopback
+processing.
+
+| Tested | Result |
+| --- | --- |
+| Profile and WLAN filters from the server | Applied within 6 s. The filters allow the school network and deny every other infrastructure and ad-hoc network, so only the school network is listed. SSH over the Wi-Fi survived. |
+| Radio off from Quick Settings (agent 0.1, 30 s poll) | Back after 5–7 s, and 18–19 s when the agent and Windows both acted |
+| Radio off from Quick Settings (0.2, WLAN notifications) | Radio back on in about 0.8 s, connected about 4 s after; the rest is Windows reconnecting |
+| `netsh wlan disconnect` | Reconnected in 0.8 s, and in 1.5 s just after a cold boot |
+| Lockdown GPO, signed in as a trial student | Quick Settings gone (`DisableControlCenter`), the Wi-Fi and airplane-mode pages hidden in Settings, and no network button on the sign-in screen |
+
+- On 24H2, `netsh wlan show networks` needs admin (location privacy).
+- `DisableControlCenter` is user policy, so it doesn't reach local accounts such as `ogrenci`.
+  Whether its HKLM form covers them is to test.
+
+### Round 3: restarts (agent 0.2.1 and 0.2.2)
+
+With the DC stopped and offline mode on, the laptop was restarted from SSH, once with an
+`ogrenci` session open and a file on its desktop, and then several more times. Windows Update
+installed during one restart and restarted a second time.
+
+| Tested | Result |
+| --- | --- |
+| Profile wipe at shutdown, with an `ogrenci` session open | Windows signs sessions out first. The agent wiped the profile, file included, before power-off. |
+| Agent start at boot (automatic, no longer delayed) | Running about 15 s after the kernel and 1.5 s after the sign-in screen appears |
+| Offline account at shutdown, 0.2.1 | Stayed enabled until the agent's next start, which closed it about 5 s after the sign-in screen appeared |
+| Offline account at shutdown, 0.2.2 | Closed 1 s after the restart began. Shutdown took no longer (12 s). |
+| Wi-Fi watch after a cold boot | Works |
+
+**Findings:**
+- **Windows' shutdown notice comes too late to clean up in.**
+  - `SERVICE_CONTROL_SHUTDOWN` reached the agent about 14 s after the restart began, at the moment
+    the event log stopped.
+  - First failure: the .NET event log provider threw ("The interface is unknown"), and that ended
+    the agent's stop routine.
+  - With logging fixed to never throw, disabling the account failed with `NERR_NotPrimary` ("only
+    allowed on the primary domain controller"), because the services behind local account
+    changes were stopping too.
+  - Fix: the agent takes the *pre-shutdown* notice. Windows sends it first, while every service
+    still runs, and waits for the services that take it. .NET's `ServiceBase` has no switch for
+    it, so the agent sets the bit in its private accepted-controls field.
+- **A service reports Stopped a moment before its process exits.** The installer's copy over the
+  old exe failed once on that; it now retries for up to 10 s.
+- **With the DC down but the network up, looking up the keep list takes about 12 s** to fail, which
+  held up the agent's first step after an update. Until its first DC probe answers, the agent
+  now uses the SIDs it cached.
 
 ## Per-student quotas (tested 2026-12-11)
 

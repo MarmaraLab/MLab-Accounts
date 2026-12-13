@@ -32,12 +32,14 @@ public class AgentLoopTests
         public readonly FakeServer Server = new();
         public readonly FakeStore Store = new();
         public readonly AgentLoop Loop;
+        public bool ShuttingDown;
 
         public Fakes(AgentConfig? saved = null)
         {
             Store.State.Config = saved;
+            Wifi.Account = Account;
             Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store),
-                NullLogger.Instance, Time, "0.1.0") { WakeSettle = TimeSpan.Zero };
+                NullLogger.Instance, Time, "0.1.0") { WakeSettle = TimeSpan.Zero, SystemShutdown = () => ShuttingDown };
             Loop.Start();
         }
 
@@ -186,6 +188,119 @@ public class AgentLoopTests
     }
 
     [Fact]
+    public async Task Stopping_closes_the_offline_account()
+    {
+        var f = new Fakes(Config);
+        f.Dc.Reachable = false;
+        await f.Steps(30);
+        Assert.True(f.Account.Enabled);
+
+        f.Loop.Stop();
+        Assert.False(f.Account.Enabled);
+        Assert.DoesNotMatch("^Lab[0-9]{6}$", f.Account.Password);
+        var saved = f.Store.State.PendingEvents.Single(e => e.Kind == "offline-mode-off");
+        Assert.Equal("agent stopped", saved.Data["reason"]);
+        var stopped = f.Store.State.PendingEvents.Single(e => e.Kind == "agent-stopped");
+        Assert.Equal("service stop", stopped.Data["reason"]);
+        Assert.Equal("closed", stopped.Data["offline-account"]);
+    }
+
+    [Fact]
+    public async Task Stopping_leaves_a_lesson_in_progress_alone()
+    {
+        var f = new Fakes(Config);
+        f.Dc.Reachable = false;
+        await f.Steps(30);
+        f.Sessions.Current = [new SessionInfo(3, Pc, "ogrenci", "active")];
+
+        f.Loop.Stop();
+        Assert.True(f.Account.Enabled);
+        Assert.Equal("left open: in use",
+            f.Store.State.PendingEvents.Single(e => e.Kind == "agent-stopped").Data["offline-account"]);
+    }
+
+    [Fact]
+    public async Task At_shutdown_the_offline_account_closes_even_with_a_session_listed()
+    {
+        var f = new Fakes(Config);
+        f.Dc.Reachable = false;
+        await f.Steps(30);
+        f.Sessions.Current = [new SessionInfo(3, Pc, "ogrenci", "active")];
+
+        f.Loop.Stop(systemShutdown: true);
+        Assert.False(f.Account.Enabled);
+        var stopped = f.Store.State.PendingEvents.Single(e => e.Kind == "agent-stopped");
+        Assert.Equal("shutdown", stopped.Data["reason"]);
+        Assert.Equal("closed", stopped.Data["offline-account"]);
+    }
+
+    [Fact]
+    public async Task A_failed_close_at_stop_is_kept_in_the_state_file()
+    {
+        var f = new Fakes(Config);
+        f.Dc.Reachable = false;
+        await f.Steps(30);
+        f.Account.DisableFails = true;
+
+        f.Loop.Stop(systemShutdown: true);
+        Assert.True(f.Account.Enabled);
+        Assert.Equal("failed: access denied",
+            f.Store.State.PendingEvents.Single(e => e.Kind == "agent-stopped").Data["offline-account"]);
+    }
+
+    [Fact]
+    public async Task The_run_loop_closes_the_offline_account_on_its_way_out()
+    {
+        var f = new Fakes(Config);
+        f.Account.Enabled = true; // left open by a run that never got to stop
+        using var stop = new CancellationTokenSource();
+        var run = f.Loop.RunAsync(stop.Token);
+        f.Account.Enabled = true;
+
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+        Assert.False(f.Account.Enabled);
+        Assert.False(f.Wifi.ClosedWithAccountOpen); // closed before letting go of the Wi-Fi watch
+    }
+
+    [Fact]
+    public async Task The_run_loop_tells_stop_when_windows_is_shutting_down()
+    {
+        var f = new Fakes(Config);
+        using var stop = new CancellationTokenSource();
+        var run = f.Loop.RunAsync(stop.Token);
+        f.Account.Enabled = true;
+        f.Sessions.Current = [new SessionInfo(3, Pc, "ogrenci", "active")];
+
+        f.ShuttingDown = true;
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+        Assert.False(f.Account.Enabled);
+        Assert.Equal("shutdown", f.Store.State.PendingEvents.Single(e => e.Kind == "agent-stopped").Data["reason"]);
+    }
+
+    [Fact]
+    public async Task Keeps_trying_to_watch_wifi_until_the_wlan_service_is_up()
+    {
+        var f = new Fakes(Config);
+        f.Wifi.CanWatch = false; // early in boot
+        using var stop = new CancellationTokenSource();
+        var run = f.Loop.RunAsync(stop.Token);
+        Assert.Equal(1, f.Wifi.WatchAttempts);
+        Assert.Null(f.Wifi.Changed);
+
+        f.Wifi.CanWatch = true;
+        f.Time.Advance(TimeSpan.FromSeconds(30));
+        await Eventually(() => f.Sessions.Lists >= 2);
+        Assert.Equal(1, f.Wifi.WatchAttempts); // not before a minute has passed
+        f.Time.Advance(TimeSpan.FromSeconds(35));
+        await Eventually(() => f.Wifi.Changed is not null);
+
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+    }
+
+    [Fact]
     public async Task Wipes_a_student_profile_after_logoff_once_windows_lets_go_of_it()
     {
         var f = new Fakes(Config);
@@ -218,6 +333,18 @@ public class AgentLoopTests
         f.Server.Responses.Enqueue(new CheckInResponse { Config = Config });
         f.Time.Advance(TimeSpan.FromSeconds(30));
         await f.Steps(2);
+        Assert.Equal([StudentSid], f.Profiles.Deleted);
+    }
+
+    [Fact]
+    public async Task The_startup_wipe_uses_the_cached_keep_list_before_the_dc_has_answered()
+    {
+        var f = new Fakes(Config);
+        f.Store.State.KeepSids[@"MLAB\yonetici"] = AdminSid;
+        f.Dc.Hang = new();
+        f.Profiles.Current = [new(StudentSid, @"C:\Users\25-1409", false, false), new(AdminSid, @"C:\Users\yonetici", false, false)];
+        await f.Steps(1);
+        Assert.Equal(0, f.Profiles.Resolves);
         Assert.Equal([StudentSid], f.Profiles.Deleted);
     }
 
@@ -264,7 +391,9 @@ public class AgentLoopTests
     sealed class FakeDc : IDcProbe
     {
         public bool Reachable = true;
-        public Task<bool> IsReachableAsync(CancellationToken ct) => Task.FromResult(Reachable);
+        /// <summary>Set: the probe never answers, as with a DC that is down but the network up.</summary>
+        public TaskCompletionSource<bool>? Hang;
+        public Task<bool> IsReachableAsync(CancellationToken ct) => Hang?.Task ?? Task.FromResult(Reachable);
     }
 
     sealed class FakeSessions : ISessionSource
@@ -281,12 +410,16 @@ public class AgentLoopTests
 
     sealed class FakeAccount : IOfflineAccount
     {
-        public bool Exists, Enabled;
+        public bool Exists, Enabled, DisableFails;
         public string Password = "";
         public void Ensure(string name) => Exists = true;
         public void Enable(string name, string password) => (Enabled, Password) = (true, password);
         public void SetPassword(string name, string password) => Password = password;
-        public void Disable(string name) => (Enabled, Password) = (false, Passwords.Random());
+        public void Disable(string name)
+        {
+            if (DisableFails) throw new UnauthorizedAccessException("access denied");
+            (Enabled, Password) = (false, Passwords.Random());
+        }
         public string? Sid(string name) => Exists ? Machine + "-1002" : null;
     }
 
@@ -298,7 +431,12 @@ public class AgentLoopTests
         public string? DomainSid => "S-1-5-21-900-800-700";
         public IReadOnlyList<ProfileInfo> List() => Current.Where(p => !Deleted.Contains(p.Sid)).ToList();
         public void Delete(string sid) => Deleted.Add(sid);
-        public string? ResolveSid(string account) => Resolve.GetValueOrDefault(account);
+        public int Resolves;
+        public string? ResolveSid(string account)
+        {
+            Resolves++;
+            return Resolve.GetValueOrDefault(account);
+        }
     }
 
     sealed class FakeWifi : IWifi
@@ -315,15 +453,28 @@ public class AgentLoopTests
         public void RadioOn(Guid iface) => RadioOns.Add(iface);
         public void Connect(Guid iface, string profile) => Connects.Add(profile);
         public Action? Changed;
-        public IDisposable WatchChanges(Action changed)
+        /// <summary>False: no WLAN service yet, as early in boot.</summary>
+        public bool CanWatch = true;
+        public int WatchAttempts;
+        public IDisposable? WatchChanges(Action changed)
         {
+            WatchAttempts++;
+            if (!CanWatch) return null;
             Changed = changed;
             return new Unwatch(this);
         }
 
+        /// <summary>Set by whoever hands the fake an account to watch at dispose.</summary>
+        public FakeAccount? Account;
+        public bool ClosedWithAccountOpen;
+
         sealed class Unwatch(FakeWifi wifi) : IDisposable
         {
-            public void Dispose() => wifi.Changed = null;
+            public void Dispose()
+            {
+                wifi.Changed = null;
+                if (wifi.Account?.Enabled == true) wifi.ClosedWithAccountOpen = true;
+            }
         }
     }
 

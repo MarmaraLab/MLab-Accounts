@@ -24,6 +24,7 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
     private bool _retryDisable;
     private string? _ensuredAccount;
     private bool _dcReachable = true;
+    private bool _dcProbed;
     private DateTimeOffset _nextProbe = DateTimeOffset.MinValue;
     private DateTimeOffset _nextCheckIn = DateTimeOffset.MinValue;
     private int _checkInFailures;
@@ -46,6 +47,8 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
     public TimeSpan WipeRetry { get; init; } = TimeSpan.FromSeconds(30);
     public TimeSpan WipeGiveUp { get; init; } = TimeSpan.FromMinutes(10);
     public TimeSpan ApplyRetry { get; init; } = TimeSpan.FromMinutes(5);
+    /// <summary>How often to retry Wi-Fi notifications when the WLAN service isn't available.</summary>
+    public TimeSpan WatchRetry { get; init; } = TimeSpan.FromMinutes(1);
     /// <summary>After a wake-up, how long to let Windows settle before looking.</summary>
     public TimeSpan WakeSettle { get; init; } = TimeSpan.FromMilliseconds(200);
 
@@ -62,20 +65,80 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
     public async Task RunAsync(CancellationToken ct)
     {
         Start();
-        // Best effort: without notifications the loop still polls every tick.
-        using var watch = Get<IDisposable?>(() => p.Wifi.WatchChanges(Wake), null, "watch for Wi-Fi changes");
-        while (true)
+        IDisposable? watch = null;
+        var nextWatch = DateTimeOffset.MinValue;
+        try
         {
-            try
+            while (true)
             {
-                Step(ct);
+                // Best effort: without notifications the loop still polls every tick. At boot the
+                // WLAN service may not be up yet, so keep trying.
+                if (watch is null && time.GetUtcNow() >= nextWatch)
+                {
+                    watch = Get<IDisposable?>(() => p.Wifi.WatchChanges(Wake), null, "watch for Wi-Fi changes");
+                    nextWatch = time.GetUtcNow() + WatchRetry;
+                }
+                try
+                {
+                    Step(ct);
+                }
+                catch (Exception e) when (!ct.IsCancellationRequested)
+                {
+                    log.LogError(e, "Agent step failed");
+                }
+                await WaitAsync(ct);
             }
-            catch (Exception e) when (!ct.IsCancellationRequested)
-            {
-                log.LogError(e, "Agent step failed");
-            }
-            await WaitAsync(ct);
         }
+        finally
+        {
+            // Stop first: at shutdown Windows gives services a few seconds, and closing the
+            // WLAN handle can wait on a WLAN service that is shutting down too.
+            Stop(SystemShutdown());
+            watch?.Dispose();
+        }
+    }
+
+    /// <summary>Tells <see cref="RunAsync"/> whether Windows is shutting down as the loop ends.</summary>
+    public Func<bool> SystemShutdown { get; init; } = static () => false;
+
+    /// <summary>
+    /// Runs as the service stops, shutdown included. Until the agent runs again nobody watches
+    /// the DC or rotates the code, and the profile wipe waits for its next start, so the shared
+    /// offline account must not stay open: whoever knew the last code could sign in to the last
+    /// student's profile. A session still in progress is left alone when only the service stops,
+    /// as everywhere else; at shutdown every session is ending, so the account is closed
+    /// regardless. The outcome goes into an event and the state file, because at shutdown the
+    /// event log may already be gone.
+    /// </summary>
+    public void Stop(bool systemShutdown = false)
+    {
+        var now = time.GetUtcNow();
+        var name = _state.Config?.Offline?.Account ?? _state.OfflineAccount;
+        var outcome = name is null ? "none" : CloseOfflineAccount(name, systemShutdown, now);
+        AddEvent(AgentEvent.Create("agent-stopped", now,
+            ("reason", systemShutdown ? "shutdown" : "service stop"), ("offline-account", outcome)));
+        Try(() => p.Store.Save(_state), "save state", now);
+    }
+
+    string CloseOfflineAccount(string name, bool systemShutdown, DateTimeOffset now)
+    {
+        if (!systemShutdown)
+        {
+            var sessions = Get<IReadOnlyList<SessionInfo>?>(() => p.Sessions.List(), null, "list sessions");
+            if (sessions is null) return "left open: sessions unknown";
+            if (sessions.Any(s => IsLocal(s) && Same(s.User, name))) return "left open: in use";
+        }
+        try
+        {
+            p.Account.Disable(name);
+        }
+        catch (Exception e)
+        {
+            log.LogWarning("Couldn't disable the offline account: {Error}", e.Message);
+            return "failed: " + e.Message;
+        }
+        if (OfflineModeOn) AddEvent(AgentEvent.Create("offline-mode-off", now, ("reason", "agent stopped")));
+        return "closed";
     }
 
     /// <summary>Runs the next step now rather than at the next tick. Safe from any thread; wake-ups
@@ -112,7 +175,7 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
         if (_probe is { IsCompleted: true } probe)
         {
             _probe = null;
-            if (probe.IsCompletedSuccessfully) _dcReachable = probe.Result;
+            if (probe.IsCompletedSuccessfully) (_dcReachable, _dcProbed) = (probe.Result, true);
             else if (!ct.IsCancellationRequested)
                 log.LogWarning("DC probe failed: {Error}", probe.Exception?.GetBaseException().Message ?? "canceled");
         }
@@ -238,7 +301,10 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
         var unresolved = new List<string>();
         foreach (var account in wipe.Keep)
         {
-            var sid = _dcReachable ? Get(() => p.Profiles.ResolveSid(account), null, $"resolve {account}") : null;
+            // Until the first probe answers, a cached SID beats asking a DC that may be down: the
+            // lookup can take over 10 s to fail, and holds up the whole step.
+            var ask = _dcReachable && (_dcProbed || !_state.KeepSids.ContainsKey(account));
+            var sid = ask ? Get(() => p.Profiles.ResolveSid(account), null, $"resolve {account}") : null;
             if (sid is not null)
             {
                 if (!_state.KeepSids.TryGetValue(account, out var cached) || cached != sid)

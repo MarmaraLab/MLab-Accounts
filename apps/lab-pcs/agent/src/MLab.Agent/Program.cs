@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.EventLog;
 using MLab.Agent;
@@ -49,8 +50,15 @@ static async Task<int> RunHostAsync()
         ContentRootPath = AppContext.BaseDirectory,
     });
     builder.Services.AddWindowsService(o => o.ServiceName = Installer.ServiceName);
+    if (WindowsServiceHelpers.IsWindowsService())
+        builder.Services.AddSingleton<IHostLifetime, AgentServiceLifetime>();
     builder.Services.AddHostedService<AgentWorker>();
-    builder.Logging.AddFilter<EventLogLoggerProvider>("MLab", LogLevel.Information);
+    // The default event log provider throws once the event log service stops at shutdown.
+    foreach (var plain in builder.Services.Where(d => d.ImplementationType == typeof(EventLogLoggerProvider)).ToList())
+        builder.Services.Remove(plain);
+    builder.Services.AddSingleton<ILoggerProvider, SafeEventLogProvider>();
+    builder.Logging.AddFilter<SafeEventLogProvider>(null, LogLevel.Warning);
+    builder.Logging.AddFilter<SafeEventLogProvider>("MLab", LogLevel.Information);
     await builder.Build().RunAsync();
     return 0;
 }

@@ -69,8 +69,9 @@ public interface IWifi
     void Connect(Guid iface, string profile);
 
     /// <summary>Calls <paramref name="changed"/> (on any thread) when a radio, connection or filter
-    /// changes, until disposed. Lets the agent react at once instead of at its next tick.</summary>
-    IDisposable WatchChanges(Action changed);
+    /// changes, until disposed. Lets the agent react at once instead of at its next tick. Null
+    /// when there's no WLAN service to watch right now: the agent tries again later.</summary>
+    IDisposable? WatchChanges(Action changed);
 }
 
 public interface IVeyon

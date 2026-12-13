@@ -56,6 +56,10 @@ users.
   - A C#/.NET 10 Windows service running as LocalSystem, in `apps/lab-pcs/agent/`.
   - One self-contained exe, installed by a GPO startup script.
   - Its settings come from `HKLM\SOFTWARE\Policies\MLab\Agent`, set by GPO.
+  - It starts at boot without delay, so its startup pass runs before anyone can sign in.
+  - At shutdown it takes Windows' pre-shutdown notice and closes the offline account (ADR 0005).
+    The plain shutdown notice comes too late: by then the services behind local account changes
+    are stopping too.
 - **Its server:** the PC management server, `apps/lab-pcs/server/` (Python), on the school LAN.
   - **The agent always connects out.** Every 30 s it sends its status over HTTPS, and gets back
     its config and any commands. That works even where PCs can't reach each other.
@@ -80,7 +84,7 @@ users.
 
 ### Profile wipe
 
-- **When:** at startup and after each logoff.
+- **When:** at startup and after each logoff, including the logoff at shutdown.
 - **What's deleted:** the profiles of the joined domain's accounts that aren't signed in, plus
   the offline account's profile.
 - **How:** through Windows' own profile API (WMI `Win32_UserProfile.Delete`).
@@ -105,13 +109,26 @@ users.
   2. **A WLAN filter** that allows only the school network name(s) and denies every other
      network. Other networks, phone hotspots included, are hidden and refused. Changing filters
      needs admin.
-  3. **GPO hides the toggles** where Windows allows it: the Wi-Fi and airplane-mode pages in
-     Settings (Settings Page Visibility), and the network quick settings. Which policies remove
-     which buttons on 24H2 is to trial.
+  3. **GPO hides the toggles**, as tested on 24H2:
+     - Quick Settings is removed entirely (`DisableControlCenter`). This is user policy, applied
+       through loopback processing, so it doesn't reach local accounts.
+     - Settings hides the Wi-Fi and airplane-mode pages (`SettingsPageVisibility`).
+     - The sign-in screen loses its network button (`DontDisplayNetworkSelectionUI`).
   4. **A watchdog.** If the radio is switched off, airplane mode comes on, or the PC drops off
-     the school network, the agent turns the radio back on and reconnects within seconds. It
-     reports each event. This covers whatever the UI still allows, and hardware Wi-Fi keys.
+     the school network, the agent turns the radio back on and reconnects. It reports each event.
+     This covers whatever the UI still allows, and hardware Wi-Fi keys.
+     - It reacts to Windows' WLAN notifications at once: the radio is back on in under a second,
+       and Windows reconnects about 1–4 s later.
+     - A problem that lasts is retried after 2, 4, 8 and then every 15 s.
 - **Admin work:** a "maintenance" command from the server pauses the watchdog on one PC.
+- **Planned: an admin tool on the PC.** With the toggles gone, an admin at the PC needs another
+  way to manage its Wi-Fi.
+  - It ships with the agent but has no Start menu entry, so students don't come across it. It
+    needs admin rights anyway.
+  - It talks to the service over a channel only administrators can open, such as a named pipe
+    with an Administrators-only ACL.
+  - It shows the status, pauses the lock, and switches the network.
+  - To build later.
 - **Not covered:**
   - Physically unplugging a USB Wi-Fi adapter.
   - Phone USB tethering, which shows up as a new network adapter. Block it with device

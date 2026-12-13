@@ -7,7 +7,7 @@ using MLab.Agent.Windows;
 namespace MLab.Agent;
 
 /// <summary>Wires the Windows implementations into the agent loop and runs it as the service.</summary>
-internal sealed class AgentWorker(ILogger<AgentWorker> log) : BackgroundService
+internal sealed class AgentWorker(ILogger<AgentWorker> log, IHostLifetime lifetime) : BackgroundService
 {
     public static string Version => typeof(AgentWorker).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
 
@@ -52,7 +52,10 @@ internal sealed class AgentWorker(ILogger<AgentWorker> log) : BackgroundService
         log.LogInformation("mlab-agent {Version} starting, server {Server}", Version, url?.AbsoluteUri ?? "none");
         try
         {
-            await new AgentLoop(platform, log, TimeProvider.System, Version).RunAsync(ct);
+            await new AgentLoop(platform, log, TimeProvider.System, Version)
+            {
+                SystemShutdown = () => lifetime is AgentServiceLifetime { ShuttingDown: true },
+            }.RunAsync(ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

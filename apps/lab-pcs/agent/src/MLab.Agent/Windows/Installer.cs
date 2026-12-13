@@ -34,7 +34,7 @@ internal static class Installer
         {
             Stop(service);
             Directory.CreateDirectory(Paths.InstallDir);
-            File.Copy(source, Target, overwrite: true);
+            CopyWhenFree(source, Target);
             Console.WriteLine($"Installed {AgentWorker.Version} to {Target}");
         }
         if (server is not null)
@@ -46,10 +46,13 @@ internal static class Installer
 
         if (service is null)
         {
-            Sc($"create {ServiceName} binPath= \"\\\"{Target}\\\"\" start= delayed-auto DisplayName= \"MLab Agent\"");
+            // Not delayed: the startup pass (profile wipe, offline account off) must run before
+            // anyone can sign in.
+            Sc($"create {ServiceName} binPath= \"\\\"{Target}\\\"\" start= auto DisplayName= \"MLab Agent\"");
             Sc($"description {ServiceName} \"MLab lab PC agent: profile wipe, offline unlock, Wi-Fi lock (ADR 0006)\"");
             Sc($"failure {ServiceName} reset= 86400 actions= restart/5000/restart/5000/restart/60000");
         }
+        else Sc($"config {ServiceName} start= auto"); // older installs started delayed
         using var installed = Find()!;
         if (changed || server is not null) Stop(installed);
         if (installed.Status != ServiceControllerStatus.Running)
@@ -88,6 +91,24 @@ internal static class Installer
         if (service.Status == ServiceControllerStatus.Stopped) return;
         service.Stop();
         service.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(30));
+    }
+
+    /// <summary>The service reports Stopped a moment before its process exits and lets go of the
+    /// exe, so the copy is retried for a while.</summary>
+    static void CopyWhenFree(string source, string target)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Copy(source, target, overwrite: true);
+                return;
+            }
+            catch (IOException) when (attempt < 50)
+            {
+                Thread.Sleep(200);
+            }
+        }
     }
 
     static bool SameFile(string a, string b)

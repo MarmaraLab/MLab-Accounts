@@ -149,10 +149,24 @@ internal sealed class WinWifi(ILogger log) : IWifi
     {
         using var h = WlanHandle.Open() ?? throw new InvalidOperationException("the WLAN service isn't running");
         var parameters = new Native.WLAN_CONNECTION_PARAMETERS { ConnectionMode = 0, Profile = profile, BssType = 1 };
-        Native.Check(Native.WlanConnect(h.Handle, ref iface, ref parameters, IntPtr.Zero), "WlanConnect");
+        var rc = Native.WlanConnect(h.Handle, ref iface, ref parameters, IntPtr.Zero);
+        // Switching the radio off shows up as a disconnect a moment before the radio state does.
+        // The radio-off notification follows, and the radio is turned back on then.
+        if (rc == Native.ErrorDot11PowerStateInvalid)
+        {
+            log.LogDebug("WlanConnect: the radio is off");
+            return;
+        }
+        // Early in boot the adapter isn't ready yet; the watchdog tries again shortly.
+        if (rc == Native.ErrorInvalidState)
+        {
+            log.LogDebug("WlanConnect: the adapter isn't ready");
+            return;
+        }
+        Native.Check(rc, "WlanConnect");
     }
 
-    public IDisposable WatchChanges(Action changed) => WlanWatch.Start(changed, log);
+    public IDisposable? WatchChanges(Action changed) => WlanWatch.Start(changed, log);
 
     /// <summary>
     /// A WLAN notification registration. Wakes the agent on anything but the frequent, harmless
@@ -181,9 +195,9 @@ internal sealed class WinWifi(ILogger log) : IWifi
             _callback = OnNotification;
         }
 
-        public static IDisposable Start(Action changed, ILogger log)
+        public static WlanWatch? Start(Action changed, ILogger log)
         {
-            if (Native.WlanOpenHandle(2, IntPtr.Zero, out _, out var h) != 0) return new Nothing(); // no WLAN service
+            if (Native.WlanOpenHandle(2, IntPtr.Zero, out _, out var h) != 0) return null; // no WLAN service (yet)
             var watch = new WlanWatch(h, changed, log);
             var rc = Native.WlanRegisterNotification(h, Native.NotificationSourceAcm | Native.NotificationSourceMsm,
                 true, watch._callback, IntPtr.Zero, IntPtr.Zero, out _);
@@ -214,11 +228,6 @@ internal sealed class WinWifi(ILogger log) : IWifi
             Native.WlanRegisterNotification(_handle, Native.NotificationSourceNone, true, null, IntPtr.Zero, IntPtr.Zero, out _);
             Native.WlanCloseHandle(_handle, IntPtr.Zero);
             GC.KeepAlive(_callback);
-        }
-
-        sealed class Nothing : IDisposable
-        {
-            public void Dispose() { }
         }
     }
 
