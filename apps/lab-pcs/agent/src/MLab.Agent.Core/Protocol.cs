@@ -1,0 +1,41 @@
+namespace MLab.Agent.Core;
+
+/// <summary>A signed-in Windows session. <see cref="Domain"/> is the computer name for local accounts.</summary>
+public sealed record SessionInfo(int Id, string Domain, string User, string State);
+
+public sealed record AgentEvent(string Id, DateTimeOffset Time, string Kind, IReadOnlyDictionary<string, string?> Data)
+{
+    public static AgentEvent Create(string kind, DateTimeOffset time, params (string Key, string? Value)[] data) =>
+        new(Guid.NewGuid().ToString("N"), time, kind, data.ToDictionary(d => d.Key, d => d.Value));
+}
+
+public sealed record WifiStatus(string Interface, bool RadioOn, bool HardwareRadioOn, bool Connected, string? Ssid);
+
+/// <summary>Sent to the server on every check-in.</summary>
+public sealed record StatusReport
+{
+    public string AgentVersion { get; init; } = "";
+    public string? ConfigVersion { get; init; }
+    public DateTimeOffset Time { get; init; }
+    public IReadOnlyList<SessionInfo> Sessions { get; init; } = [];
+    public IReadOnlyList<WifiStatus> Wifi { get; init; } = [];
+    public bool WifiLocked { get; init; }
+    public bool OfflineMode { get; init; }
+    public DateTimeOffset? MaintenanceUntil { get; init; }
+    public IReadOnlyList<AgentEvent> Events { get; init; } = [];
+}
+
+/// <summary>The server's answer: a new config when the agent's is out of date, and commands.</summary>
+public sealed record CheckInResponse
+{
+    public AgentConfig? Config { get; init; }
+    public IReadOnlyList<AgentCommand> Commands { get; init; } = [];
+}
+
+public sealed record AgentCommand
+{
+    public string Id { get; init; } = "";
+    /// <summary><c>maintenance</c> (until <see cref="Until"/>), <c>end-maintenance</c> or <c>wipe</c>.</summary>
+    public string Kind { get; init; } = "";
+    public DateTimeOffset? Until { get; init; }
+}

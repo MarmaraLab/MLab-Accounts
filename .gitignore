@@ -20,6 +20,8 @@ node_modules/
 .venv/
 __pycache__/
 dist/
+bin/
+obj/
 build/
 *.log
 .DS_Store

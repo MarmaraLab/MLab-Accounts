@@ -1,0 +1,78 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace MLab.Agent.Core;
+
+/// <summary>
+/// What the server tells an agent to do. The agent caches the last valid one, so the wipe, the
+/// Wi-Fi lock and the offline unlock keep working while the server is unreachable.
+/// </summary>
+public sealed record AgentConfig
+{
+    public string Version { get; init; } = "";
+    public int CheckInSeconds { get; init; } = 30;
+    public OfflineConfig? Offline { get; init; }
+    public WifiConfig? Wifi { get; init; }
+    public WipeConfig? Wipe { get; init; }
+    public VeyonConfig? Veyon { get; init; }
+}
+
+/// <summary>ADR 0005: the shared offline account and its rotating code.</summary>
+public sealed record OfflineConfig
+{
+    public string Account { get; init; } = "ogrenci";
+    public string Prefix { get; init; } = "Lab";
+    /// <summary>Base32 TOTP secret of the room.</summary>
+    public string Secret { get; init; } = "";
+    public int StepSeconds { get; init; } = 600;
+    public int Digits { get; init; } = 6;
+    public int EnterAfterSeconds { get; init; } = 120;
+    public int LeaveAfterSeconds { get; init; } = 30;
+    public string? Room { get; init; }
+}
+
+/// <summary>ADR 0006: the school network profile and the lock that keeps PCs on it.</summary>
+public sealed record WifiConfig
+{
+    public string Ssid { get; init; } = "";
+    /// <summary><c>wpa2-psk</c> or <c>open</c>.</summary>
+    public string Security { get; init; } = "wpa2-psk";
+    public string? Key { get; init; }
+    public bool Hidden { get; init; }
+    /// <summary>Networks the PC may join. Empty means only <see cref="Ssid"/>.</summary>
+    public IReadOnlyList<string> Allowed { get; init; } = [];
+    public bool Lock { get; init; } = true;
+
+    [JsonIgnore]
+    public IReadOnlyList<string> AllowedOrSsid => Allowed.Count > 0 ? Allowed : [Ssid];
+}
+
+public sealed record WipeConfig
+{
+    public bool Enabled { get; init; } = true;
+    /// <summary>Accounts whose profiles are never deleted, as <c>DOMAIN\name</c>.</summary>
+    public IReadOnlyList<string> Keep { get; init; } = [];
+}
+
+public sealed record VeyonConfig
+{
+    public string Version { get; init; } = "";
+    /// <summary>Veyon's exported configuration (JSON), applied with <c>veyon-cli config import</c>.</summary>
+    public string Config { get; init; } = "";
+    /// <summary>Public keys by name, applied with <c>veyon-cli authkeys import name/public</c>.</summary>
+    public IReadOnlyDictionary<string, string> PublicKeys { get; init; } = new Dictionary<string, string>();
+}
+
+public static class Json
+{
+    public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    /// <summary>A stable hash of a value's JSON form, used to tell whether a setting changed.</summary>
+    public static string Fingerprint<T>(T value) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value, Options))));
+}

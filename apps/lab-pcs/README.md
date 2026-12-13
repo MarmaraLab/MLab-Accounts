@@ -1,0 +1,54 @@
+# Lab PCs
+
+Management of the Windows 11 Pro lab PCs (ADR 0006). Veyon handles room control and screen
+monitoring. Our agent handles the rest:
+- **Profile wipe:** at startup and after each logoff, deletes the profiles of domain accounts that
+  aren't signed in, and the offline account's profile.
+- **Offline classroom unlock (ADR 0005):** when the DC has been unreachable for 2 minutes, enables
+  a shared local account. Its password is `Lab` plus a TOTP code with a 10-minute step.
+- **Wi-Fi lock:**
+  - an all-user profile for the school network, with MAC randomization off
+  - a WLAN filter that allows only that network
+  - a watchdog that turns the radio back on and reconnects
+
+  The filter is applied only after the PC has been seen on an allowed network, so a wrong network
+  name can't cut a PC off.
+- **Veyon configuration:** applies the config and teacher keys sent by the server.
+- **Status:** reports sessions, Wi-Fi state and events to the server every 30 s.
+
+| Path      | What                                                                            |
+| --------- | ------------------------------------------------------------------------------- |
+| `agent/`  | `mlab-agent`, a C#/.NET 10 Windows service. `MLab.Agent.Core` holds the logic and runs anywhere. `MLab.Agent` is the Windows side. |
+| `server/` | (next) the Python management server that agents check in with.                 |
+
+## Status
+
+The agent is written and unit-tested on Linux. **It hasn't run on Windows yet.** These still need
+testing on the trial laptop:
+- the WLAN API calls and netsh filters
+- the domain password policy applied to the offline account's `Lab` + code password
+- Kerberos check-in as the computer account
+- `veyon-cli` key import
+
+## Build and test
+
+```sh
+cd agent
+dotnet test                                        # core logic, synthetic data, runs on Linux
+dotnet publish src/MLab.Agent -c Release -o dist   # dist/mlab-agent.exe, self-contained win-x64
+```
+
+## Install on a PC
+
+From an administrator prompt (or a GPO startup script, since `install` is idempotent):
+
+```bat
+mlab-agent.exe install --server https://pcs.ad.example.org
+mlab-agent.exe status
+mlab-agent.exe code        & rem this room's current offline code
+mlab-agent.exe uninstall   & rem also lifts the Wi-Fi filter and disables the offline account
+```
+
+A GPO can set the server URL instead, at `HKLM\SOFTWARE\Policies\MLab\Agent\ServerUrl`. State is
+kept in `C:\ProgramData\MLab\Agent`, readable only by SYSTEM and Administrators, and encrypted with
+machine-scope DPAPI. Logs go to the Windows Application event log under the source `MLabAgent`.

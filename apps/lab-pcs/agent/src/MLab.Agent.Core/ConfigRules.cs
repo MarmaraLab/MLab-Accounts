@@ -1,0 +1,84 @@
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace MLab.Agent.Core;
+
+/// <summary>
+/// Checks a config before the agent accepts it. A rejected config is reported and the previous
+/// one stays in force: a bad SSID or secret must never cut a PC off or lock a room out.
+/// </summary>
+public static partial class ConfigRules
+{
+    public static IReadOnlyList<string> Validate(AgentConfig c)
+    {
+        var errors = new List<string>();
+        if (c.CheckInSeconds is < 10 or > 3600) errors.Add("checkInSeconds must be 10-3600");
+        if (c.Offline is { } o) ValidateOffline(o, errors);
+        if (c.Wifi is { } w) ValidateWifi(w, errors);
+        if (c.Wipe is { } wipe)
+            foreach (var k in wipe.Keep)
+                if (string.IsNullOrWhiteSpace(k)) errors.Add("wipe.keep has an empty entry");
+        return errors;
+    }
+
+    static void ValidateOffline(OfflineConfig o, List<string> errors)
+    {
+        if (!LocalAccountName().IsMatch(o.Account)) errors.Add("offline.account is not a valid local account name");
+        if (!PrefixPattern().IsMatch(o.Prefix)) errors.Add("offline.prefix must be 0-16 letters, digits or -_.!");
+        if (o.StepSeconds is < 60 or > 86400) errors.Add("offline.stepSeconds must be 60-86400");
+        if (o.Digits is < 6 or > 8) errors.Add("offline.digits must be 6-8");
+        if (o.EnterAfterSeconds is < 0 or > 3600) errors.Add("offline.enterAfterSeconds must be 0-3600");
+        if (o.LeaveAfterSeconds is < 0 or > 3600) errors.Add("offline.leaveAfterSeconds must be 0-3600");
+        try
+        {
+            if (OfflineCode.DecodeSecret(o.Secret).Length < 10) errors.Add("offline.secret must be at least 80 bits");
+        }
+        catch (Exception)
+        {
+            errors.Add("offline.secret is not valid base32");
+        }
+    }
+
+    static void ValidateWifi(WifiConfig w, List<string> errors)
+    {
+        if (!IsValidSsid(w.Ssid)) errors.Add("wifi.ssid is not a valid network name");
+        foreach (var s in w.Allowed)
+            if (!IsValidSsid(s)) errors.Add($"wifi.allowed has an invalid network name");
+        if (w.Allowed.Count > 0 && !w.Allowed.Contains(w.Ssid, StringComparer.Ordinal))
+            errors.Add("wifi.allowed must include wifi.ssid");
+        switch (w.Security)
+        {
+            case "open":
+                if (w.Key is not null) errors.Add("wifi.key must be empty for an open network");
+                break;
+            case "wpa2-psk":
+                if (w.Key is null || !(PassPhrase().IsMatch(w.Key) || HexKey().IsMatch(w.Key)))
+                    errors.Add("wifi.key must be 8-63 printable ASCII characters or 64 hex digits");
+                break;
+            default:
+                errors.Add("wifi.security must be wpa2-psk or open");
+                break;
+        }
+    }
+
+    /// <summary>
+    /// 1-32 bytes, and nothing that could break out of a quoted netsh argument or an XML text node.
+    /// </summary>
+    public static bool IsValidSsid(string? ssid) =>
+        !string.IsNullOrEmpty(ssid)
+        && Encoding.UTF8.GetByteCount(ssid) <= 32
+        && !ssid.Any(ch => char.IsControl(ch) || ch == '"');
+
+    // Windows rejects these characters in local account names; 20 characters is the SAM limit.
+    [GeneratedRegex(@"^[^""/\\\[\]:;|=,+*?<>@\s][^""/\\\[\]:;|=,+*?<>@]{0,19}$")]
+    private static partial Regex LocalAccountName();
+
+    [GeneratedRegex(@"^[A-Za-z0-9\-_.!]{0,16}$")]
+    private static partial Regex PrefixPattern();
+
+    [GeneratedRegex(@"^[\x20-\x7E]{8,63}$")]
+    private static partial Regex PassPhrase();
+
+    [GeneratedRegex(@"^[0-9A-Fa-f]{64}$")]
+    private static partial Regex HexKey();
+}

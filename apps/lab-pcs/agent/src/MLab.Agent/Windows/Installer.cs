@@ -1,0 +1,143 @@
+using System.Security.Cryptography;
+using System.ServiceProcess;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Win32;
+using MLab.Agent.Core;
+
+namespace MLab.Agent.Windows;
+
+/// <summary>
+/// <c>install</c> is idempotent so a GPO startup script can run it on every boot: it copies a
+/// newer exe into place and (re)starts the service, and does nothing when it's up to date.
+/// </summary>
+internal static class Installer
+{
+    public const string ServiceName = "MLabAgent";
+    static string Target => Path.Combine(Paths.InstallDir, "mlab-agent.exe");
+
+    public static int Install(string[] args)
+    {
+        string? server = null;
+        for (var i = 0; i < args.Length; i++)
+            if (args[i] == "--server" && i + 1 < args.Length) server = args[++i];
+        if (server is not null && !(Uri.TryCreate(server, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps))
+        {
+            Console.Error.WriteLine("--server must be an https:// URL");
+            return 2;
+        }
+
+        using var service = Find();
+        var source = Environment.ProcessPath ?? throw new InvalidOperationException("can't find my own exe");
+        var changed = !SameFile(source, Target);
+        if (changed)
+        {
+            Stop(service);
+            Directory.CreateDirectory(Paths.InstallDir);
+            File.Copy(source, Target, overwrite: true);
+            Console.WriteLine($"Installed {AgentWorker.Version} to {Target}");
+        }
+        if (server is not null)
+        {
+            using var key = Registry.LocalMachine.CreateSubKey(Settings.LocalKey);
+            key.SetValue("ServerUrl", server);
+        }
+        Paths.EnsureStateDir();
+
+        if (service is null)
+        {
+            Sc($"create {ServiceName} binPath= \"\\\"{Target}\\\"\" start= delayed-auto DisplayName= \"MLab Agent\"");
+            Sc($"description {ServiceName} \"MLab lab PC agent: profile wipe, offline unlock, Wi-Fi lock (ADR 0006)\"");
+            Sc($"failure {ServiceName} reset= 86400 actions= restart/5000/restart/5000/restart/60000");
+        }
+        using var installed = Find()!;
+        if (changed || server is not null) Stop(installed);
+        if (installed.Status != ServiceControllerStatus.Running)
+        {
+            installed.Start();
+            installed.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(30));
+        }
+        Console.WriteLine("MLabAgent is running.");
+        return 0;
+    }
+
+    /// <summary>Removes the service and lifts what it put in place: the Wi-Fi lock and the offline account.</summary>
+    public static int Uninstall()
+    {
+        using var service = Find();
+        Stop(service);
+        var store = new DpapiStateStore(Paths.StateDir, NullLogger.Instance);
+        var state = Directory.Exists(Paths.StateDir) ? store.Load() : new AgentState();
+        if (state.LockedSsids is { } locked) new WinWifi(NullLogger.Instance).ClearFilters(locked);
+        if (state.OfflineAccount is { } account) new WinOfflineAccount().Disable(account);
+        if (service is not null) Sc($"delete {ServiceName}");
+        if (Directory.Exists(Paths.StateDir)) Directory.Delete(Paths.StateDir, recursive: true);
+        Console.WriteLine("MLabAgent removed. The Wi-Fi filter is lifted and the offline account disabled.");
+        if (!string.Equals(Environment.ProcessPath, Target, StringComparison.OrdinalIgnoreCase) && File.Exists(Target))
+            File.Delete(Target);
+        return 0;
+    }
+
+    static ServiceController? Find() =>
+        ServiceController.GetServices().FirstOrDefault(s => s.ServiceName == ServiceName);
+
+    static void Stop(ServiceController? service)
+    {
+        if (service is null) return;
+        service.Refresh();
+        if (service.Status == ServiceControllerStatus.Stopped) return;
+        service.Stop();
+        service.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(30));
+    }
+
+    static bool SameFile(string a, string b)
+    {
+        if (!File.Exists(b)) return false;
+        if (string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase)) return true;
+        using var fa = File.OpenRead(a);
+        using var fb = File.OpenRead(b);
+        return fa.Length == fb.Length && SHA256.HashData(fa).AsSpan().SequenceEqual(SHA256.HashData(fb));
+    }
+
+    static void Sc(string arguments)
+    {
+        var (code, output) = Processes.Run(Path.Combine(Environment.SystemDirectory, "sc.exe"), arguments);
+        if (code != 0) throw new InvalidOperationException($"sc {arguments} failed ({code}): {output.Trim()}");
+    }
+}
+
+/// <summary>Admin commands for checking a PC by hand.</summary>
+internal static class Cli
+{
+    public static int Status()
+    {
+        var state = new DpapiStateStore(Paths.StateDir, NullLogger.Instance).Load();
+        var c = state.Config;
+        Console.WriteLine($"Agent version:    {AgentWorker.Version}");
+        Console.WriteLine($"Server:           {Settings.ServerUrl ?? "(none)"}");
+        Console.WriteLine($"Config version:   {c?.Version ?? "(none yet)"}");
+        Console.WriteLine($"Room:             {c?.Offline?.Room ?? "(none)"}");
+        Console.WriteLine($"Offline account:  {state.OfflineAccount ?? "(none)"}");
+        Console.WriteLine($"Wi-Fi network:    {c?.Wifi?.Ssid ?? "(none)"}");
+        Console.WriteLine($"Wi-Fi lock:       {(state.LockedSsids is { } l ? "on, allows " + string.Join(", ", l) : "off")}");
+        Console.WriteLine($"Maintenance:      {(state.MaintenanceUntil is { } m && m > DateTimeOffset.UtcNow ? "until " + m.ToLocalTime() : "off")}");
+        Console.WriteLine($"Unsent events:    {state.PendingEvents.Count}");
+        foreach (var e in state.PendingEvents.TakeLast(10))
+            Console.WriteLine($"  {e.Time.ToLocalTime():yyyy-MM-dd HH:mm:ss} {e.Kind} {string.Join(" ", e.Data.Select(d => $"{d.Key}={d.Value}"))}");
+        return 0;
+    }
+
+    /// <summary>Prints this room's current offline code, for testing without a phone.</summary>
+    public static int Code()
+    {
+        var offline = new DpapiStateStore(Paths.StateDir, NullLogger.Instance).Load().Config?.Offline;
+        if (OfflineSettings.From(offline) is not { } s)
+        {
+            Console.Error.WriteLine("No offline unlock configured on this PC yet.");
+            return 1;
+        }
+        var now = DateTimeOffset.UtcNow;
+        Console.WriteLine($"{s.CodeFor(OfflineCode.StepOf(now, s.StepSeconds))}  (room {offline!.Room}, {OfflineCode.SecondsLeft(now, s.StepSeconds)} s left)");
+        return 0;
+    }
+}

@@ -28,6 +28,18 @@ ADRs 0001–0003 are accepted. The first code, the school registry (`registry/`)
    laptop in `spikes/samba-ad-trial/`.
 3. **Deployment and network access**: ADR 0003 (on-site server, AD realm `ad.<domain>`,
    public web entry via Cloudflare Tunnel pending school approval and a port 7844 test).
+   - Approving Cloudflare is more than a yes. Since KVKK's 2024 changes it needs a signed KVKK
+     standard contract, notified to the Authority within 5 business days, and Cloudflare may not
+     offer one. The likely replacement is a self-run TLS-passthrough relay hosted in Turkey. That
+     needs a new ADR.
+   - **Paused (2026-12-13):** the public relay/tunnel. Local work (lab PCs) comes first. Nothing
+     local depends on the relay.
+4. **School registry**: ADR 0004 (proposed), in `registry/`.
+5. **Offline classroom unlock**: ADR 0005 (proposed): a shared local account whose password the
+   lab PC agent rotates to a TOTP code with a long step. It depends on the agent.
+6. **Lab PCs**: ADR 0006 (proposed): Veyon for room control and screen monitoring (if the school
+   Wi-Fi allows PC-to-PC traffic), plus our C# agent `mlab-agent` for profile wipe, the offline
+   unlock, a Wi-Fi lock and status. It reports to a Python server in `apps/lab-pcs/`.
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 
@@ -40,6 +52,7 @@ This folder is a monorepo: the core auth service plus the systems that connect t
 | `docs/decisions/`  | ADRs, numbered, one decision per file. Format is in its README.       |
 | `spikes/`          | Throwaway experiments that inform ADRs. They're not production code; keep each one's findings in its README. |
 | `registry/`        | The school registry (ADR 0004): imports student lists and manages AD accounts, home folders, quotas and password slips. |
+| `apps/lab-pcs/`    | Lab PC management (ADR 0006): the `mlab-agent` Windows service, and later its Python server. |
 | `apps/<name>/` (planned) | Each system that authenticates against the core. Each has its own README, plus its own `CLAUDE.md` when it has its own rules. |
 | `deploy/` (planned) | Compose files, bootstrap script, ops notes.                          |
 
@@ -51,6 +64,8 @@ Create a planned directory only when there's something to put in it.
 - Registry against the local trial: create `registry/.env` from the trial block in
   `registry/.env.example`, then run `uv run mlab-registry import <file>`. It's a dry run unless
   `--apply` is given.
+- Agent tests: `cd apps/lab-pcs/agent && dotnet test` (core logic, runs on Linux). Windows build:
+  `dotnet publish src/MLab.Agent -c Release -o dist` gives a self-contained `dist/mlab-agent.exe`.
 
 ## Hard constraints
 
