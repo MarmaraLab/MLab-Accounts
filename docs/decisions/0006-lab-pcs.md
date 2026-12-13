@@ -77,7 +77,7 @@ users.
 - **Features:**
   1. **Status:** PC name, who is signed in, agent version, Wi-Fi state, and whether offline mode
      is on.
-  2. **Profile wipe** (below).
+  2. **Profile wipe and shared-folder cleanup** (below).
   3. **Offline unlock** (ADR 0005).
   4. **Wi-Fi lock** (below).
   5. **Veyon configuration** (above).
@@ -94,10 +94,52 @@ users.
     domain's SID locally from the LSA, so this works while the DC is down.
   - a configurable keep list (for admins)
 - Students are standard users, so almost everything they change lives in their profile. A
-  profile wipe covers that. A full revert-to-boot (VHDX differencing disks, which Pro supports) is
-  for later, in its own ADR.
+  profile wipe covers that, and the shared-folder cleanup (below) covers the rest. A full
+  revert-to-boot (VHDX differencing disks, which Pro supports) is for later, in its own ADR.
 - **Desktop and Documents are redirected to `H:` by GPO**, so files saved there survive the wipe.
   To trial with Samba's GPO tooling.
+
+### Shared folders
+
+- **The gap:** a standard user can write to a few places outside their profile, and what they
+  leave there survives the profile wipe. On a stock Windows 11 24H2 laptop, about 100 of 14,000
+  folders let a standard user create files or folders:
+  - the top level of `C:\`, `ProgramData` and many of its subfolders, and `C:\Users\Public`
+  - `C:\Windows\Temp`, the recycle bins, and the Task Scheduler and print spooler stores
+
+  Scheduled tasks a student registers survive too.
+- **Close:** the agent takes students' create rights off the top level of `C:\`, `ProgramData`
+  and `Public`.
+  - Only those folders' own entries change. What their subfolders inherit stays the same, so
+    nothing below them is rewritten.
+  - The original permissions are kept in the agent's state, and put back by `uninstall` or when
+    the cleanup is turned off.
+- **Sweep:** after each profile wipe, the agent walks the fixed NTFS drives in the background
+  (about 4 s on the trial laptop). In every folder where students can create, it deletes what
+  student accounts own.
+  - A standard user can't give a file to another owner, so the owner says whose it is.
+  - Links are deleted, never followed, even if a student swaps a folder for one while the sweep
+    runs. The sweep runs as SYSTEM, and following a link there would let a student delete any
+    file on the PC. So nothing goes by a path a student could redirect:
+    - a path is opened with `OBJ_DONT_REPARSE`, which fails if any folder on the way is a link;
+    - the owner is checked again on the handle that deletes;
+    - what's inside a folder is listed and deleted through handles, never by path.
+  - Everything is opened for backup, with the backup and restore privileges SYSTEM holds. So a
+    student can't lock the agent out of their files, and no owner or permission is ever changed.
+  - Skipped: the profiles (the wipe handles those), the Task Scheduler and print spooler stores,
+    the machine key stores, and large system folders students can't write to.
+  - Files of signed-in students are left alone.
+- **Scheduled tasks** that run as a student are removed through the Task Scheduler API.
+- **Student** means:
+  - an account of the joined domain with a RID of 1000 or more, not on the keep list
+    (domain groups such as Domain Users have lower RIDs and never count);
+  - or the offline account.
+- **Config:**
+  - `wipe.shared` turns the cleanup on (the default) or off. Turning it on takes effect at the
+    next wipe.
+  - `wipe.keepPaths` lists folders the cleanup leaves alone, for software that needs them.
+  - `mlab-agent sweep` lists what the cleanup would delete on a PC, without deleting anything.
+    Run it on each new PC image first.
 
 ### Wi-Fi lock
 

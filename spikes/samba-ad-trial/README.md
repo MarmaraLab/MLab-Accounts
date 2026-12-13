@@ -198,6 +198,53 @@ installed during one restart and restarted a second time.
   held up the agent's first step after an update. Until its first DC probe answers, the agent
   now uses the SIDs it cached.
 
+### Round 4: shared folders (agent 0.3.0)
+
+A survey of the laptop found 101 folders, out of 13,983, where a standard user can create files
+or folders (see ADR 0006, "Shared folders"). Test leftovers were planted, each owned by the
+trial student through `icacls /setowner`:
+- folders and files at the top of `C:\`, in `ProgramData`, `Public\Documents` and `Windows\Temp`
+- a hidden, read-only file
+- a folder that shuts out SYSTEM and the admins
+- a junction to a folder an admin owns, holding a canary file
+
+| Tested | Result |
+| --- | --- |
+| `mlab-agent sweep` (dry run) | Walked 13,797 folders in 5.2 s (3.8 s once handle-based). Listed 60 entries and 13 tasks, all owned by trial accounts. |
+| First real sweep | 60 deleted, 0 failed, 13 tasks removed, 5 s after the agent started. The planted items were gone, the junction too, and the canary was intact. |
+| What else it found | What Windows and apps leave outside the profile for each account: AppX deployment logs in `Windows\Temp`, WER temp files, per-user recycle bins, Lenovo Power Manager files in `ProgramData`, and three OneDrive tasks per account |
+| Closing | Students can no longer create at the top of `C:\`, `ProgramData` or `Public`. A basic-user token (`runas /trustlevel:0x20000`) was refused at `C:\` and `ProgramData`, could still create in `Windows\Temp`, and could create in both before the close. |
+| Turning the cleanup off, and `uninstall` | All three folders' permissions came back identical to the saved originals |
+| Turning it back on | Nothing changed until the next wipe, which closed and swept |
+| Handle-based delete (second plant) | A student folder with a 300-level tree, a junction and a directory symlink to a canary, a folder shutting out SYSTEM, and a read-only hidden file: deleted, 0 failures, no ownership taken. The canary was intact. |
+| A student's file behind an admin's junction | Its folder is closed to students; the junction sits in a writable folder. Neither the file nor the junction was touched. |
+| `OBJ_DONT_REPARSE` on 24H2 | A file opens by its direct NT path. The same file through a junction is refused with `STATUS_REPARSE_POINT_ENCOUNTERED`; without the flag, the junction is followed. |
+
+**Findings:**
+- **`SetFileSecurity` drops the auto-inherited flag** (the `AI` in `D:PAI`) unless the descriptor
+  asks for it with `SE_DACL_AUTO_INHERIT_REQ`. Access was unaffected, but a restore must be exact;
+  the agent now asks.
+- **The first delete went by path, which a student could redirect.** Found by review before
+  the commit, not by testing.
+  - A student signed in during the sweep could swap a folder inside their leftovers for a junction
+    to `System32`, between the sweep's listing and its delete.
+  - The delete would follow it, and on "access denied" it took ownership of whatever it found.
+    That is a delete-anything primitive for SYSTEM, a known route to full admin.
+  - It now opens paths with `OBJ_DONT_REPARSE` and checks the owner again on the handle it deletes
+    through. It works through handles from there on, and uses the backup and restore privileges
+    instead of taking ownership.
+- **A student can deny everyone, SYSTEM included, the right to read their folder's
+  permissions.** Opening for backup gets past that.
+- **A queued sweep could run with a stale list of who's signed in.** One that came due while the
+  cleanup was off ran as soon as it was turned on, possibly during a student's session. It's now
+  dropped, and turning the cleanup on waits for the next wipe.
+- **Testing as a standard user from SSH is awkward.**
+  - An S4U scheduled task with the "Limited" run level still got a full admin token for an admin
+    account.
+  - Registering an S4U task for a domain account over SSH was refused.
+  - `Public` lets only INTERACTIVE, BATCH and SERVICE write, so checking it as a student needs a
+    real sign-in. Still to do.
+
 ## Per-student quotas (tested 2026-12-11)
 
 Home folders sit on their own XFS filesystem mounted with `prjquota`. `quotas.sh` makes each

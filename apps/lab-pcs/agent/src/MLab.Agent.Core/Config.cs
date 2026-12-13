@@ -54,6 +54,12 @@ public sealed record WipeConfig
     public bool Enabled { get; init; } = true;
     /// <summary>Accounts whose profiles are never deleted, as <c>DOMAIN\name</c>.</summary>
     public IReadOnlyList<string> Keep { get; init; } = [];
+    /// <summary>Also clean up outside the profiles: close the top level of the shared folders
+    /// and delete what students own wherever they can write.</summary>
+    public bool Shared { get; init; } = true;
+    /// <summary>Folders (absolute paths) that the shared-folder cleanup leaves alone, for software
+    /// that needs them.</summary>
+    public IReadOnlyList<string> KeepPaths { get; init; } = [];
 }
 
 public sealed record VeyonConfig

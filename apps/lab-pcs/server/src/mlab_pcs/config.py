@@ -36,6 +36,8 @@ _ACCOUNT = re.compile(r'^[^"/\\\[\]:;|=,+*?<>@\s][^"/\\\[\]:;|=,+*?<>@]{0,19}$')
 _PREFIX = re.compile(r"^[A-Za-z0-9\-_.!]{0,16}$")
 _PASSPHRASE = re.compile(r"^[\x20-\x7e]{8,63}$")
 _HEX_KEY = re.compile(r"^[0-9A-Fa-f]{64}$")
+# An absolute local Windows path, matching the agent's check.
+_LOCAL_PATH = re.compile(r'^[A-Za-z]:\\(?:[^\\/:*?"<>|\x00-\x1f]+(?:\\[^\\/:*?"<>|\x00-\x1f]+)*\\?)?$')
 _ROOM = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 
 
@@ -83,6 +85,8 @@ class Settings:
     wifi: Wifi | None = None
     wipe_enabled: bool = True
     wipe_keep: tuple[str, ...] = ()
+    wipe_shared: bool = True
+    wipe_keep_paths: tuple[str, ...] = ()
     veyon_config: str = ""
     veyon_keys_dir: str = ""
     issuer: str = "MLab"
@@ -124,6 +128,8 @@ class Settings:
             wifi=wifi,
             wipe_enabled=_bool("MLAB_PCS_WIPE", True),
             wipe_keep=_list("MLAB_PCS_WIPE_KEEP"),
+            wipe_shared=_bool("MLAB_PCS_WIPE_SHARED", True),
+            wipe_keep_paths=_list("MLAB_PCS_WIPE_KEEP_PATHS"),
             veyon_config=e("MLAB_PCS_VEYON_CONFIG", "").strip(),
             veyon_keys_dir=e("MLAB_PCS_VEYON_KEYS_DIR", "").strip(),
             issuer=e("MLAB_PCS_ISSUER", "MLab").strip() or "MLab",
@@ -164,6 +170,8 @@ class Settings:
                 errors.append("MLAB_PCS_WIFI_SECURITY must be wpa2-psk or open")
         if any(not k.strip() for k in self.wipe_keep):
             errors.append("MLAB_PCS_WIPE_KEEP has an empty entry")
+        if any(not _LOCAL_PATH.match(p) for p in self.wipe_keep_paths):
+            errors.append(r"MLAB_PCS_WIPE_KEEP_PATHS must hold absolute paths such as C:\Folder")
         if self.veyon_config and not Path(self.veyon_config).is_file():
             errors.append("MLAB_PCS_VEYON_CONFIG is not a file")
         if self.veyon_keys_dir and not Path(self.veyon_keys_dir).is_dir():

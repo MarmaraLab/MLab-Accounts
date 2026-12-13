@@ -10,7 +10,8 @@ public sealed record Platform(
     IWifi Wifi,
     IVeyon Veyon,
     IServerClient Server,
-    IStateStore Store);
+    IStateStore Store,
+    ISharedFolders Shared);
 
 public interface IDcProbe
 {
@@ -74,6 +75,41 @@ public interface IWifi
     IDisposable? WatchChanges(Action changed);
 }
 
+/// <summary>Places outside the profiles that students can write to (ADR 0006).</summary>
+public interface ISharedFolders
+{
+    /// <summary>Folders whose top level is closed to students: the system drive's root,
+    /// ProgramData and the Public profile.</summary>
+    IReadOnlyList<string> CloseRoots { get; }
+
+    /// <summary>Where the sweep starts: each fixed drive's root, and the Public profile.</summary>
+    IReadOnlyList<string> SweepRoots { get; }
+
+    /// <summary>Checked even where students can't add things: the recycle bins.</summary>
+    IReadOnlyList<string> AlwaysCheck { get; }
+
+    /// <summary>Never entered: the profiles (the profile wipe covers them), and stores that
+    /// Windows services manage: the Task Scheduler's, the print spooler's, the key stores.</summary>
+    IReadOnlyList<string> NeverSweep { get; }
+
+    IFileTree Files { get; }
+
+    /// <summary>The folder's own access list as SDDL, to put back later.</summary>
+    string ReadSddl(string folder);
+
+    IReadOnlyList<AceInfo> ReadAcl(string folder);
+
+    /// <summary>Sets the folder's own access list, leaving its subfolders as they are.</summary>
+    void WriteAcl(string folder, IReadOnlyList<AceInfo> acl);
+
+    /// <summary>Puts back an access list read with <see cref="ReadSddl"/>.</summary>
+    void WriteSddl(string folder, string sddl);
+
+    IReadOnlyList<ScheduledTaskInfo> Tasks();
+
+    void DeleteTask(string path);
+}
+
 public interface IVeyon
 {
     bool Installed { get; }
@@ -106,6 +142,9 @@ public sealed class AgentState
     public string? AppliedVeyonVersion { get; set; }
     /// <summary>Resolved SIDs of the wipe keep list, so the wipe works with no DC.</summary>
     public Dictionary<string, string> KeepSids { get; set; } = [];
+    /// <summary>Folders whose top level the agent closed to students, with their access lists
+    /// from before (SDDL), to put back if the cleanup is turned off or the agent uninstalled.</summary>
+    public Dictionary<string, string> ClosedFolders { get; set; } = [];
     public DateTimeOffset? MaintenanceUntil { get; set; }
     public List<AgentEvent> PendingEvents { get; set; } = [];
 }

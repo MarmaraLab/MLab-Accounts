@@ -47,7 +47,8 @@ internal sealed class AgentWorker(ILogger<AgentWorker> log, IHostLifetime lifeti
             new WinWifi(log),
             new WinVeyon(dir),
             server,
-            new DpapiStateStore(dir, log));
+            new DpapiStateStore(dir, log),
+            new WinSharedFolders());
 
         log.LogInformation("mlab-agent {Version} starting, server {Server}", Version, url?.AbsoluteUri ?? "none");
         try

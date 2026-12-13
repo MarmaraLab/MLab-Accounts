@@ -64,7 +64,8 @@ internal static class Installer
         return 0;
     }
 
-    /// <summary>Removes the service and lifts what it put in place: the Wi-Fi lock and the offline account.</summary>
+    /// <summary>Removes the service and lifts what it put in place: the Wi-Fi lock, the offline account
+    /// and the closed folders.</summary>
     public static int Uninstall()
     {
         using var service = Find();
@@ -73,9 +74,29 @@ internal static class Installer
         var state = Directory.Exists(Paths.StateDir) ? store.Load() : new AgentState();
         if (state.LockedSsids is { } locked) new WinWifi(NullLogger.Instance).ClearFilters(locked);
         if (state.OfflineAccount is { } account) new WinOfflineAccount().Disable(account);
+        var shared = new WinSharedFolders();
+        var notReopened = 0;
+        foreach (var (folder, before) in state.ClosedFolders)
+        {
+            try
+            {
+                shared.WriteSddl(folder, before);
+            }
+            catch (Exception e)
+            {
+                notReopened++;
+                Console.Error.WriteLine($"Couldn't put back the permissions of {folder}: {e.Message}");
+            }
+        }
         if (service is not null) Sc($"delete {ServiceName}");
+        if (notReopened > 0)
+        {
+            // The state holds the original permissions: keep it so that a second run can retry.
+            Console.Error.WriteLine($"MLabAgent removed, but {Paths.StateDir} is kept until the folders above are reopened: run uninstall again.");
+            return 1;
+        }
         if (Directory.Exists(Paths.StateDir)) Directory.Delete(Paths.StateDir, recursive: true);
-        Console.WriteLine("MLabAgent removed. The Wi-Fi filter is lifted and the offline account disabled.");
+        Console.WriteLine("MLabAgent removed. The Wi-Fi filter is lifted, the offline account disabled, and closed folders reopened.");
         if (!string.Equals(Environment.ProcessPath, Target, StringComparison.OrdinalIgnoreCase) && File.Exists(Target))
             File.Delete(Target);
         return 0;
@@ -143,6 +164,7 @@ internal static class Cli
         Console.WriteLine($"Wi-Fi network:    {c?.Wifi?.Ssid ?? "(none)"}");
         Console.WriteLine($"Wi-Fi lock:       {(state.LockedSsids is { } l ? "on, allows " + string.Join(", ", l) : "off")}");
         Console.WriteLine($"Maintenance:      {(state.MaintenanceUntil is { } m && m > DateTimeOffset.UtcNow ? "until " + m.ToLocalTime() : "off")}");
+        Console.WriteLine($"Closed folders:   {(state.ClosedFolders.Count > 0 ? string.Join(", ", state.ClosedFolders.Keys) : "(none)")}");
         Console.WriteLine($"Unsent events:    {state.PendingEvents.Count}");
         foreach (var e in state.PendingEvents.TakeLast(10))
             Console.WriteLine($"  {e.Time.ToLocalTime():yyyy-MM-dd HH:mm:ss} {e.Kind} {string.Join(" ", e.Data.Select(d => $"{d.Key}={d.Value}"))}");
@@ -159,6 +181,58 @@ internal static class Cli
         {
             return $"(can't read: {e.Message})";
         }
+    }
+
+    /// <summary>
+    /// Lists what the shared-folder cleanup would delete on this PC, deleting nothing: for
+    /// checking a new PC image, or lab software, before the cleanup runs for real.
+    /// </summary>
+    public static int Sweep()
+    {
+        var state = new DpapiStateStore(Paths.StateDir, NullLogger.Instance).Load();
+        if (state.Config?.Wipe is not { } wipe)
+        {
+            Console.Error.WriteLine("No wipe settings from the server yet.");
+            return 1;
+        }
+        var missing = wipe.Keep.Where(k => !state.KeepSids.ContainsKey(k)).ToList();
+        if (missing.Count > 0)
+        {
+            Console.Error.WriteLine($"The keep list isn't resolved yet ({string.Join(", ", missing)}); the agent does that while the DC is reachable.");
+            return 1;
+        }
+        var domainSid = Native.PrimaryDomainSid();
+        var offlineName = state.Config?.Offline?.Account ?? state.OfflineAccount;
+        var offlineSid = offlineName is null ? null : new WinOfflineAccount().Sid(offlineName);
+        var students = new StudentFilter(domainSid, state.KeepSids.Values.ToHashSet(StringComparer.OrdinalIgnoreCase), offlineSid);
+        var signedIn = new WinProfiles().List().Where(p => p.Loaded).Select(p => p.Sid).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        bool IsStudent(string? sid) => students.Matches(sid) && !signedIn.Contains(sid!);
+
+        var shared = new WinSharedFolders();
+        var groups = SharedFolders.StudentGroups(domainSid);
+        Console.WriteLine($"Shared-folder cleanup is {(wipe.Enabled && wipe.Shared ? "on" : "off")} in this PC's config. A dry run:");
+        foreach (var folder in shared.CloseRoots)
+        {
+            var keep = SharedFolders.IsAtOrUnder(folder, wipe.KeepPaths);
+            var open = SharedFolders.CloseTopLevel(shared.ReadAcl(folder), groups) is not null;
+            Console.WriteLine($"  {folder}: {(keep ? "kept open (keep path)" : open ? "would be closed" : "closed")}");
+        }
+        var tree = new DryRunTree(shared.Files);
+        var r = SharedSweep.Run(tree, shared.SweepRoots, [.. shared.CloseRoots, .. shared.AlwaysCheck],
+            [.. shared.NeverSweep, .. wipe.KeepPaths], groups, IsStudent, CancellationToken.None);
+        foreach (var (path, owner) in tree.Deleted) Console.WriteLine($"  would delete {path}  (owner {owner})");
+        foreach (var task in shared.Tasks().Where(t => IsStudent(t.UserSid))) Console.WriteLine($"  would remove the task {task.Path}  (runs as {task.UserSid})");
+        Console.WriteLine($"Walked {r.Folders} folders; {r.Deleted} entries would be deleted.");
+        return 0;
+    }
+
+    sealed class DryRunTree(IFileTree inner) : IFileTree
+    {
+        public readonly List<(string Path, string? Owner)> Deleted = [];
+        public IEnumerable<FsEntry> Children(string directory) => inner.Children(directory);
+        public IReadOnlyList<AceInfo> Acl(string directory) => inner.Acl(directory);
+        public string? Owner(string path) => inner.Owner(path);
+        public void Delete(FsEntry entry, string owner) => Deleted.Add((entry.Path, owner));
     }
 
     /// <summary>Prints this room's current offline code, for testing without a phone.</summary>

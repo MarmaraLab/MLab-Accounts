@@ -31,7 +31,8 @@ def build(s: Settings, room: Room | None) -> dict[str, Any]:
         if w.key:
             wifi["key"] = w.key
         cfg["wifi"] = wifi
-    cfg["wipe"] = {"enabled": s.wipe_enabled, "keep": list(s.wipe_keep)}
+    cfg["wipe"] = {"enabled": s.wipe_enabled, "keep": list(s.wipe_keep), "shared": s.wipe_shared,
+                   "keepPaths": list(s.wipe_keep_paths)}
     if s.veyon_config:
         cfg["veyon"] = _veyon(s)
     cfg["version"] = _fingerprint(cfg)[:16]

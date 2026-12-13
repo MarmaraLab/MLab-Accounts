@@ -24,7 +24,7 @@ public class ProfileWipeTests
         var plan = ProfileWipe.Plan(
             [P(Student), P(Teacher), P(KeptAdmin), P(DomainAdministrator), P(LocalUser), P(Offline), P(Foreign),
              P("S-1-5-18", special: true), P("S-1-5-19"), P("S-1-12-1-5-6-7-8"), P(Machine + "-500")],
-            Domain, new HashSet<string> { KeptAdmin }, Offline);
+            new StudentFilter(Domain, new HashSet<string> { KeptAdmin }, Offline));
 
         Assert.Equal([Student, Teacher, Offline], plan.Delete.Select(p => p.Sid));
         Assert.Equal(0, plan.Busy);
@@ -33,7 +33,7 @@ public class ProfileWipeTests
     [Fact]
     public void Loaded_profiles_are_left_and_counted()
     {
-        var plan = ProfileWipe.Plan([P(Student, loaded: true), P(Teacher)], Domain, new HashSet<string>(), null);
+        var plan = ProfileWipe.Plan([P(Student, loaded: true), P(Teacher)], new StudentFilter(Domain, new HashSet<string>(), null));
         Assert.Equal([Teacher], plan.Delete.Select(p => p.Sid));
         Assert.Equal(1, plan.Busy);
     }
@@ -44,9 +44,20 @@ public class ProfileWipeTests
     [InlineData("S-1-5-32")] // not a domain SID
     public void Without_a_domain_only_the_offline_profile_goes(string? domain)
     {
-        var plan = ProfileWipe.Plan([P(Student), P(LocalUser), P(Offline)], domain, new HashSet<string>(), Offline);
+        var plan = ProfileWipe.Plan([P(Student), P(LocalUser), P(Offline)], new StudentFilter(domain, new HashSet<string>(), Offline));
         Assert.Equal([Offline], plan.Delete.Select(p => p.Sid));
     }
+
+    [Theory]
+    [InlineData(Domain + "-513")]  // Domain Users: a file can be owned by a group
+    [InlineData(Domain + "-512")]  // Domain Admins
+    [InlineData(Domain + "-501")]  // Guest
+    [InlineData(Domain + "-1105-7")] // not a user SID of this domain
+    [InlineData(Domain + "-x")]
+    [InlineData(Domain)]
+    [InlineData(null)]
+    public void The_domain_s_own_accounts_and_groups_are_not_students(string? sid) =>
+        Assert.False(new StudentFilter(Domain, new HashSet<string>(), Offline).Matches(sid));
 }
 
 public class WifiTests

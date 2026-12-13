@@ -51,10 +51,13 @@ def test_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MLAB_PCS_WIFI_ALLOWED", "Okul, Okul-5G")
     monkeypatch.setenv("MLAB_PCS_WIFI_LOCK", "no")
     monkeypatch.setenv("MLAB_PCS_WIPE_KEEP", r"MLAB\Administrator, MLAB\yonetici")
+    monkeypatch.setenv("MLAB_PCS_WIPE_SHARED", "off")
+    monkeypatch.setenv("MLAB_PCS_WIPE_KEEP_PATHS", r"C:\ProgramData\Vendor, D:\Projects")
     s = Settings.from_env()
     assert (s.listen_host, s.listen_port, s.realm) == ("127.0.0.1", 9443, "AD.MLAB.TEST")
     assert s.wifi == Wifi(ssid="Okul", key="synthetic-pass-123", allowed=("Okul", "Okul-5G"), lock=False)
     assert s.wipe_keep == (r"MLAB\Administrator", r"MLAB\yonetici")
+    assert (s.wipe_shared, s.wipe_keep_paths) == (False, (r"C:\ProgramData\Vendor", r"D:\Projects"))
     assert s.problems() == []
 
 
@@ -83,6 +86,8 @@ def test_bad_numbers_and_booleans_are_errors(monkeypatch: pytest.MonkeyPatch) ->
     {"offline": Offline(prefix="La b")},
     {"offline": Offline(step=30)},
     {"checkin_seconds": 5},
+    {"wipe_keep_paths": ("ProgramData",)},
+    {"wipe_keep_paths": (r"\\server\share",)},
 ])
 def test_rejects_what_agents_would_reject(settings: Settings, change: dict) -> None:
     assert replace(settings, **change).problems()
@@ -101,7 +106,7 @@ def test_config_for_a_pc_in_a_room(settings: Settings) -> None:
                               "digits": 6, "enterAfterSeconds": 120, "leaveAfterSeconds": 30, "room": "lab-1"}
     assert cfg["wifi"] == {"ssid": "Okul", "security": "wpa2-psk", "key": "synthetic-pass-123", "hidden": False,
                            "allowed": [], "lock": True}
-    assert cfg["wipe"] == {"enabled": True, "keep": [r"MLAB\yonetici"]}
+    assert cfg["wipe"] == {"enabled": True, "keep": [r"MLAB\yonetici"], "shared": True, "keepPaths": []}
     assert cfg["checkInSeconds"] == 30 and len(cfg["version"]) == 16
 
 

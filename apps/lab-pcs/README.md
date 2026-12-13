@@ -4,6 +4,9 @@ Management of the Windows 11 Pro lab PCs (ADR 0006). Veyon handles room control 
 monitoring. Our agent handles the rest:
 - **Profile wipe:** at startup and after each logoff, deletes the profiles of domain accounts that
   aren't signed in, and the offline account's profile.
+- **Shared-folder cleanup:** closes the top level of `C:\`, `ProgramData` and `Public` to
+  students. After each wipe, it deletes what students own wherever they can still write, and their
+  scheduled tasks.
 - **Offline classroom unlock (ADR 0005):** when the DC has been unreachable for 2 minutes, enables
   a shared local account. Its password is `Lab` plus a TOTP code with a 10-minute step.
 - **Wi-Fi lock:**
@@ -24,10 +27,11 @@ monitoring. Our agent handles the rest:
 ## Status
 
 - **Agent:** unit-tested on Linux, including contract tests against the server's JSON.
-  - **Tested on Windows 11 Pro (2026-12-13):** Kerberos check-in, profile wipe, and the full
-    offline-unlock cycle. Results are in `spikes/samba-ad-trial/README.md`.
-  - **Still to test:** the Wi-Fi lock (WLAN API calls and netsh filters) and the `veyon-cli` key
-    import.
+  - **Tested on Windows 11 Pro (2026-12-13):** Kerberos check-in, profile wipe, the full
+    offline-unlock cycle, the Wi-Fi lock, restarts and the shared-folder cleanup. Results are in
+    `spikes/samba-ad-trial/README.md`.
+  - **Still to test:** the `veyon-cli` key import, and the shared-folder cleanup after a real
+    student session.
 - **Server:** written and tested. Its Kerberos check-in was checked against the trial DC with a
   real computer ticket (see `spikes/samba-ad-trial/README.md`).
 
@@ -48,7 +52,9 @@ From an administrator prompt (or a GPO startup script, since `install` is idempo
 mlab-agent.exe install --server https://pcs.ad.example.org
 mlab-agent.exe status
 mlab-agent.exe code        & rem this room's current offline code
-mlab-agent.exe uninstall   & rem also lifts the Wi-Fi filter and disables the offline account
+mlab-agent.exe sweep       & rem what the shared-folder cleanup would delete; deletes nothing
+mlab-agent.exe uninstall   & rem also lifts the Wi-Fi filter, disables the offline account
+                           & rem and reopens the closed folders
 ```
 
 A GPO can set the server URL instead, at `HKLM\SOFTWARE\Policies\MLab\Agent\ServerUrl`. State is

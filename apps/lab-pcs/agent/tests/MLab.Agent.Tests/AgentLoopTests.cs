@@ -31,6 +31,7 @@ public class AgentLoopTests
         public readonly FakeVeyon Veyon = new();
         public readonly FakeServer Server = new();
         public readonly FakeStore Store = new();
+        public readonly FakeShared Shared = new();
         public readonly AgentLoop Loop;
         public bool ShuttingDown;
 
@@ -38,7 +39,7 @@ public class AgentLoopTests
         {
             Store.State.Config = saved;
             Wifi.Account = Account;
-            Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store),
+            Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store, Shared),
                 NullLogger.Instance, Time, "0.1.0") { WakeSettle = TimeSpan.Zero, SystemShutdown = () => ShuttingDown };
             Loop.Start();
         }
@@ -138,6 +139,135 @@ public class AgentLoopTests
         await stop.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
         Assert.Null(f.Wifi.Changed); // unsubscribed
+    }
+
+    // --- Shared folders -----------------------------------------------------------------
+
+    const string OtherStudentSid = "S-1-5-21-900-800-700-1106";
+    static readonly IReadOnlySet<string> StudentGroups = SharedFolders.StudentGroups("S-1-5-21-900-800-700");
+
+    static Fakes WithStudentLeftovers(AgentConfig cfg)
+    {
+        var f = new Fakes(cfg);
+        f.Profiles.Resolve[@"MLAB\yonetici"] = AdminSid;
+        f.Shared.Tree
+            .File(@"C:\ProgramData\game.exe", StudentSid)
+            .File(@"C:\ProgramData\admin-notes.txt", AdminSid)
+            .Dir(@"C:\ProgramData\Vendor", FakeTree.Writable, owner: FakeTree.Admins)
+            .File(@"C:\ProgramData\Vendor\cheat.dll", OtherStudentSid)
+            .Dir(@"C:\Users\Public\Documents", FakeTree.Writable)
+            .File(@"C:\Users\Public\Documents\answers.txt", OtherStudentSid);
+        return f;
+    }
+
+    static IEnumerable<AgentEvent> Events(Fakes f) => f.Server.Reports.SelectMany(r => r.Events).Concat(f.Store.State.PendingEvents);
+    static AgentEvent Single(Fakes f, string kind) => Events(f).Single(e => e.Kind == kind);
+
+    [Fact]
+    public async Task After_the_startup_wipe_the_shared_folders_are_closed_and_swept()
+    {
+        var f = WithStudentLeftovers(Config);
+        await f.Steps(1);
+        foreach (var folder in f.Shared.CloseRoots)
+        {
+            Assert.False(SharedFolders.StudentsCanCreate(f.Shared.Tree[folder].Acl, StudentGroups));
+            Assert.Equal("D:before " + folder, f.Store.State.ClosedFolders[folder]);
+        }
+        Assert.Equal(3, Events(f).Count(e => e.Kind == "shared-closed"));
+
+        await Eventually(() => f.Shared.Tree.Deleted.Count == 3);
+        await f.Steps(1);
+        Assert.True(f.Shared.Tree.Exists(@"C:\ProgramData\admin-notes.txt"));
+        var sweep = Single(f, "shared-sweep");
+        Assert.Equal(("3", "0", "0"), (sweep.Data["deleted"], sweep.Data["failed"], sweep.Data["tasks-removed"]));
+    }
+
+    [Fact]
+    public async Task Turning_the_cleanup_off_puts_the_permissions_back()
+    {
+        var f = WithStudentLeftovers(Config);
+        await f.Steps(1);
+        Assert.Equal(3, f.Store.State.ClosedFolders.Count);
+
+        f.Server.Responses.Enqueue(new CheckInResponse { Config = Config with { Version = "v2", Wipe = Config.Wipe! with { Shared = false } } });
+        f.Time.Advance(TimeSpan.FromSeconds(30));
+        await f.Steps(3);
+        Assert.Equal(3, f.Shared.Restored.Count);
+        Assert.Equal("D:before C:\\ProgramData", f.Shared.Restored[@"C:\ProgramData"]);
+        Assert.Empty(f.Store.State.ClosedFolders);
+        Assert.Equal(3, Events(f).Count(e => e.Kind == "shared-reopened"));
+    }
+
+    [Fact]
+    public async Task Turning_the_cleanup_on_waits_for_the_next_wipe()
+    {
+        var f = WithStudentLeftovers(Config with { Wipe = Config.Wipe! with { Shared = false } });
+        await f.Steps(1); // the startup wipe, with the cleanup off
+
+        // A student signs in, then the cleanup is turned on: their session is left alone.
+        f.Sessions.Current = [new SessionInfo(2, "MLAB", "25-1105", "active")];
+        f.Profiles.Current = [new(StudentSid, @"C:\Users\25-1105", true, false)];
+        f.Server.Responses.Enqueue(new CheckInResponse { Config = Config with { Version = "v2" } });
+        f.Time.Advance(TimeSpan.FromSeconds(30));
+        await f.Steps(3);
+        Assert.Empty(f.Store.State.ClosedFolders);
+        Assert.Empty(f.Shared.Tree.Deleted);
+
+        // The wipe after they sign out closes the folders and sweeps.
+        f.Sessions.Current = [];
+        f.Profiles.Current = [new(StudentSid, @"C:\Users\25-1105", false, false)];
+        await f.Steps(2);
+        Assert.Equal(3, f.Store.State.ClosedFolders.Count);
+        await Eventually(() => f.Shared.Tree.Deleted.Count == 3);
+    }
+
+    [Fact]
+    public async Task Keep_paths_are_neither_closed_nor_swept()
+    {
+        var f = WithStudentLeftovers(Config with { Wipe = Config.Wipe! with { KeepPaths = [@"C:\ProgramData"] } });
+        await f.Steps(1);
+        Assert.Equal(SharedFoldersTests.ProgramData, f.Shared.Tree[@"C:\ProgramData"].Acl);
+        Assert.False(f.Store.State.ClosedFolders.ContainsKey(@"C:\ProgramData"));
+
+        await Eventually(() => f.Shared.Tree.Deleted.Count == 1);
+        await f.Steps(1);
+        Assert.Equal([@"C:\Users\Public\Documents\answers.txt"], f.Shared.Tree.Deleted);
+    }
+
+    [Fact]
+    public async Task A_signed_in_students_things_are_left_alone()
+    {
+        var f = WithStudentLeftovers(Config);
+        f.Sessions.Current = [new SessionInfo(2, "MLAB", "25-1105", "active")];
+        f.Profiles.Current = [new(StudentSid, @"C:\Users\25-1105", true, false)];
+        await f.Steps(1);
+        await Eventually(() => f.Shared.Tree.Deleted.Count == 2);
+        await f.Steps(1);
+        Assert.True(f.Shared.Tree.Exists(@"C:\ProgramData\game.exe"));
+    }
+
+    [Fact]
+    public async Task Removes_scheduled_tasks_that_run_as_a_student()
+    {
+        var f = WithStudentLeftovers(Config);
+        f.Shared.TaskList = [new(@"\StudentTask", StudentSid), new(@"\AdminTask", AdminSid), new(@"\Microsoft\Windows\Defrag", null)];
+        await f.Steps(1);
+        await Eventually(() => f.Shared.DeletedTasks.Count == 1);
+        await f.Steps(1);
+        Assert.Equal([@"\StudentTask"], f.Shared.DeletedTasks);
+        Assert.Equal("1", Single(f, "shared-sweep").Data["tasks-removed"]);
+    }
+
+    [Fact]
+    public async Task Without_the_keep_list_nothing_outside_the_profiles_is_touched_either()
+    {
+        var f = WithStudentLeftovers(Config);
+        f.Profiles.Resolve.Clear();
+        await f.Steps(3);
+        await Task.Delay(50);
+        Assert.Empty(f.Store.State.ClosedFolders);
+        Assert.Empty(f.Shared.Tree.Deleted);
+        Assert.Equal(SharedFoldersTests.DriveRoot, f.Shared.Tree[@"C:\"].Acl);
     }
 
     static async Task Eventually(Func<bool> condition)
@@ -502,6 +632,30 @@ public class AgentLoopTests
             Reports.Add(report);
             return Task.FromResult(Responses.TryDequeue(out var r) ? r : new CheckInResponse());
         }
+    }
+
+    sealed class FakeShared : ISharedFolders
+    {
+        public readonly FakeTree Tree = new FakeTree()
+            .Dir(@"C:\", SharedFoldersTests.DriveRoot)
+            .Dir(@"C:\ProgramData", SharedFoldersTests.ProgramData)
+            .Dir(@"C:\Users")
+            .Dir(@"C:\Users\Public", SharedFoldersTests.Public)
+            .Dir(@"C:\$Recycle.Bin");
+        public readonly Dictionary<string, string> Restored = new(StringComparer.OrdinalIgnoreCase);
+        public List<ScheduledTaskInfo> TaskList = [];
+        public readonly List<string> DeletedTasks = [];
+        public IReadOnlyList<string> CloseRoots => [@"C:\", @"C:\ProgramData", @"C:\Users\Public"];
+        public IReadOnlyList<string> SweepRoots => [@"C:\", @"C:\Users\Public"];
+        public IReadOnlyList<string> AlwaysCheck => [@"C:\$Recycle.Bin"];
+        public IReadOnlyList<string> NeverSweep => [@"C:\Users"];
+        public IFileTree Files => Tree;
+        public string ReadSddl(string folder) => "D:before " + folder;
+        public IReadOnlyList<AceInfo> ReadAcl(string folder) => Tree[folder].Acl;
+        public void WriteAcl(string folder, IReadOnlyList<AceInfo> acl) => Tree[folder].Acl = acl;
+        public void WriteSddl(string folder, string sddl) => Restored[folder] = sddl;
+        public IReadOnlyList<ScheduledTaskInfo> Tasks() => TaskList;
+        public void DeleteTask(string path) => DeletedTasks.Add(path);
     }
 
     sealed class FakeStore : IStateStore

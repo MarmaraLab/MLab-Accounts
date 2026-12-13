@@ -16,6 +16,7 @@ try
         "uninstall" => Installer.Uninstall(),
         "status" => Cli.Status(),
         "code" => Cli.Code(),
+        "sweep" => Cli.Sweep(),
         "version" or "--version" => Print(AgentWorker.Version),
         _ => Print("""
             mlab-agent: the MLab lab PC agent (ADR 0006).
@@ -24,6 +25,7 @@ try
               mlab-agent uninstall                        remove it and lift the Wi-Fi lock
               mlab-agent status                           show what this PC is doing
               mlab-agent code                             show this room's current offline code
+              mlab-agent sweep                            list what the shared-folder cleanup would delete
               mlab-agent run                              run in the console, for debugging
 
             All commands need an administrator prompt.

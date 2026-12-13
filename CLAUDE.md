@@ -38,8 +38,9 @@ ADRs 0001–0003 are accepted. The first code, the school registry (`registry/`)
 5. **Offline classroom unlock**: ADR 0005 (proposed): a shared local account whose password the
    lab PC agent rotates to a TOTP code with a long step. It depends on the agent.
 6. **Lab PCs**: ADR 0006 (proposed): Veyon for room control and screen monitoring (if the school
-   Wi-Fi allows PC-to-PC traffic), plus our C# agent `mlab-agent` for profile wipe, the offline
-   unlock, a Wi-Fi lock and status. It reports to a Python server in `apps/lab-pcs/`.
+   Wi-Fi allows PC-to-PC traffic), plus our C# agent `mlab-agent` for profile wipe and
+   shared-folder cleanup, the offline unlock, a Wi-Fi lock and status. It reports to a Python
+   server in `apps/lab-pcs/`.
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 

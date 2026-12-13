@@ -8,32 +8,47 @@ public sealed record ProfileInfo(string Sid, string LocalPath, bool Loaded, bool
 public sealed record WipePlan(IReadOnlyList<ProfileInfo> Delete, int Busy);
 
 /// <summary>
-/// Chooses which Windows profiles to delete between students (ADR 0006): accounts of the domain
-/// the PC is joined to, plus the shared offline account. Errs towards keeping a profile: local
-/// accounts, system and Entra ID accounts, and leftovers from another domain or an earlier
-/// install are never touched.
+/// Whose things go between students (ADR 0006): accounts of the domain the PC is joined to, plus
+/// the shared offline account. Errs towards keeping: local accounts, system and Entra ID accounts,
+/// the domain's built-in accounts and groups, the keep list, and accounts of another domain or an
+/// earlier install never match.
 /// </summary>
-public static class ProfileWipe
+public sealed class StudentFilter
 {
+    readonly string? _domainPrefix;
+    readonly IReadOnlySet<string> _keep;
+    readonly string? _offlineSid;
+
     /// <param name="domainSid">The joined domain's SID; null if the PC isn't joined, which leaves
-    /// only the offline account's profile to delete.</param>
-    public static WipePlan Plan(
-        IEnumerable<ProfileInfo> profiles, string? domainSid, IReadOnlySet<string> keepSids, string? offlineAccountSid)
+    /// only the offline account.</param>
+    public StudentFilter(string? domainSid, IReadOnlySet<string> keepSids, string? offlineAccountSid)
     {
-        var domainPrefix = domainSid is not null && domainSid.StartsWith("S-1-5-21-", StringComparison.OrdinalIgnoreCase)
+        _domainPrefix = domainSid is not null && domainSid.StartsWith("S-1-5-21-", StringComparison.OrdinalIgnoreCase)
             ? domainSid + "-"
             : null;
-        var candidates = profiles.Where(p => IsCandidate(p, domainPrefix, keepSids, offlineAccountSid)).ToList();
-        return new(candidates.Where(p => !p.Loaded).ToList(), candidates.Count(p => p.Loaded));
+        _keep = keepSids;
+        _offlineSid = offlineAccountSid;
     }
 
-    static bool IsCandidate(ProfileInfo p, string? domainPrefix, IReadOnlySet<string> keep, string? offlineSid)
+    public bool Matches(string? sid)
     {
-        if (p.Special) return false;
-        if (keep.Contains(p.Sid)) return false;
-        if (offlineSid is not null && string.Equals(p.Sid, offlineSid, StringComparison.OrdinalIgnoreCase)) return true;
-        if (domainPrefix is null || !p.Sid.StartsWith(domainPrefix, StringComparison.OrdinalIgnoreCase)) return false;
-        // The domain's built-in Administrator.
-        return !p.Sid.EndsWith("-500", StringComparison.Ordinal);
+        if (sid is null || _keep.Contains(sid)) return false;
+        if (_offlineSid is not null && string.Equals(sid, _offlineSid, StringComparison.OrdinalIgnoreCase)) return true;
+        if (_domainPrefix is null || !sid.StartsWith(_domainPrefix, StringComparison.OrdinalIgnoreCase)) return false;
+        // A user's SID ends in one RID. Those below 1000 are the domain's built-in accounts and
+        // groups: Administrator (500), Guest, Domain Admins, Domain Users, and so on. A file can be
+        // owned by a group, so this matters for the shared-folder sweep.
+        return uint.TryParse(sid.AsSpan(_domainPrefix.Length), System.Globalization.NumberStyles.None, null, out var rid)
+            && rid >= 1000;
+    }
+}
+
+/// <summary>Chooses which Windows profiles to delete between students (ADR 0006).</summary>
+public static class ProfileWipe
+{
+    public static WipePlan Plan(IEnumerable<ProfileInfo> profiles, StudentFilter students)
+    {
+        var candidates = profiles.Where(p => !p.Special && students.Matches(p.Sid)).ToList();
+        return new(candidates.Where(p => !p.Loaded).ToList(), candidates.Count(p => p.Loaded));
     }
 }

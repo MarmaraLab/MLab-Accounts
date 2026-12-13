@@ -12,7 +12,7 @@ namespace MLab.Agent.Tests;
 public class ContractTests
 {
     const string ServerResponse = """
-        {"commands": [{"id": "c1", "kind": "maintenance", "until": "2026-12-13T15:00:00Z"}], "config": {"checkInSeconds": 30, "offline": {"account": "ogrenci", "prefix": "Lab", "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "stepSeconds": 600, "digits": 6, "enterAfterSeconds": 120, "leaveAfterSeconds": 30, "room": "lab-1"}, "wifi": {"ssid": "Okul", "security": "wpa2-psk", "hidden": false, "allowed": ["Okul", "Okul-5G"], "lock": true, "key": "synthetic-pass-123"}, "wipe": {"enabled": true, "keep": ["MLAB\\yonetici"]}, "version": "41488e64067ed287"}}
+        {"commands": [{"id": "c1", "kind": "maintenance", "until": "2026-12-13T15:00:00Z"}], "config": {"checkInSeconds": 30, "offline": {"account": "ogrenci", "prefix": "Lab", "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "stepSeconds": 600, "digits": 6, "enterAfterSeconds": 120, "leaveAfterSeconds": 30, "room": "lab-1"}, "wifi": {"ssid": "Okul", "security": "wpa2-psk", "hidden": false, "allowed": ["Okul", "Okul-5G"], "lock": true, "key": "synthetic-pass-123"}, "wipe": {"enabled": true, "keep": ["MLAB\\yonetici"], "shared": true, "keepPaths": ["C:\\ProgramData\\Vendor"]}, "version": "1c8288cdc0a27a2c"}}
         """;
 
     [Fact]
@@ -25,7 +25,7 @@ public class ContractTests
         Assert.Equal(new DateTimeOffset(2026, 12, 13, 15, 0, 0, TimeSpan.Zero), command.Until);
 
         var c = r.Config!;
-        Assert.Equal("41488e64067ed287", c.Version);
+        Assert.Equal("1c8288cdc0a27a2c", c.Version);
         Assert.Equal(30, c.CheckInSeconds);
         Assert.Equal(new OfflineConfig { Secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", Room = "lab-1" }, c.Offline);
         Assert.Equal("Okul", c.Wifi!.Ssid);
@@ -33,6 +33,8 @@ public class ContractTests
         Assert.Equal(["Okul", "Okul-5G"], c.Wifi.Allowed);
         Assert.True(c.Wifi.Lock);
         Assert.Equal([@"MLAB\yonetici"], c.Wipe!.Keep);
+        Assert.True(c.Wipe.Shared);
+        Assert.Equal([@"C:\ProgramData\Vendor"], c.Wipe.KeepPaths);
         Assert.Empty(ConfigRules.Validate(c));
     }
 

@@ -37,6 +37,9 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
     private DateTimeOffset _nextWifiApply = DateTimeOffset.MinValue;
     private DateTimeOffset _nextVeyonApply = DateTimeOffset.MinValue;
     private Task<bool>? _probe;
+    private SweepTarget? _sweepDue;
+    private Task<SweepResult>? _sweep;
+    private DateTimeOffset _nextReopen = DateTimeOffset.MinValue;
     private Task<CheckInResponse>? _checkIn;
     private List<AgentEvent> _checkInSent = [];
     private readonly SemaphoreSlim _wake = new(0, 1);
@@ -182,6 +185,7 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
 
         RunOffline(cfg, now);
         RunWipe(cfg, now);
+        RunShared(cfg, now, ct);
         var interfaces = Get(() => p.Wifi.Interfaces(), [], "list Wi-Fi interfaces");
         RunWifi(cfg, interfaces, now);
         RunVeyon(cfg, now);
@@ -334,7 +338,8 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
         var profiles = Get<IReadOnlyList<ProfileInfo>?>(() => p.Profiles.List(), null, "list profiles");
         if (profiles is null) return;
 
-        var plan = ProfileWipe.Plan(profiles, domainSid, keep, offlineSid);
+        var students = new StudentFilter(domainSid, keep, offlineSid);
+        var plan = ProfileWipe.Plan(profiles, students);
         int deleted = 0, failed = 0;
         foreach (var profile in plan.Delete)
         {
@@ -352,6 +357,116 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
         {
             _wipePendingSince = null;
             if (failed > 0) AddEvent(AgentEvent.Create("wipe-gave-up", now, ("failed", failed.ToString())));
+        }
+        // The pass is over, so the student's session is gone: clean up outside the profiles too,
+        // leaving alone whoever is still signed in.
+        if (_wipePendingSince is null)
+            _sweepDue = new(students, domainSid,
+                profiles.Where(p => p.Loaded).Select(p => p.Sid).ToHashSet(StringComparer.OrdinalIgnoreCase));
+    }
+
+    // --- Shared folders ---------------------------------------------------------------------
+
+    sealed record SweepTarget(StudentFilter Students, string? DomainSid, IReadOnlySet<string> SignedIn);
+
+    void RunShared(AgentConfig? cfg, DateTimeOffset now, CancellationToken ct)
+    {
+        if (_sweep is { IsCompleted: true } done)
+        {
+            _sweep = null;
+            if (done.IsCompletedSuccessfully)
+            {
+                var r = done.Result;
+                if (r.Deleted + r.Failed + r.TasksRemoved > 0)
+                    AddEvent(AgentEvent.Create("shared-sweep", now, ("deleted", r.Deleted.ToString()),
+                        ("failed", r.Failed.ToString()), ("tasks-removed", r.TasksRemoved.ToString())));
+            }
+            else if (!ct.IsCancellationRequested)
+                log.LogWarning("Shared-folder sweep failed: {Error}", done.Exception?.GetBaseException().Message);
+        }
+        if (cfg is null) return; // nothing to go on yet
+        var on = cfg.Wipe is { Enabled: true, Shared: true };
+        var keepPaths = cfg.Wipe?.KeepPaths ?? [];
+        Reopen(on, keepPaths, now);
+        // A sweep that comes due while the cleanup is off is dropped: one kept until it's turned
+        // on would run with a stale list of who's signed in.
+        if (!on) _sweepDue = null;
+        if (_sweepDue is not { } target || _sweep is not null) return;
+        _sweepDue = null;
+
+        var groups = SharedFolders.StudentGroups(target.DomainSid);
+        Close(keepPaths, groups, now);
+        var shared = p.Shared;
+        var roots = shared.SweepRoots;
+        var alwaysCheck = shared.CloseRoots.Concat(shared.AlwaysCheck).ToList();
+        var skip = shared.NeverSweep.Concat(keepPaths).ToList();
+        bool IsStudent(string? sid) => target.Students.Matches(sid) && !target.SignedIn.Contains(sid!);
+        _sweep = Begin(() => Task.Run(() =>
+        {
+            var result = SharedSweep.Run(shared.Files, roots, alwaysCheck, skip, groups, IsStudent, ct);
+            return result with { TasksRemoved = RemoveStudentTasks(IsStudent) };
+        }, ct));
+    }
+
+    /// <summary>Runs on the sweep's thread: logs, and touches no state.</summary>
+    int RemoveStudentTasks(Func<string?, bool> isStudent)
+    {
+        var removed = 0;
+        foreach (var task in Get(() => p.Shared.Tasks(), [], "list scheduled tasks"))
+        {
+            if (!isStudent(task.UserSid)) continue;
+            try
+            {
+                p.Shared.DeleteTask(task.Path);
+                removed++;
+            }
+            catch (Exception e)
+            {
+                log.LogWarning("Couldn't remove the scheduled task {Task}: {Error}", task.Path, e.Message);
+            }
+        }
+        return removed;
+    }
+
+    /// <summary>Takes students' write rights off the top level of the shared folders. The access
+    /// list from before is saved first: never change what can't be put back.</summary>
+    void Close(IReadOnlyList<string> keepPaths, IReadOnlySet<string> groups, DateTimeOffset now)
+    {
+        foreach (var folder in p.Shared.CloseRoots)
+        {
+            if (SharedFolders.IsAtOrUnder(folder, keepPaths)) continue;
+            var acl = Get<IReadOnlyList<AceInfo>?>(() => p.Shared.ReadAcl(folder), null, $"read the permissions of {folder}");
+            if (acl is null || SharedFolders.CloseTopLevel(acl, groups) is not { } closed) continue;
+            if (!_state.ClosedFolders.ContainsKey(folder))
+            {
+                var before = Get<string?>(() => p.Shared.ReadSddl(folder), null, $"read the permissions of {folder}");
+                if (before is null) continue;
+                _state.ClosedFolders[folder] = before;
+                if (!Try(() => p.Store.Save(_state), "save state", now))
+                {
+                    _state.ClosedFolders.Remove(folder);
+                    continue;
+                }
+            }
+            if (Try(() => p.Shared.WriteAcl(folder, closed), $"close {folder} to students", now, "shared"))
+                AddEvent(AgentEvent.Create("shared-closed", now, ("folder", folder)));
+        }
+    }
+
+    /// <summary>Puts back the permissions of closed folders once the cleanup is off for them.</summary>
+    void Reopen(bool on, IReadOnlyList<string> keepPaths, DateTimeOffset now)
+    {
+        if (_state.ClosedFolders.Count == 0 || now < _nextReopen) return;
+        foreach (var (folder, before) in _state.ClosedFolders.ToList())
+        {
+            if (on && !SharedFolders.IsAtOrUnder(folder, keepPaths)) continue;
+            if (Try(() => p.Shared.WriteSddl(folder, before), $"reopen {folder}", now, "shared"))
+            {
+                _state.ClosedFolders.Remove(folder);
+                _dirty = true;
+                AddEvent(AgentEvent.Create("shared-reopened", now, ("folder", folder)));
+            }
+            else _nextReopen = now + ApplyRetry;
         }
     }
 

@@ -16,10 +16,17 @@ public static partial class ConfigRules
         if (c.Offline is { } o) ValidateOffline(o, errors);
         if (c.Wifi is { } w) ValidateWifi(w, errors);
         if (c.Wipe is { } wipe)
+        {
             foreach (var k in wipe.Keep)
                 if (string.IsNullOrWhiteSpace(k)) errors.Add("wipe.keep has an empty entry");
+            foreach (var path in wipe.KeepPaths)
+                if (!LocalPath().IsMatch(path)) errors.Add("wipe.keepPaths must hold absolute paths such as C:\\Folder");
+        }
         return errors;
     }
+
+    [GeneratedRegex(@"^[A-Za-z]:\\(?:[^\\/:*?""<>|\x00-\x1f]+(?:\\[^\\/:*?""<>|\x00-\x1f]+)*\\?)?$")]
+    private static partial Regex LocalPath();
 
     static void ValidateOffline(OfflineConfig o, List<string> errors)
     {
