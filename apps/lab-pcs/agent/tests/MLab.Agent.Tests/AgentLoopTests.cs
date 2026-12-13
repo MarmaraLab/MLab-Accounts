@@ -154,6 +154,23 @@ public class AgentLoopTests
     }
 
     [Fact]
+    public async Task A_fresh_install_wipes_once_its_first_config_arrives()
+    {
+        var f = new Fakes(saved: null);
+        f.Profiles.Resolve[@"MLAB\yonetici"] = AdminSid;
+        f.Profiles.Current = [new(StudentSid, @"C:\Users\25-1409", false, false)];
+        f.Server.Fail = true;
+        await f.Steps(2); // no config yet: nothing to go on
+        Assert.Empty(f.Profiles.Deleted);
+
+        f.Server.Fail = false;
+        f.Server.Responses.Enqueue(new CheckInResponse { Config = Config });
+        f.Time.Advance(TimeSpan.FromSeconds(30));
+        await f.Steps(2);
+        Assert.Equal([StudentSid], f.Profiles.Deleted);
+    }
+
+    [Fact]
     public async Task Never_wipes_with_an_unresolved_keep_list()
     {
         var f = new Fakes(Config);

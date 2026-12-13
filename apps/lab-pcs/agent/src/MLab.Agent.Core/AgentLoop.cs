@@ -375,6 +375,12 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
             }
             return;
         }
+        // A fresh install has no config at startup, so its startup wipe never ran: run it now.
+        if (config.Wipe is { Enabled: true } && _state.Config?.Wipe is not { Enabled: true })
+        {
+            _wipePendingSince ??= now;
+            _nextWipe = DateTimeOffset.MinValue;
+        }
         _state.Config = config;
         _dirty = true;
         _nextWifiApply = _nextVeyonApply = DateTimeOffset.MinValue;
