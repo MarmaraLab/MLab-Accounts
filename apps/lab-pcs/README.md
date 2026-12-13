@@ -30,8 +30,7 @@ monitoring. Our agent handles the rest:
   - **Tested on Windows 11 Pro (2026-12-13):** Kerberos check-in, profile wipe, the full
     offline-unlock cycle, the Wi-Fi lock, restarts and the shared-folder cleanup. Results are in
     `spikes/samba-ad-trial/README.md`.
-  - **Still to test:** the `veyon-cli` key import, and the shared-folder cleanup after a real
-    student session.
+  - **Still to test:** the `veyon-cli` key import.
 - **Server:** written and tested. Its Kerberos check-in was checked against the trial DC with a
   real computer ticket (see `spikes/samba-ad-trial/README.md`).
 

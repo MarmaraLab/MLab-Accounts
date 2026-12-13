@@ -218,6 +218,7 @@ trial student through `icacls /setowner`:
 | Turning it back on | Nothing changed until the next wipe, which closed and swept |
 | Handle-based delete (second plant) | A student folder with a 300-level tree, a junction and a directory symlink to a canary, a folder shutting out SYSTEM, and a read-only hidden file: deleted, 0 failures, no ownership taken. The canary was intact. |
 | A student's file behind an admin's junction | Its folder is closed to students; the junction sits in a writable folder. Neither the file nor the junction was touched. |
+| A real session as the trial student | Creating a folder at the top of `C:\` was refused, and a file saved in `Public\Documents` was there until sign-out. At sign-out the profile was wiped, and 5 s later the sweep deleted 3 entries and 4 tasks with 0 failures. Nothing the student owned was left. |
 | `OBJ_DONT_REPARSE` on 24H2 | A file opens by its direct NT path. The same file through a junction is refused with `STATUS_REPARSE_POINT_ENCOUNTERED`; without the flag, the junction is followed. |
 
 **Findings:**
@@ -242,8 +243,8 @@ trial student through `icacls /setowner`:
   - An S4U scheduled task with the "Limited" run level still got a full admin token for an admin
     account.
   - Registering an S4U task for a domain account over SSH was refused.
-  - `Public` lets only INTERACTIVE, BATCH and SERVICE write, so checking it as a student needs a
-    real sign-in. Still to do.
+  - `Public` lets only INTERACTIVE, BATCH and SERVICE write, so checking it as a student took a
+    real sign-in (in the table above).
 
 ## Per-student quotas (tested 2026-12-11)
 
