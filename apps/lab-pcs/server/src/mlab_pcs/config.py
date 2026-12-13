@@ -1,0 +1,216 @@
+"""Settings from environment variables; every one is documented in apps/lab-pcs/server/.env.example.
+
+The checks mirror the agent's (MLab.Agent.Core/ConfigRules.cs): the server refuses to start with
+a config that agents would reject, rather than every PC silently keeping its old one.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import unicodedata
+from dataclasses import dataclass
+from pathlib import Path
+
+
+class ConfigError(Exception):
+    pass
+
+
+def load_env_file(path: Path) -> None:
+    """Minimal KEY=VALUE reader for a .env file. Values already in the environment win."""
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        if "\0" in value or not key.strip().isidentifier():
+            raise ConfigError(f"{path}, line {number}: invalid setting for {key.strip()!r}")
+        os.environ.setdefault(key.strip(), value)
+
+
+_ACCOUNT = re.compile(r'^[^"/\\\[\]:;|=,+*?<>@\s][^"/\\\[\]:;|=,+*?<>@]{0,19}$')
+_PREFIX = re.compile(r"^[A-Za-z0-9\-_.!]{0,16}$")
+_PASSPHRASE = re.compile(r"^[\x20-\x7e]{8,63}$")
+_HEX_KEY = re.compile(r"^[0-9A-Fa-f]{64}$")
+_ROOM = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+
+
+def valid_ssid(ssid: str) -> bool:
+    """1-32 bytes, and nothing that could break out of a quoted netsh argument."""
+    return (bool(ssid) and len(ssid.encode("utf-8")) <= 32
+            and not any(c == '"' or unicodedata.category(c) == "Cc" for c in ssid))
+
+
+def valid_room(name: str) -> bool:
+    return bool(_ROOM.match(name))
+
+
+@dataclass(frozen=True)
+class Offline:
+    account: str = "ogrenci"
+    prefix: str = "Lab"
+    step: int = 600
+    digits: int = 6
+    enter_after: int = 120
+    leave_after: int = 30
+
+
+@dataclass(frozen=True)
+class Wifi:
+    ssid: str
+    security: str = "wpa2-psk"
+    key: str | None = None
+    hidden: bool = False
+    allowed: tuple[str, ...] = ()
+    lock: bool = True
+
+
+@dataclass(frozen=True)
+class Settings:
+    db_path: Path = Path("data/pcs.sqlite3")
+    listen_host: str = "0.0.0.0"
+    listen_port: int = 8443
+    tls_cert: str = ""
+    tls_key: str = ""
+    keytab: str = ""
+    realm: str = ""
+    checkin_seconds: int = 30
+    offline: Offline = Offline()
+    wifi: Wifi | None = None
+    wipe_enabled: bool = True
+    wipe_keep: tuple[str, ...] = ()
+    veyon_config: str = ""
+    veyon_keys_dir: str = ""
+    issuer: str = "MLab"
+    event_days: int = 90
+
+    @classmethod
+    def from_env(cls) -> Settings:
+        e = os.environ.get
+        host, _, port = e("MLAB_PCS_LISTEN", "0.0.0.0:8443").strip().rpartition(":")
+        ssid = e("MLAB_PCS_WIFI_SSID", "").strip()
+        wifi = None
+        if ssid:
+            key = e("MLAB_PCS_WIFI_KEY", "")
+            wifi = Wifi(
+                ssid=ssid,
+                security=e("MLAB_PCS_WIFI_SECURITY", "wpa2-psk").strip(),
+                key=key or None,
+                hidden=_bool("MLAB_PCS_WIFI_HIDDEN", False),
+                allowed=_list("MLAB_PCS_WIFI_ALLOWED"),
+                lock=_bool("MLAB_PCS_WIFI_LOCK", True),
+            )
+        return cls(
+            db_path=Path(e("MLAB_PCS_DB", "data/pcs.sqlite3")),
+            listen_host=host or "0.0.0.0",
+            listen_port=_int_value("MLAB_PCS_LISTEN", port),
+            tls_cert=e("MLAB_PCS_TLS_CERT", "").strip(),
+            tls_key=e("MLAB_PCS_TLS_KEY", "").strip(),
+            keytab=e("MLAB_PCS_KEYTAB", "").strip(),
+            realm=e("MLAB_PCS_REALM", "").strip().upper(),
+            checkin_seconds=_int("MLAB_PCS_CHECKIN_SECONDS", 30),
+            offline=Offline(
+                account=e("MLAB_PCS_OFFLINE_ACCOUNT", "ogrenci").strip(),
+                prefix=e("MLAB_PCS_OFFLINE_PREFIX", "Lab").strip(),
+                step=_int("MLAB_PCS_OFFLINE_STEP", 600),
+                digits=_int("MLAB_PCS_OFFLINE_DIGITS", 6),
+                enter_after=_int("MLAB_PCS_OFFLINE_ENTER_AFTER", 120),
+                leave_after=_int("MLAB_PCS_OFFLINE_LEAVE_AFTER", 30),
+            ),
+            wifi=wifi,
+            wipe_enabled=_bool("MLAB_PCS_WIPE", True),
+            wipe_keep=_list("MLAB_PCS_WIPE_KEEP"),
+            veyon_config=e("MLAB_PCS_VEYON_CONFIG", "").strip(),
+            veyon_keys_dir=e("MLAB_PCS_VEYON_KEYS_DIR", "").strip(),
+            issuer=e("MLAB_PCS_ISSUER", "MLab").strip() or "MLab",
+            event_days=_int("MLAB_PCS_EVENT_DAYS", 90),
+        )
+
+    def problems(self) -> list[str]:
+        """Everything an agent would reject, plus settings the server itself can't use."""
+        errors: list[str] = []
+        if not 10 <= self.checkin_seconds <= 3600:
+            errors.append("MLAB_PCS_CHECKIN_SECONDS must be 10-3600")
+        o = self.offline
+        if not _ACCOUNT.match(o.account):
+            errors.append("MLAB_PCS_OFFLINE_ACCOUNT is not a valid local account name")
+        if not _PREFIX.match(o.prefix):
+            errors.append("MLAB_PCS_OFFLINE_PREFIX must be 0-16 letters, digits or -_.!")
+        if not 60 <= o.step <= 86400:
+            errors.append("MLAB_PCS_OFFLINE_STEP must be 60-86400")
+        if not 6 <= o.digits <= 8:
+            errors.append("MLAB_PCS_OFFLINE_DIGITS must be 6-8")
+        for name, value in (("ENTER_AFTER", o.enter_after), ("LEAVE_AFTER", o.leave_after)):
+            if not 0 <= value <= 3600:
+                errors.append(f"MLAB_PCS_OFFLINE_{name} must be 0-3600")
+        if (w := self.wifi) is not None:
+            if not valid_ssid(w.ssid):
+                errors.append("MLAB_PCS_WIFI_SSID is not a valid network name")
+            if any(not valid_ssid(s) for s in w.allowed):
+                errors.append("MLAB_PCS_WIFI_ALLOWED has an invalid network name")
+            if w.allowed and w.ssid not in w.allowed:
+                errors.append("MLAB_PCS_WIFI_ALLOWED must include MLAB_PCS_WIFI_SSID")
+            if w.security == "open":
+                if w.key:
+                    errors.append("MLAB_PCS_WIFI_KEY must be empty for an open network")
+            elif w.security == "wpa2-psk":
+                if not w.key or not (_PASSPHRASE.match(w.key) or _HEX_KEY.match(w.key)):
+                    errors.append("MLAB_PCS_WIFI_KEY must be 8-63 printable ASCII characters or 64 hex digits")
+            else:
+                errors.append("MLAB_PCS_WIFI_SECURITY must be wpa2-psk or open")
+        if any(not k.strip() for k in self.wipe_keep):
+            errors.append("MLAB_PCS_WIPE_KEEP has an empty entry")
+        if self.veyon_config and not Path(self.veyon_config).is_file():
+            errors.append("MLAB_PCS_VEYON_CONFIG is not a file")
+        if self.veyon_keys_dir and not Path(self.veyon_keys_dir).is_dir():
+            errors.append("MLAB_PCS_VEYON_KEYS_DIR is not a directory")
+        if self.event_days < 1:
+            errors.append("MLAB_PCS_EVENT_DAYS must be at least 1")
+        return errors
+
+    def require_valid(self) -> None:
+        if errors := self.problems():
+            raise ConfigError("; ".join(errors) + " (see apps/lab-pcs/server/.env.example)")
+
+    def require_server(self) -> None:
+        """Check the settings `serve` needs on top of a valid agent config."""
+        self.require_valid()
+        missing = [name for name, value in (
+            ("MLAB_PCS_KEYTAB", self.keytab), ("MLAB_PCS_REALM", self.realm),
+            ("MLAB_PCS_TLS_CERT", self.tls_cert), ("MLAB_PCS_TLS_KEY", self.tls_key)) if not value]
+        if missing:
+            raise ConfigError("missing settings: " + ", ".join(missing) + " (see apps/lab-pcs/server/.env.example)")
+        for name, value in (("MLAB_PCS_KEYTAB", self.keytab), ("MLAB_PCS_TLS_CERT", self.tls_cert),
+                            ("MLAB_PCS_TLS_KEY", self.tls_key)):
+            if not Path(value).is_file():
+                raise ConfigError(f"{name}: no such file: {value}")
+
+
+def _int(name: str, default: int) -> int:
+    return _int_value(name, os.environ.get(name, str(default)))
+
+
+def _int_value(name: str, raw: str) -> int:
+    try:
+        return int(raw.strip())
+    except ValueError:
+        raise ConfigError(f"{name} must be a number, not {raw!r}") from None
+
+
+def _bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    raise ConfigError(f"{name} must be true or false, not {raw!r}")
+
+
+def _list(name: str) -> tuple[str, ...]:
+    return tuple(item.strip() for item in os.environ.get(name, "").split(",") if item.strip())

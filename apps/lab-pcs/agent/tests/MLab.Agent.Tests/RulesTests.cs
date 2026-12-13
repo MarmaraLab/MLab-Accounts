@@ -127,7 +127,7 @@ public class ConfigRulesTests
     static readonly AgentConfig Good = new()
     {
         Version = "1",
-        Offline = new OfflineConfig { Secret = "JBSWY3DPEHPK3PXP", Room = "lab-1" },
+        Offline = new OfflineConfig { Secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", Room = "lab-1" },
         Wifi = new WifiConfig { Ssid = "Okul", Key = "synthetic-pass-123", Allowed = ["Okul", "Okul-5G"] },
         Wipe = new WipeConfig { Keep = [@"MLAB\Administrator"] },
     };
@@ -153,7 +153,7 @@ public class ConfigRulesTests
         Assert.NotEmpty(ConfigRules.Validate(Good with { Wifi = Good.Wifi! with { Key = key } }));
 
     [Theory]
-    [InlineData("secret", "JBSWY3DP")] // 40 bits
+    [InlineData("secret", "JBSWY3DPEHPK3PXP")] // 80 bits: RFC 4226 wants 128 or more
     [InlineData("secret", "not base32!")]
     [InlineData("account", "bad/name")]
     [InlineData("account", "")]

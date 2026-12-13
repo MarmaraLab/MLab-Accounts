@@ -15,7 +15,7 @@ public class AgentLoopTests
     static readonly AgentConfig Config = new()
     {
         Version = "v1",
-        Offline = new OfflineConfig { Secret = "JBSWY3DPEHPK3PXP", Room = "lab-1" },
+        Offline = new OfflineConfig { Secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", Room = "lab-1" },
         Wifi = new WifiConfig { Ssid = "Okul", Key = "synthetic-pass-123" },
         Wipe = new WipeConfig { Keep = [@"MLAB\yonetici"] },
     };

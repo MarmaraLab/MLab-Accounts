@@ -52,7 +52,7 @@ This folder is a monorepo: the core auth service plus the systems that connect t
 | `docs/decisions/`  | ADRs, numbered, one decision per file. Format is in its README.       |
 | `spikes/`          | Throwaway experiments that inform ADRs. They're not production code; keep each one's findings in its README. |
 | `registry/`        | The school registry (ADR 0004): imports student lists and manages AD accounts, home folders, quotas and password slips. |
-| `apps/lab-pcs/`    | Lab PC management (ADR 0006): the `mlab-agent` Windows service, and later its Python server. |
+| `apps/lab-pcs/`    | Lab PC management (ADR 0006): the `mlab-agent` Windows service and the `mlab-pcs` server it checks in with. |
 | `apps/<name>/` (planned) | Each system that authenticates against the core. Each has its own README, plus its own `CLAUDE.md` when it has its own rules. |
 | `deploy/` (planned) | Compose files, bootstrap script, ops notes.                          |
 
@@ -66,6 +66,7 @@ Create a planned directory only when there's something to put in it.
   `--apply` is given.
 - Agent tests: `cd apps/lab-pcs/agent && dotnet test` (core logic, runs on Linux). Windows build:
   `dotnet publish src/MLab.Agent -c Release -o dist` gives a self-contained `dist/mlab-agent.exe`.
+- PC server tests: `cd apps/lab-pcs/server && uv sync && uv run pytest`. Building `gssapi` needs the MIT Kerberos headers.
 
 ## Hard constraints
 

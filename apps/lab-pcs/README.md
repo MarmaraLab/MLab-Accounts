@@ -19,20 +19,23 @@ monitoring. Our agent handles the rest:
 | Path      | What                                                                            |
 | --------- | ------------------------------------------------------------------------------- |
 | `agent/`  | `mlab-agent`, a C#/.NET 10 Windows service. `MLab.Agent.Core` holds the logic and runs anywhere. `MLab.Agent` is the Windows side. |
-| `server/` | (next) the Python management server that agents check in with.                 |
+| `server/` | `mlab-pcs`, the Python server agents check in with: rooms and offline secrets, PC status, events, commands. |
 
 ## Status
 
-The agent is written and unit-tested on Linux. **It hasn't run on Windows yet.** These still need
-testing on the trial laptop:
-- the WLAN API calls and netsh filters
-- the domain password policy applied to the offline account's `Lab` + code password
-- Kerberos check-in as the computer account
-- `veyon-cli` key import
+- **Agent:** written and unit-tested on Linux, including a contract test against the server's JSON.
+  **It hasn't run on Windows yet.** These still need testing on the trial laptop:
+  - the WLAN API calls and netsh filters
+  - the domain password policy applied to the offline account's `Lab` + code password
+  - Kerberos check-in from Windows
+  - `veyon-cli` key import
+- **Server:** written and tested. Its Kerberos check-in was checked against the trial DC with a
+  real computer ticket (see `spikes/samba-ad-trial/README.md`).
 
 ## Build and test
 
 ```sh
+(cd server && uv sync && uv run pytest)           # server, synthetic data
 cd agent
 dotnet test                                        # core logic, synthetic data, runs on Linux
 dotnet publish src/MLab.Agent -c Release -o dist   # dist/mlab-agent.exe, self-contained win-x64

@@ -1,0 +1,161 @@
+"""The HTTPS endpoint agents check in with (ADR 0006).
+
+POST /api/agent/checkin, authenticated by Kerberos as the PC's computer account. The body is the
+agent's StatusReport; the answer carries the PC's config when its version differs, and any
+queued commands. A PC is less trusted than the server: everything it sends is checked and capped.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+
+from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
+from starlette.responses import JSONResponse, PlainTextResponse, Response
+from starlette.routing import Route
+
+from mlab_pcs import agentconfig
+from mlab_pcs.auth import Authenticator, computer_name
+from mlab_pcs.config import Settings
+from mlab_pcs.db import Database, Event, utc_now
+
+log = logging.getLogger(__name__)
+
+MAX_BODY = 1_000_000
+MAX_EVENTS = 500
+
+
+class BadReport(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Report:
+    agent_version: str
+    config_version: str | None
+    status: dict[str, Any]
+    events: list[Event]
+
+
+def parse_report(body: Any, pc: str) -> Report:
+    if not isinstance(body, dict):
+        raise BadReport("expected a JSON object")
+    agent_version = _text(body.get("agentVersion"), 32) or "unknown"
+    config_version = _text(body.get("configVersion"), 64)
+
+    raw_events = body.get("events") or []
+    if not isinstance(raw_events, list) or len(raw_events) > MAX_EVENTS:
+        raise BadReport(f"events must be a list of at most {MAX_EVENTS}")
+    events = [e for e in (_event(raw, pc) for raw in raw_events) if e is not None]
+
+    sessions = body.get("sessions") or []
+    wifi = body.get("wifi") or []
+    if not isinstance(sessions, list) or not isinstance(wifi, list):
+        raise BadReport("sessions and wifi must be lists")
+    status = {
+        "time": _text(body.get("time"), 40),
+        "sessions": [_fields(s, ("id", "domain", "user", "state")) for s in sessions[:50] if isinstance(s, dict)],
+        "wifi": [_fields(w, ("interface", "radioOn", "hardwareRadioOn", "connected", "ssid")) for w in wifi[:8]
+                 if isinstance(w, dict)],
+        "wifiLocked": body.get("wifiLocked") is True,
+        "offlineMode": body.get("offlineMode") is True,
+        "maintenanceUntil": _text(body.get("maintenanceUntil"), 40),
+    }
+    return Report(agent_version, config_version, status, events)
+
+
+def handle_checkin(db: Database, settings: Settings, pc: str, principal: str, report: Report,
+                   address: str | None, now: datetime) -> dict[str, Any]:
+    room, commands = db.record_checkin(pc, principal, now, report.agent_version, report.config_version,
+                                       address, report.status, report.events)
+    config = agentconfig.build(settings, room)
+    response: dict[str, Any] = {"commands": commands}
+    if report.config_version != config["version"]:
+        response["config"] = config
+    return response
+
+
+def create_app(settings: Settings, db: Database, authenticator: Authenticator,
+               now: Callable[[], datetime] = utc_now) -> Starlette:
+    async def checkin(request: Request) -> Response:
+        auth = await run_in_threadpool(authenticator.authenticate, request.headers.get("authorization"))
+        if auth.principal is None:
+            return Response(status_code=401, headers={"WWW-Authenticate": "Negotiate"})
+        mutual = {"WWW-Authenticate": f"Negotiate {auth.response_token}"} if auth.response_token else {}
+
+        pc = computer_name(auth.principal, settings.realm)
+        if pc is None:
+            log.warning("Refused %s: not a computer account of %s", auth.principal, settings.realm)
+            return JSONResponse({"error": "only computer accounts of this realm can check in"}, 403, headers=mutual)
+
+        body = bytearray()
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > MAX_BODY:
+                return JSONResponse({"error": "report too large"}, 413, headers=mutual)
+        try:
+            report = parse_report(json.loads(body), pc)
+        except (ValueError, UnicodeDecodeError) as e:
+            log.warning("Bad report from %s: %s", pc, e)
+            return JSONResponse({"error": "bad report"}, 400, headers=mutual)
+
+        address = request.client.host if request.client else None
+        result = await run_in_threadpool(handle_checkin, db, settings, pc, auth.principal, report, address, now())
+        return JSONResponse(result, headers=mutual)
+
+    async def healthz(request: Request) -> Response:
+        return PlainTextResponse("ok")
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app: Starlette):
+        async def prune() -> None:
+            while True:
+                removed = await run_in_threadpool(db.prune_events, now() - timedelta(days=settings.event_days))
+                if removed:
+                    log.info("Pruned %d events older than %d days", removed, settings.event_days)
+                await asyncio.sleep(6 * 3600)
+
+        task = asyncio.create_task(prune())
+        try:
+            yield
+        finally:
+            task.cancel()
+
+    return Starlette(routes=[Route("/api/agent/checkin", checkin, methods=["POST"]),
+                             Route("/healthz", healthz, methods=["GET"])],
+                     lifespan=lifespan)
+
+
+def _text(value: Any, limit: int) -> str | None:
+    return value[:limit] if isinstance(value, str) and value else None
+
+
+def _fields(item: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k in keys:
+        v = item.get(k)
+        if isinstance(v, bool) or isinstance(v, int):
+            out[k] = v
+        elif isinstance(v, str):
+            out[k] = v[:64]
+    return out
+
+
+def _event(raw: Any, pc: str) -> Event | None:
+    if not isinstance(raw, dict):
+        return None
+    event_id, at, kind, data = raw.get("id"), raw.get("time"), raw.get("kind"), raw.get("data") or {}
+    if not (isinstance(event_id, str) and 0 < len(event_id) <= 64 and isinstance(at, str) and len(at) <= 40
+            and isinstance(kind, str) and 0 < len(kind) <= 64 and isinstance(data, dict)):
+        return None
+    clean = {str(k)[:64]: (v[:1000] if isinstance(v, str) else None)
+             for k, v in list(data.items())[:20]}
+    return Event(event_id, pc, at, kind, clean)

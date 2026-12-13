@@ -31,7 +31,7 @@ public static partial class ConfigRules
         if (o.LeaveAfterSeconds is < 0 or > 3600) errors.Add("offline.leaveAfterSeconds must be 0-3600");
         try
         {
-            if (OfflineCode.DecodeSecret(o.Secret).Length < 10) errors.Add("offline.secret must be at least 80 bits");
+            if (OfflineCode.DecodeSecret(o.Secret).Length < 16) errors.Add("offline.secret must be at least 128 bits");
         }
         catch (Exception)
         {

@@ -1,0 +1,59 @@
+using System.Text.Json;
+using MLab.Agent.Core;
+
+namespace MLab.Agent.Tests;
+
+/// <summary>
+/// The agent and the Python server (apps/lab-pcs/server) share a JSON contract. This is a response
+/// exactly as the server builds it (agentconfig.build plus a queued command); if a field is renamed
+/// on either side, this breaks.
+/// </summary>
+public class ContractTests
+{
+    const string ServerResponse = """
+        {"commands": [{"id": "c1", "kind": "maintenance", "until": "2026-12-13T15:00:00Z"}], "config": {"checkInSeconds": 30, "offline": {"account": "ogrenci", "prefix": "Lab", "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "stepSeconds": 600, "digits": 6, "enterAfterSeconds": 120, "leaveAfterSeconds": 30, "room": "lab-1"}, "wifi": {"ssid": "Okul", "security": "wpa2-psk", "hidden": false, "allowed": ["Okul", "Okul-5G"], "lock": true, "key": "synthetic-pass-123"}, "wipe": {"enabled": true, "keep": ["MLAB\\yonetici"]}, "version": "41488e64067ed287"}}
+        """;
+
+    [Fact]
+    public void Parses_the_servers_response()
+    {
+        var r = JsonSerializer.Deserialize<CheckInResponse>(ServerResponse, Json.Options)!;
+
+        var command = Assert.Single(r.Commands);
+        Assert.Equal(("c1", "maintenance"), (command.Id, command.Kind));
+        Assert.Equal(new DateTimeOffset(2026, 12, 13, 15, 0, 0, TimeSpan.Zero), command.Until);
+
+        var c = r.Config!;
+        Assert.Equal("41488e64067ed287", c.Version);
+        Assert.Equal(30, c.CheckInSeconds);
+        Assert.Equal(new OfflineConfig { Secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", Room = "lab-1" }, c.Offline);
+        Assert.Equal("Okul", c.Wifi!.Ssid);
+        Assert.Equal("synthetic-pass-123", c.Wifi.Key);
+        Assert.Equal(["Okul", "Okul-5G"], c.Wifi.Allowed);
+        Assert.True(c.Wifi.Lock);
+        Assert.Equal([@"MLAB\yonetici"], c.Wipe!.Keep);
+        Assert.Empty(ConfigRules.Validate(c));
+    }
+
+    [Fact]
+    public void Sends_the_field_names_the_server_reads()
+    {
+        var report = new StatusReport
+        {
+            AgentVersion = "0.1.0",
+            ConfigVersion = "v1",
+            Sessions = [new SessionInfo(2, "MLAB", "25-1409", "active")],
+            Wifi = [new WifiStatus("Wi-Fi", true, true, true, "Okul")],
+            Events = [AgentEvent.Create("wifi", DateTimeOffset.UnixEpoch, ("condition", "ok"))],
+        };
+        var json = JsonDocument.Parse(JsonSerializer.Serialize(report, Json.Options)).RootElement;
+        // The keys mlab_pcs.app.parse_report reads.
+        foreach (var key in new[] { "agentVersion", "configVersion", "time", "sessions", "wifi", "wifiLocked", "offlineMode", "events" })
+            Assert.True(json.TryGetProperty(key, out _), key);
+        Assert.Equal("25-1409", json.GetProperty("sessions")[0].GetProperty("user").GetString());
+        Assert.True(json.GetProperty("wifi")[0].GetProperty("hardwareRadioOn").GetBoolean());
+        var e = json.GetProperty("events")[0];
+        Assert.Equal("ok", e.GetProperty("data").GetProperty("condition").GetString());
+        Assert.True(e.TryGetProperty("id", out _) && e.TryGetProperty("time", out _) && e.TryGetProperty("kind", out _));
+    }
+}

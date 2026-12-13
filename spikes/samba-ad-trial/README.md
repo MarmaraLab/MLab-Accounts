@@ -89,6 +89,24 @@ its own DNS (`nameserver 127.0.0.1`); the entrypoint now does that.
 It owns the `class-*` groups. The bare-number accounts created by `trial.py` (`1409`, `663`, ...)
 are left as legacy test accounts outside the class groups.
 
+## mlab-pcs check-in over Kerberos (2026-12-13)
+
+- **Setup:** the service account `mlab-pcs-svc` (random password, no expiry) holds the SPN
+  `HTTP/pcs.ad.mlab.test`. To export its keytab again:
+  `samba-tool domain exportkeytab pcs.keytab --principal=HTTP/pcs.ad.mlab.test`.
+- **Test:** done from Linux, without Windows. A test computer, `TESTPC01$` (since deleted), got a
+  ticket with `kinit -k`. `curl --negotiate` then checked in with `mlab-pcs serve`, which used a
+  TLS certificate from the trial CA.
+- **Result:**
+  - Without a ticket: 401 `Negotiate`.
+  - With the computer's ticket: 200, the room's config, and a mutual-authentication token.
+  - A second check-in got only the queued maintenance command. The config was already current.
+- **Pitfalls:**
+  - `samba-tool computer create` makes an account with no keys. Set a password before exporting
+    a keytab.
+  - In MIT `krb5.conf`, a realm's `{ kdc = ... }` block must span several lines.
+- **Not done yet:** there's no DNS record for `pcs.ad.mlab.test`. Add one for the laptop trial.
+
 ## Per-student quotas (tested 2026-12-11)
 
 Home folders sit on their own XFS filesystem mounted with `prjquota`. `quotas.sh` makes each
