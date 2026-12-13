@@ -6,6 +6,8 @@ namespace MLab.Agent.Core;
 /// The agent's main loop (ADR 0006). Every tick it looks at sessions, DC reachability and Wi-Fi,
 /// drives the offline unlock, the profile wipe, the Wi-Fi lock and Veyon's config, and checks in
 /// with the server when due. Each part fails on its own: one broken feature never stops the rest.
+/// A step never waits on the network: the DC probe and the check-in run in the background, and a
+/// step picks up their results. So a Wi-Fi change that wakes the loop is handled at once.
 /// </summary>
 public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string version)
 {
@@ -33,12 +35,19 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
     private DateTimeOffset _nextWipe = DateTimeOffset.MinValue;
     private DateTimeOffset _nextWifiApply = DateTimeOffset.MinValue;
     private DateTimeOffset _nextVeyonApply = DateTimeOffset.MinValue;
+    private Task<bool>? _probe;
+    private Task<CheckInResponse>? _checkIn;
+    private List<AgentEvent> _checkInSent = [];
+    private readonly SemaphoreSlim _wake = new(0, 1);
+    private readonly Lock _wakeLock = new();
 
     public TimeSpan TickInterval { get; init; } = TimeSpan.FromSeconds(5);
     public TimeSpan ProbeInterval { get; init; } = TimeSpan.FromSeconds(15);
     public TimeSpan WipeRetry { get; init; } = TimeSpan.FromSeconds(30);
     public TimeSpan WipeGiveUp { get; init; } = TimeSpan.FromMinutes(10);
     public TimeSpan ApplyRetry { get; init; } = TimeSpan.FromMinutes(5);
+    /// <summary>After a wake-up, how long to let Windows settle before looking.</summary>
+    public TimeSpan WakeSettle { get; init; } = TimeSpan.FromMilliseconds(200);
 
     public AgentState State => _state;
     public bool OfflineModeOn => _offline.Phase == OfflinePhase.Offline;
@@ -53,31 +62,59 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
     public async Task RunAsync(CancellationToken ct)
     {
         Start();
-        using var timer = new PeriodicTimer(TickInterval, time);
-        do
+        // Best effort: without notifications the loop still polls every tick.
+        using var watch = Get<IDisposable?>(() => p.Wifi.WatchChanges(Wake), null, "watch for Wi-Fi changes");
+        while (true)
         {
             try
             {
-                await StepAsync(ct);
+                Step(ct);
             }
             catch (Exception e) when (!ct.IsCancellationRequested)
             {
                 log.LogError(e, "Agent step failed");
             }
-        } while (await timer.WaitForNextTickAsync(ct));
+            await WaitAsync(ct);
+        }
     }
 
-    public async Task StepAsync(CancellationToken ct)
+    /// <summary>Runs the next step now rather than at the next tick. Safe from any thread; wake-ups
+    /// that arrive together give one step.</summary>
+    public void Wake()
+    {
+        lock (_wakeLock)
+            if (_wake.CurrentCount == 0) _wake.Release();
+    }
+
+    async Task WaitAsync(CancellationToken ct)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var tick = Task.Delay(TickInterval, time, stop.Token);
+        var woken = _wake.WaitAsync(stop.Token);
+        var first = await Task.WhenAny(tick, woken);
+        await stop.CancelAsync();
+        ct.ThrowIfCancellationRequested();
+        if (first == woken) await Task.Delay(WakeSettle, time, ct);
+    }
+
+    public void Step(CancellationToken ct)
     {
         var now = time.GetUtcNow();
         var cfg = _state.Config;
         var sessions = Get(() => p.Sessions.List(), [], "list sessions");
         TrackSessions(sessions, cfg, now);
 
-        if (now >= _nextProbe)
+        if (_probe is null && now >= _nextProbe)
         {
-            _dcReachable = await p.Dc.IsReachableAsync(ct);
+            _probe = Begin(() => p.Dc.IsReachableAsync(ct));
             _nextProbe = now + ProbeInterval;
+        }
+        if (_probe is { IsCompleted: true } probe)
+        {
+            _probe = null;
+            if (probe.IsCompletedSuccessfully) _dcReachable = probe.Result;
+            else if (!ct.IsCancellationRequested)
+                log.LogWarning("DC probe failed: {Error}", probe.Exception?.GetBaseException().Message ?? "canceled");
         }
 
         RunOffline(cfg, now);
@@ -85,9 +122,23 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
         var interfaces = Get(() => p.Wifi.Interfaces(), [], "list Wi-Fi interfaces");
         RunWifi(cfg, interfaces, now);
         RunVeyon(cfg, now);
-        if (now >= _nextCheckIn) await CheckInAsync(sessions, interfaces, now, ct);
+        if (_checkIn is null && now >= _nextCheckIn) BeginCheckIn(sessions, interfaces, now, ct);
+        if (_checkIn is { IsCompleted: true }) FinishCheckIn(now, ct);
 
         if (_dirty && Try(() => p.Store.Save(_state), "save state", now)) _dirty = false;
+    }
+
+    /// <summary>Starts a background call; a call that throws before it starts becomes a failed task.</summary>
+    static Task<T> Begin<T>(Func<Task<T>> start)
+    {
+        try
+        {
+            return start();
+        }
+        catch (Exception e)
+        {
+            return Task.FromException<T>(e);
+        }
     }
 
     // --- Sessions ---------------------------------------------------------------------------
@@ -325,10 +376,9 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
 
     // --- Check-in ---------------------------------------------------------------------------
 
-    async Task CheckInAsync(
-        IReadOnlyList<SessionInfo> sessions, IReadOnlyList<WifiInterface> interfaces, DateTimeOffset now, CancellationToken ct)
+    void BeginCheckIn(IReadOnlyList<SessionInfo> sessions, IReadOnlyList<WifiInterface> interfaces, DateTimeOffset now, CancellationToken ct)
     {
-        var sent = _state.PendingEvents.ToList();
+        _checkInSent = _state.PendingEvents.ToList();
         var report = new StatusReport
         {
             AgentVersion = version,
@@ -339,24 +389,28 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
             WifiLocked = _state.LockedSsids is not null,
             OfflineMode = OfflineModeOn,
             MaintenanceUntil = _state.MaintenanceUntil,
-            Events = sent,
+            Events = _checkInSent,
         };
+        _checkIn = Begin(() => p.Server.CheckInAsync(report, ct));
+    }
 
-        CheckInResponse response;
-        try
+    void FinishCheckIn(DateTimeOffset now, CancellationToken ct)
+    {
+        var call = _checkIn!;
+        _checkIn = null;
+        if (!call.IsCompletedSuccessfully)
         {
-            response = await p.Server.CheckInAsync(report, ct);
-        }
-        catch (Exception e) when (!ct.IsCancellationRequested)
-        {
+            if (ct.IsCancellationRequested) return;
             _checkInFailures++;
             _nextCheckIn = now + TimeSpan.FromSeconds(Math.Min(300, 15 << Math.Min(_checkInFailures - 1, 5)));
-            log.LogWarning("Check-in failed ({Failures} in a row): {Error}", _checkInFailures, e.Message);
+            log.LogWarning("Check-in failed ({Failures} in a row): {Error}",
+                _checkInFailures, call.Exception?.GetBaseException().Message ?? "canceled");
             return;
         }
 
+        var response = call.Result;
         _checkInFailures = 0;
-        var sentIds = sent.Select(e => e.Id).ToHashSet();
+        var sentIds = _checkInSent.Select(e => e.Id).ToHashSet();
         if (_state.PendingEvents.RemoveAll(e => sentIds.Contains(e.Id)) > 0) _dirty = true;
         if (response.Config is { } config) ApplyConfig(config, now);
         foreach (var command in response.Commands) RunCommand(command, now);

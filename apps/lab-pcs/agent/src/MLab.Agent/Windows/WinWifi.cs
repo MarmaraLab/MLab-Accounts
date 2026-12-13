@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Extensions.Logging;
@@ -149,6 +150,76 @@ internal sealed class WinWifi(ILogger log) : IWifi
         using var h = WlanHandle.Open() ?? throw new InvalidOperationException("the WLAN service isn't running");
         var parameters = new Native.WLAN_CONNECTION_PARAMETERS { ConnectionMode = 0, Profile = profile, BssType = 1 };
         Native.Check(Native.WlanConnect(h.Handle, ref iface, ref parameters, IntPtr.Zero), "WlanConnect");
+    }
+
+    public IDisposable WatchChanges(Action changed) => WlanWatch.Start(changed, log);
+
+    /// <summary>
+    /// A WLAN notification registration. Wakes the agent on anything but the frequent, harmless
+    /// notifications (scans, signal strength), so a radio switched off or a disconnect is handled
+    /// at once rather than at the next tick.
+    /// </summary>
+    sealed class WlanWatch : IDisposable
+    {
+        // WLAN_NOTIFICATION_ACM: scan_complete 7, scan_fail 8, network_not_available 18,
+        // network_available 19, screen_power_change 24, scan_list_refresh 26.
+        static readonly HashSet<int> QuietAcm = [7, 8, 18, 19, 24, 26];
+        // WLAN_NOTIFICATION_MSM: signal_quality_change 8, link_degraded 15, link_improved 16.
+        static readonly HashSet<int> QuietMsm = [8, 15, 16];
+
+        readonly IntPtr _handle;
+        readonly Action _changed;
+        readonly ILogger _log;
+        // Held for as long as the registration lives: native code keeps a pointer to it.
+        readonly Native.WlanNotificationCallback _callback;
+
+        WlanWatch(IntPtr handle, Action changed, ILogger log)
+        {
+            _handle = handle;
+            _changed = changed;
+            _log = log;
+            _callback = OnNotification;
+        }
+
+        public static IDisposable Start(Action changed, ILogger log)
+        {
+            if (Native.WlanOpenHandle(2, IntPtr.Zero, out _, out var h) != 0) return new Nothing(); // no WLAN service
+            var watch = new WlanWatch(h, changed, log);
+            var rc = Native.WlanRegisterNotification(h, Native.NotificationSourceAcm | Native.NotificationSourceMsm,
+                true, watch._callback, IntPtr.Zero, IntPtr.Zero, out _);
+            if (rc == 0) return watch;
+            Native.WlanCloseHandle(h, IntPtr.Zero);
+            throw new Win32Exception((int)rc, $"WlanRegisterNotification failed ({rc})");
+        }
+
+        void OnNotification(IntPtr data, IntPtr context)
+        {
+            // Runs on a WLAN service thread: never let an exception escape into native code.
+            try
+            {
+                var source = (uint)Marshal.ReadInt32(data);
+                var code = Marshal.ReadInt32(data + 4);
+                var quiet = source == Native.NotificationSourceAcm ? QuietAcm.Contains(code)
+                    : source == Native.NotificationSourceMsm && QuietMsm.Contains(code);
+                if (!quiet) _changed();
+            }
+            catch (Exception e)
+            {
+                _log.LogDebug(e, "WLAN notification handler failed");
+            }
+        }
+
+        public void Dispose()
+        {
+            Native.WlanRegisterNotification(_handle, Native.NotificationSourceNone, true, null, IntPtr.Zero, IntPtr.Zero, out _);
+            Native.WlanCloseHandle(_handle, IntPtr.Zero);
+            GC.KeepAlive(_callback);
+        }
+
+        sealed class Nothing : IDisposable
+        {
+            public void Dispose() { }
+        }
     }
 
     bool Netsh(string arguments, bool required)

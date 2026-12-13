@@ -15,14 +15,16 @@ public abstract record WifiAction
 
 /// <summary>
 /// Puts the Wi-Fi back when a student turns it off or leaves the school network (ADR 0006).
-/// Reports each change of condition once, and retries a fix at most every <see cref="RetryEvery"/>.
+/// Reports each change of condition once. A fix is tried at once, then again after
+/// <see cref="FirstRetry"/>, doubling up to <see cref="MaxRetry"/> while the problem lasts.
 /// </summary>
 public sealed class WifiWatchdog
 {
     private readonly Dictionary<Guid, string> _condition = [];
-    private readonly Dictionary<Guid, DateTimeOffset> _lastAttempt = [];
+    private readonly Dictionary<Guid, (DateTimeOffset Next, TimeSpan Wait)> _retry = [];
 
-    public TimeSpan RetryEvery { get; init; } = TimeSpan.FromSeconds(15);
+    public TimeSpan FirstRetry { get; init; } = TimeSpan.FromSeconds(2);
+    public TimeSpan MaxRetry { get; init; } = TimeSpan.FromSeconds(15);
 
     public static string ConditionOf(WifiInterface i, IReadOnlyCollection<string> allowed) =>
         !i.HardwareRadioOn ? "radio-off-hardware"
@@ -47,10 +49,22 @@ public sealed class WifiWatchdog
                     ("interface", i.Description), ("condition", condition), ("ssid", i.Ssid)));
             _condition[i.Id] = condition;
 
+            if (condition == "ok")
+            {
+                _retry.Remove(i.Id);
+                continue;
+            }
             // A hardware switch can't be undone from software; it's reported, nothing more.
-            if (condition is "ok" or "radio-off-hardware") continue;
-            if (_lastAttempt.TryGetValue(i.Id, out var at) && now - at < RetryEvery) continue;
-            _lastAttempt[i.Id] = now;
+            if (condition == "radio-off-hardware") continue;
+
+            // A radio that has just gone off is a new student action, and turning it back on can't
+            // disturb a connection in progress: fix it at once. Anything else waits out the retry,
+            // which also gives Windows a moment to reconnect by itself once the radio is back.
+            var fresh = condition == "radio-off" && last != "radio-off";
+            var pending = _retry.TryGetValue(i.Id, out var retry);
+            if (pending && !fresh && now < retry.Next) continue;
+            var wait = !pending || fresh ? FirstRetry : TimeSpan.FromTicks(Math.Min(retry.Wait.Ticks * 2, MaxRetry.Ticks));
+            _retry[i.Id] = (now + wait, wait);
             actions.Add(condition == "radio-off"
                 ? new WifiAction.RadioOn(i.Id)
                 : new WifiAction.Connect(i.Id, config.Ssid));

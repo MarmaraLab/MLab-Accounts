@@ -172,6 +172,18 @@ internal static class Native
     [DllImport("wlanapi.dll")]
     public static extern void WlanFreeMemory(IntPtr memory);
 
+    public const uint NotificationSourceNone = 0;
+    public const uint NotificationSourceAcm = 0x08; // auto-configuration: connects, disconnects, filters
+    public const uint NotificationSourceMsm = 0x10; // media-specific: radio state, association
+
+    /// <summary>Receives a WLAN_NOTIFICATION_DATA: source, code, interface GUID, data size, data.</summary>
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    public delegate void WlanNotificationCallback(IntPtr data, IntPtr context);
+
+    [DllImport("wlanapi.dll")]
+    public static extern uint WlanRegisterNotification(IntPtr handle, uint source, bool ignoreDuplicate,
+        WlanNotificationCallback? callback, IntPtr context, IntPtr reserved, out uint previousSource);
+
     public static void Check(uint rc, string what)
     {
         if (rc != 0) throw new Win32Exception((int)rc, $"{what} failed ({rc})");

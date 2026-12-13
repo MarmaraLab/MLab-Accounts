@@ -37,17 +37,18 @@ public class AgentLoopTests
         {
             Store.State.Config = saved;
             Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store),
-                NullLogger.Instance, Time, "0.1.0");
+                NullLogger.Instance, Time, "0.1.0") { WakeSettle = TimeSpan.Zero };
             Loop.Start();
         }
 
-        public async Task Steps(int count, int secondsApart = 5)
+        public Task Steps(int count, int secondsApart = 5)
         {
             for (var i = 0; i < count; i++)
             {
-                await Loop.StepAsync(CancellationToken.None);
+                Loop.Step(CancellationToken.None);
                 Time.Advance(TimeSpan.FromSeconds(secondsApart));
             }
+            return Task.CompletedTask;
         }
 
         public IEnumerable<string> PendingKinds => Loop.State.PendingEvents.Select(e => e.Kind);
@@ -95,6 +96,56 @@ public class AgentLoopTests
         await f.Steps(1);
         Assert.Equal([If], f.Wifi.RadioOns);
         Assert.Single(f.Wifi.Profiles); // written once
+    }
+
+    [Fact]
+    public async Task A_hanging_check_in_never_holds_up_the_wifi()
+    {
+        var f = new Fakes(Config);
+        f.Wifi.Ifaces = [new WifiInterface(If, "Wi-Fi", true, true, true, "Okul")];
+        await f.Steps(1); // locked
+        f.Server.Hang = new TaskCompletionSource<CheckInResponse>();
+        f.Time.Advance(TimeSpan.FromSeconds(30));
+        await f.Steps(1); // a check-in is now in flight, and stays there
+
+        f.Wifi.Ifaces = [new WifiInterface(If, "Wi-Fi", false, true, false, null)];
+        await f.Steps(1);
+        Assert.Equal([If], f.Wifi.RadioOns);
+        Assert.Equal(2, f.Server.Attempts); // no second call while one is in flight
+
+        f.Server.Hang.SetResult(new CheckInResponse
+        {
+            Commands = [new AgentCommand { Id = "c1", Kind = "maintenance", Until = f.Time.GetUtcNow().AddMinutes(30) }],
+        });
+        await f.Steps(1);
+        Assert.NotNull(f.Loop.State.MaintenanceUntil); // picked up by the next step
+    }
+
+    [Fact]
+    public async Task A_wifi_change_runs_a_step_before_the_next_tick()
+    {
+        var f = new Fakes(Config);
+        using var stop = new CancellationTokenSource();
+        var run = f.Loop.RunAsync(stop.Token);
+        Assert.Equal(1, f.Sessions.Lists); // the first step runs straight away
+        Assert.NotNull(f.Wifi.Changed);
+
+        f.Wifi.Changed!(); // as a WLAN notification would, without the clock moving
+        await Eventually(() => f.Sessions.Lists == 2);
+
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+        Assert.Null(f.Wifi.Changed); // unsubscribed
+    }
+
+    static async Task Eventually(Func<bool> condition)
+    {
+        var until = DateTime.UtcNow.AddSeconds(5);
+        while (!condition())
+        {
+            if (DateTime.UtcNow > until) throw new TimeoutException("condition never became true");
+            await Task.Delay(10);
+        }
     }
 
     [Fact]
@@ -219,7 +270,13 @@ public class AgentLoopTests
     sealed class FakeSessions : ISessionSource
     {
         public IReadOnlyList<SessionInfo> Current = [];
-        public IReadOnlyList<SessionInfo> List() => Current;
+        public int Lists;
+
+        public IReadOnlyList<SessionInfo> List()
+        {
+            Lists++;
+            return Current;
+        }
     }
 
     sealed class FakeAccount : IOfflineAccount
@@ -257,6 +314,17 @@ public class AgentLoopTests
         public void ClearFilters(IReadOnlyList<string> previous) => Filters = null;
         public void RadioOn(Guid iface) => RadioOns.Add(iface);
         public void Connect(Guid iface, string profile) => Connects.Add(profile);
+        public Action? Changed;
+        public IDisposable WatchChanges(Action changed)
+        {
+            Changed = changed;
+            return new Unwatch(this);
+        }
+
+        sealed class Unwatch(FakeWifi wifi) : IDisposable
+        {
+            public void Dispose() => wifi.Changed = null;
+        }
     }
 
     sealed class FakeVeyon : IVeyon
@@ -272,10 +340,13 @@ public class AgentLoopTests
         public readonly List<StatusReport> Reports = [];
         public bool Fail;
         public int Attempts;
+        /// <summary>Set to make check-ins hang until it's completed, like an unreachable server.</summary>
+        public TaskCompletionSource<CheckInResponse>? Hang;
 
         public Task<CheckInResponse> CheckInAsync(StatusReport report, CancellationToken ct)
         {
             Attempts++;
+            if (Hang is not null) return Hang.Task;
             if (Fail) throw new HttpRequestException("server down");
             Reports.Add(report);
             return Task.FromResult(Responses.TryDequeue(out var r) ? r : new CheckInResponse());

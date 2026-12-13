@@ -58,24 +58,54 @@ public class WifiTests
     static WifiInterface I(bool radio = true, bool hw = true, bool connected = true, string? ssid = "Okul") =>
         new(If, "Wi-Fi", radio, hw, connected, ssid);
 
+    static readonly WifiInterface RadioOff = I(radio: false, connected: false, ssid: null);
+    static readonly WifiInterface Disconnected = I(connected: false, ssid: null);
+
+    static IReadOnlyList<WifiAction> At(WifiWatchdog w, WifiInterface i, double seconds) =>
+        w.Check([i], School, T0.AddSeconds(seconds)).Actions;
+
     [Fact]
-    public void Turns_the_radio_back_on_and_reports_once()
+    public void Turns_the_radio_back_on_at_once_and_reports_once()
     {
         var w = new WifiWatchdog();
-        var (a1, e1) = w.Check([I(radio: false, connected: false, ssid: null)], School, T0);
+        var (a1, e1) = w.Check([RadioOff], School, T0);
         Assert.Equal([new WifiAction.RadioOn(If)], a1);
         Assert.Equal("radio-off", Assert.Single(e1).Data["condition"]);
 
-        var (a2, e2) = w.Check([I(radio: false, connected: false, ssid: null)], School, T0.AddSeconds(5));
-        Assert.Empty(a2);
+        var (a2, e2) = w.Check([RadioOff], School, T0.AddSeconds(1));
+        Assert.Empty(a2); // the radio is coming back: give it a moment
         Assert.Empty(e2);
 
-        var (a3, _) = w.Check([I(radio: false, connected: false, ssid: null)], School, T0.AddSeconds(15));
-        Assert.Equal([new WifiAction.RadioOn(If)], a3);
+        var (a3, e3) = w.Check([I()], School, T0.AddSeconds(2));
+        Assert.Empty(a3);
+        Assert.Equal("ok", Assert.Single(e3).Data["condition"]);
+    }
 
-        var (a4, e4) = w.Check([I()], School, T0.AddSeconds(20));
-        Assert.Empty(a4);
-        Assert.Equal("ok", Assert.Single(e4).Data["condition"]);
+    [Fact]
+    public void Retries_a_lasting_problem_with_a_growing_wait()
+    {
+        var w = new WifiWatchdog();
+        double[] attempts = [0, 2, 6, 14, 29, 44]; // waits 2, 4, 8, then 15 s at most
+        var tried = Enumerable.Range(0, 45).Where(t => At(w, RadioOff, t).Count > 0).Select(t => (double)t);
+        Assert.Equal(attempts, tried);
+    }
+
+    [Fact]
+    public void Lets_windows_reconnect_by_itself_after_the_radio_comes_back()
+    {
+        var w = new WifiWatchdog();
+        Assert.Equal([new WifiAction.RadioOn(If)], At(w, RadioOff, 0));
+        Assert.Empty(At(w, Disconnected, 1)); // Windows is connecting on its own
+        Assert.Equal([new WifiAction.Connect(If, "Okul")], At(w, Disconnected, 2));
+    }
+
+    [Fact]
+    public void Reconnects_at_once_and_handles_a_radio_switched_off_straight_after()
+    {
+        var w = new WifiWatchdog();
+        Assert.Empty(At(w, I(), 0));
+        Assert.Equal([new WifiAction.Connect(If, "Okul")], At(w, Disconnected, 1));
+        Assert.Equal([new WifiAction.RadioOn(If)], At(w, RadioOff, 1.5)); // a new action: no waiting
     }
 
     [Fact]

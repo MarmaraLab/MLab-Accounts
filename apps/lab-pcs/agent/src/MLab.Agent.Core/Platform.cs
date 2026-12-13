@@ -67,6 +67,10 @@ public interface IWifi
     void RadioOn(Guid iface);
 
     void Connect(Guid iface, string profile);
+
+    /// <summary>Calls <paramref name="changed"/> (on any thread) when a radio, connection or filter
+    /// changes, until disposed. Lets the agent react at once instead of at its next tick.</summary>
+    IDisposable WatchChanges(Action changed);
 }
 
 public interface IVeyon
