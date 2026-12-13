@@ -97,7 +97,17 @@ users.
   profile wipe covers that, and the shared-folder cleanup (below) covers the rest. A full
   revert-to-boot (VHDX differencing disks, which Pro supports) is for later, in its own ADR.
 - **Desktop and Documents are redirected to `H:` by GPO**, so files saved there survive the wipe.
-  To trial with Samba's GPO tooling.
+  - Tested on the trial (2026-12-13): a file a student saved on the Desktop was on the server
+    after sign-out, and back on their Desktop at the next sign-in, after the wipe.
+  - Samba's tools can't write folder redirection settings, so the deployment writes the GPO's
+    `fdeploy1.ini` into SYSVOL itself. The steps are in the trial README.
+  - Every sign-in on a lab PC is a first sign-in, because profiles are wiped. Windows always
+    applies policy synchronously then, which folder redirection needs.
+  - **The home share turns client caching off** (`csc policy = disable`). Otherwise Windows keeps
+    an Offline Files copy of the redirected folders under `C:\Windows\CSC`, outside the profile,
+    where the wipe doesn't reach. On the trial, the Group Policy that turns Offline Files off
+    didn't stop this: the service still started and cached at the student's sign-in.
+  - Domain Admins are excluded from the GPO. They have no home folders.
 
 ### Shared folders
 
@@ -153,7 +163,12 @@ users.
      needs admin.
   3. **GPO hides the toggles**, as tested on 24H2:
      - Quick Settings is removed entirely (`DisableControlCenter`). This is user policy, applied
-       through loopback processing, so it doesn't reach local accounts.
+       through loopback processing, so it doesn't reach local accounts such as the offline
+       account. Windows reads it only per user: the same value set machine-wide had no effect
+       for a local account on the trial. The offline account still has the WLAN filter and the
+       watchdog.
+     - Domain Admins are excluded from the GPO's user part (security filtering), so they keep
+       Quick Settings.
      - Settings hides the Wi-Fi and airplane-mode pages (`SettingsPageVisibility`).
      - The sign-in screen loses its network button (`DontDisplayNetworkSelectionUI`).
   4. **A watchdog.** If the radio is switched off, airplane mode comes on, or the PC drops off

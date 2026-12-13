@@ -1,6 +1,6 @@
 # 0004: The school registry
 
-- Status: Proposed
+- Status: Accepted (2026-12-13)
 - Date: 2026-12-11
 
 ## Context

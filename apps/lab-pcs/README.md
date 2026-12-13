@@ -9,6 +9,8 @@ monitoring. Our agent handles the rest:
   scheduled tasks.
 - **Offline classroom unlock (ADR 0005):** when the DC has been unreachable for 2 minutes, enables
   a shared local account. Its password is `Lab` plus a TOTP code with a 10-minute step.
+- **Clock:** asks Windows to sync with the DC whenever the DC answers after start or an outage.
+  Windows tries once at boot, usually before the Wi-Fi is up, and then waits 15 minutes.
 - **Wi-Fi lock:**
   - an all-user profile for the school network, with MAC randomization off
   - a WLAN filter that allows only that network
@@ -28,8 +30,8 @@ monitoring. Our agent handles the rest:
 
 - **Agent:** unit-tested on Linux, including contract tests against the server's JSON.
   - **Tested on Windows 11 Pro (2026-12-13):** Kerberos check-in, profile wipe, the full
-    offline-unlock cycle, the Wi-Fi lock, restarts and the shared-folder cleanup. Results are in
-    `spikes/samba-ad-trial/README.md`.
+    offline-unlock cycle, the Wi-Fi lock, restarts, the shared-folder cleanup and the clock sync
+    at boot. Results are in `spikes/samba-ad-trial/README.md`.
   - **Still to test:** the `veyon-cli` key import.
 - **Server:** written and tested. Its Kerberos check-in was checked against the trial DC with a
   real computer ticket (see `spikes/samba-ad-trial/README.md`).

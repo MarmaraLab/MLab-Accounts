@@ -178,7 +178,15 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
         if (_probe is { IsCompleted: true } probe)
         {
             _probe = null;
-            if (probe.IsCompletedSuccessfully) (_dcReachable, _dcProbed) = (probe.Result, true);
+            if (probe.IsCompletedSuccessfully)
+            {
+                // Windows looks for the DC's time at boot, usually before the Wi-Fi is up, and then
+                // waits 15 minutes. So the clock is synced whenever the DC answers after start or
+                // after an outage.
+                var cameBack = probe.Result && (!_dcProbed || !_dcReachable);
+                (_dcReachable, _dcProbed) = (probe.Result, true);
+                if (cameBack) Try(p.Dc.SyncClock, "sync the clock", now);
+            }
             else if (!ct.IsCancellationRequested)
                 log.LogWarning("DC probe failed: {Error}", probe.Exception?.GetBaseException().Message ?? "canceled");
         }

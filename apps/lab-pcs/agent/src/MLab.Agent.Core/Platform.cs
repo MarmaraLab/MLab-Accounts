@@ -17,6 +17,9 @@ public interface IDcProbe
 {
     /// <summary>Whether a domain controller answers. Must not throw.</summary>
     Task<bool> IsReachableAsync(CancellationToken ct);
+
+    /// <summary>Asks Windows to take its time from the DC now, without waiting for it.</summary>
+    void SyncClock();
 }
 
 public interface ISessionSource

@@ -300,6 +300,24 @@ public class AgentLoopTests
     }
 
     [Fact]
+    public async Task Syncs_the_clock_when_the_dc_answers_after_start_or_an_outage()
+    {
+        var f = new Fakes(Config);
+        await f.Steps(2);
+        Assert.Equal(1, f.Dc.ClockSyncs); // the first answer after start
+
+        await f.Steps(12); // 60 s, still up
+        Assert.Equal(1, f.Dc.ClockSyncs);
+
+        f.Dc.Reachable = false;
+        await f.Steps(12);
+        Assert.Equal(1, f.Dc.ClockSyncs);
+        f.Dc.Reachable = true;
+        await f.Steps(6);
+        Assert.Equal(2, f.Dc.ClockSyncs); // back after an outage
+    }
+
+    [Fact]
     public async Task Opens_the_room_when_the_dc_is_gone_and_closes_it_after()
     {
         var f = new Fakes(Config);
@@ -524,6 +542,8 @@ public class AgentLoopTests
         /// <summary>Set: the probe never answers, as with a DC that is down but the network up.</summary>
         public TaskCompletionSource<bool>? Hang;
         public Task<bool> IsReachableAsync(CancellationToken ct) => Hang?.Task ?? Task.FromResult(Reachable);
+        public int ClockSyncs;
+        public void SyncClock() => ClockSyncs++;
     }
 
     sealed class FakeSessions : ISessionSource

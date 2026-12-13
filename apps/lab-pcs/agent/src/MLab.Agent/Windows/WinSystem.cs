@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.DirectoryServices.AccountManagement;
 using System.Management;
 using System.Net.NetworkInformation;
@@ -34,6 +35,15 @@ internal sealed class WinDcProbe(ILogger log) : IDcProbe
         {
             return false;
         }
+    }
+
+    /// <summary>Starts <c>w32tm /resync /rediscover</c> and doesn't wait: the time service finds
+    /// the DC again and syncs from it.</summary>
+    public void SyncClock()
+    {
+        using var w32tm = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "w32tm.exe"),
+            "/resync /rediscover /nowait") { CreateNoWindow = true, UseShellExecute = false });
+        log.LogInformation("Asked Windows to sync its clock with the DC");
     }
 
     static async Task<bool> TryAsync(uint extraFlags, CancellationToken ct)

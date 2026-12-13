@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0003 are accepted. The first code, the school registry (`registry/`), is in progress.
+ADRs 0001–0004 are accepted. The first code, the school registry (`registry/`), is in progress.
 
 1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
@@ -34,7 +34,7 @@ ADRs 0001–0003 are accepted. The first code, the school registry (`registry/`)
      needs a new ADR.
    - **Paused (2026-12-13):** the public relay/tunnel. Local work (lab PCs) comes first. Nothing
      local depends on the relay.
-4. **School registry**: ADR 0004 (proposed), in `registry/`.
+4. **School registry**: ADR 0004 (accepted), in `registry/`.
 5. **Offline classroom unlock**: ADR 0005 (proposed): a shared local account whose password the
    lab PC agent rotates to a TOTP code with a long step. It depends on the agent.
 6. **Lab PCs**: ADR 0006 (proposed): Veyon for room control and screen monitoring (if the school

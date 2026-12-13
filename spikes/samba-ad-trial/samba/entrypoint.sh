@@ -20,12 +20,15 @@ if [ ! -f /var/lib/samba/private/sam.ldb ]; then
     --option="tls cafile = /var/lib/samba/private/tls/ca.crt"
 
   # Personal drives share. Per-student folders and ACLs are created by the registry.
+  # "csc policy = disable" tells clients not to cache it: lab PCs are shared, and Windows keeps
+  # Offline Files copies of redirected folders outside the profile, where the wipe doesn't reach.
   mkdir -p /srv/users
   cat >> /etc/samba/smb.conf <<'EOF'
 
 [users]
 	path = /srv/users
 	read only = no
+	csc policy = disable
 EOF
 
   # Read-only bind account for Authelia.
@@ -55,6 +58,17 @@ if [ -n "${HOMES_IMG_SIZE:-}" ] && ! mountpoint -q /srv/users; then
   mount -o "loop=${dev},prjquota" "$img" /srv/users
   echo "==> /srv/users: $(df -h --output=fstype,size /srv/users | tail -1) on ${dev}"
 fi
+
+# Time for domain members. Windows trusts the DC's time only if Samba signs the replies, which it
+# does through the ntp_signd socket for an NTP server that asks (chrony's ntpsigndsocket). chronyd
+# serves the host's clock: -x leaves the clock alone, since the host keeps it in sync itself.
+install -d -m 750 -o root -g _chrony /var/lib/samba/ntp_signd
+cat > /etc/chrony/mlab-dc.conf <<'EOF'
+local stratum 10
+allow
+ntpsigndsocket /var/lib/samba/ntp_signd
+EOF
+chronyd -x -f /etc/chrony/mlab-dc.conf
 
 cp /var/lib/samba/private/krb5.conf /etc/krb5.conf
 # A DC resolves through its own DNS (it forwards everything else). samba-tool gpo needs this to

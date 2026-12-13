@@ -79,9 +79,23 @@ handing out a password that keeps working afterwards.
   time left, so the teacher can wait for the next code.
 - PC clocks must be within a few minutes. Drift while offline is small, but a PC with a dead
   clock battery will reject codes.
-  - Domain members sync with the DC only if it serves **signed NTP**. Samba needs an NTP server
-    that uses its signing socket (chrony's `ntpsigndsocket`). The deployment must set this up.
-  - Without it, as on the trial, PCs keep their own clocks: the trial laptop was 51 s fast.
+  - Domain members sync with the DC only if it serves **signed NTP**. Samba signs the replies of
+    an NTP server that asks through its signing socket (chrony's `ntpsigndsocket`). Without it,
+    PCs keep their own clocks: the trial laptop was 51–54 s fast.
+  - Tested on the trial (2026-12-13) with chrony in the DC container. The laptop took the DC as
+    its time source at once, and about 5 minutes later began slewing its clock back, at about
+    0.18 s per second.
+  - At boot, Windows looks for the DC's time before the Wi-Fi is up, fails, and waits 15
+    minutes, doubling the wait after each further failure. So the agent asks it to sync
+    (`w32tm /resync /rediscover`) whenever the DC answers after start or after an outage.
+  - The chain is public time servers → the server → the PCs. The PCs follow the DC, which
+    Kerberos needs and which works without internet; the server follows real time, which the
+    codes need to match teachers' phones.
+  - The server syncs upstream with NTS (authenticated NTP), since the codes depend on its time.
+    `time.windows.com` doesn't offer NTS.
+  - Domain members accept a correction of any size by default (`MaxPosPhaseCorrection` and
+    `MaxNegPhaseCorrection` are `0xFFFFFFFF` on the trial laptop), so a PC whose clock battery
+    died still corrects itself once it reaches the DC.
 - A PC that has never been online since it was imaged has no secret and no offline mode.
 - Still open: which teachers get which labs' secrets. That needs staff accounts and roles
   (ADR 0001).

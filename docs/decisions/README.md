@@ -11,7 +11,7 @@ the old one `Superseded by NNNN`.
 | 0001 | Student identity model: never-reused `{yy}-{number}` usernames   | Accepted |
 | 0002 | Auth backend: Samba AD + Authelia + our school registry         | Accepted |
 | 0003 | Deployment and network access: on-site server, Cloudflare Tunnel | Accepted |
-| 0004 | School registry: Python CLI, SQLite, LDAPS                       | Proposed |
+| 0004 | School registry: Python CLI, SQLite, LDAPS                       | Accepted |
 | 0005 | Offline classroom unlock: shared local account, rotating code    | Proposed |
 | 0006 | Lab PCs: Veyon for room control, our agent for wipe and Wi-Fi     | Proposed |
 

@@ -83,6 +83,59 @@ After `gpupdate`, the laptop listed "MLab Lab PC sign-in" among its applied GPOs
 `OU=LabPCs`, and both registry values were set. `samba-tool gpo` needs the DC to resolve through
 its own DNS (`nameserver 127.0.0.1`); the entrypoint now does that.
 
+### Admins, folder redirection and time (2026-12-13)
+
+**Admins skip the lockdown.** Loopback processing applies the lockdown GPO's user setting
+(Quick Settings removed) to everyone who signs in on a lab PC. Denying Domain Admins the "Apply
+Group Policy" right takes them out. Machine settings are unaffected: those are checked against
+the computer.
+
+```sh
+samba-tool dsacl set -H /var/lib/samba/private/sam.ldb \
+  --objectdn="CN={<GUID>},CN=Policies,CN=System,DC=ad,DC=mlab,DC=test" \
+  --sddl="(OD;;CR;edacfd8f-ffb3-11d1-b41d-00a0c968f939;;DA)"   # deny Apply Group Policy
+```
+
+**Desktop and Documents go to `H:`.** The "MLab Lab PC folders" GPO, linked to `OU=LabPCs`:
+- [`gpo/fdeploy1.ini`](gpo/fdeploy1.ini) redirects both folders to the student's home folder
+  (`Flags=1000`: redirect to the full path; no moving, since profiles start empty; no special
+  ACL, so the folders inherit the home folder's). There is no `samba-tool` command for folder
+  redirection, so the file is written into SYSVOL by hand, as UTF-16 like Windows' own editor:
+  - to `Policies/{<GUID>}/User/Documents & Settings/fdeploy1.ini`;
+  - the GPO's `gPCUserExtensionNames` gets the Folder Redirection extension
+    `[{25537BA6-77A8-11D2-9B6C-0000F8080861}{88E729D6-BDC1-11D1-BD2A-00C04FB9603F}]`;
+  - the user half of `versionNumber` and of `GPT.INI`'s version is raised (65536 per step);
+  - `samba-tool ntacl sysvolreset` fixes the new files' permissions.
+- **The `users` share has `csc policy = disable`** (`samba/entrypoint.sh`), so PCs don't cache
+  it. Without it, Windows kept an Offline Files copy of the redirected folders under
+  `C:\Windows\CSC`, outside the profile, where the wipe doesn't reach. The Group Policy that
+  turns Offline Files off (`NetCache\Enabled=0`) didn't stop that, even after two restarts, so
+  it was dropped.
+- Domain Admins are denied it too: admins have no home folder here.
+- Pitfall: after `samba-tool gpo remove` took out the GPO's last machine setting, it left
+  `gPCMachineExtensionNames: []`. Windows then failed to download any machine policy ("Downloaded
+  policies with error", event 7257), the lockdown GPO's included. Deleting the attribute fixed it.
+- Every sign-in on a lab PC is a first sign-in, since profiles are wiped. Windows always applies
+  policy synchronously then, which folder redirection needs.
+
+**Signed time.** The DC container runs chrony with `ntpsigndsocket`, so Samba signs its replies
+(`samba/entrypoint.sh`). chronyd serves the host's clock and leaves it alone (`-x`).
+
+| Tested | Result |
+| --- | --- |
+| Laptop's time source before | `Local CMOS Clock`, not synchronized, 53.6 s fast; the DC didn't answer on port 123 |
+| After chrony on the DC | `w32tm /resync /rediscover` made `dc1.ad.mlab.test` the source at once (stratum 11). Windows started slewing about 5 minutes later, at about 0.18 s per second. |
+| After a restart | Windows looked for the DC at boot before the Wi-Fi was up, failed, and set a 15-minute retry. Agent 0.3.1 asks for a sync when the DC first answers: the laptop synced 55 s after boot. |
+
+| Tested on the laptop | Result |
+| --- | --- |
+| `MLAB\Administrator` signs in | All three MLab GPOs filtered out for the user (event 5313); the machine settings still apply. |
+| `DisableControlCenter=1` set machine-wide (`HKLM`), local standard user signs in | Quick Settings still opens. Windows defines the setting as user policy only, so it never reads `HKLM`. Value removed. |
+| `MLAB\25-9001` signs in | Desktop and Documents redirected to `\\dc1.ad.mlab.test\users\25-9001\…` (event 501). |
+| Saves `test.txt` on the Desktop, signs out, signs in again | The profile was wiped at sign-out; the file was on the server and back on the Desktop. |
+| Offline Files cache, before `csc policy = disable` | `test.txt` and the rest of the Desktop cached under `C:\Windows\CSC`, with `NetCache\Enabled=0` applied. |
+| The same, after it, with the cache reset (`CSC\Parameters\FormatDatabase=1`, restart) | Nothing cached during the session. |
+
 ## Registry on the trial (2026-12-11)
 
 `registry/` (ADR 0004) now manages students here, with `{yy}-{number}` accounts in `OU=Students`.
