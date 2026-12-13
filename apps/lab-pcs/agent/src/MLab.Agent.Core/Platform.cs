@@ -40,8 +40,9 @@ public interface IOfflineAccount
 
 public interface IProfileStore
 {
-    /// <summary>The computer's own account-domain SID, the prefix of every local account's SID.</summary>
-    string MachineSid { get; }
+    /// <summary>The SID of the domain this PC is joined to, or null if it isn't joined. Read
+    /// locally, so it works while the DC is unreachable.</summary>
+    string? DomainSid { get; }
 
     IReadOnlyList<ProfileInfo> List();
 

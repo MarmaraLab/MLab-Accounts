@@ -1,11 +1,78 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 
 namespace MLab.Agent.Windows;
 
-/// <summary>The Win32 calls the agent needs: sessions (WTS), DC discovery (netapi32) and Wi-Fi (wlanapi).</summary>
+/// <summary>The Win32 calls the agent needs: sessions (WTS), DC discovery (netapi32), the joined
+/// domain (LSA) and Wi-Fi (wlanapi).</summary>
 internal static class Native
 {
+    // --- LSA ----------------------------------------------------------------------------------
+
+    const uint POLICY_VIEW_LOCAL_INFORMATION = 0x1;
+    const int PolicyPrimaryDomainInformation = 3;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct LSA_OBJECT_ATTRIBUTES
+    {
+        public int Length;
+        public IntPtr RootDirectory, ObjectName;
+        public uint Attributes;
+        public IntPtr SecurityDescriptor, SecurityQualityOfService;
+    }
+
+    /// <summary>POLICY_PRIMARY_DOMAIN_INFO: an LSA_UNICODE_STRING name, then the domain SID.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    struct POLICY_PRIMARY_DOMAIN_INFO
+    {
+        public ushort NameLength, NameMaximumLength;
+        public IntPtr NameBuffer;
+        public IntPtr Sid;
+    }
+
+    [DllImport("advapi32.dll")]
+    static extern uint LsaOpenPolicy(IntPtr systemName, ref LSA_OBJECT_ATTRIBUTES attributes, uint access, out IntPtr policy);
+
+    [DllImport("advapi32.dll")]
+    static extern uint LsaQueryInformationPolicy(IntPtr policy, int infoClass, out IntPtr buffer);
+
+    [DllImport("advapi32.dll")]
+    static extern uint LsaFreeMemory(IntPtr buffer);
+
+    [DllImport("advapi32.dll")]
+    static extern uint LsaClose(IntPtr policy);
+
+    [DllImport("advapi32.dll")]
+    static extern int LsaNtStatusToWinError(uint status);
+
+    /// <summary>The SID of the domain this computer is joined to, or null in a workgroup. A local
+    /// query: it needs no DC.</summary>
+    public static string? PrimaryDomainSid()
+    {
+        var attributes = new LSA_OBJECT_ATTRIBUTES { Length = Marshal.SizeOf<LSA_OBJECT_ATTRIBUTES>() };
+        var status = LsaOpenPolicy(IntPtr.Zero, ref attributes, POLICY_VIEW_LOCAL_INFORMATION, out var policy);
+        if (status != 0) throw new Win32Exception(LsaNtStatusToWinError(status));
+        try
+        {
+            status = LsaQueryInformationPolicy(policy, PolicyPrimaryDomainInformation, out var buffer);
+            if (status != 0) throw new Win32Exception(LsaNtStatusToWinError(status));
+            try
+            {
+                var info = Marshal.PtrToStructure<POLICY_PRIMARY_DOMAIN_INFO>(buffer);
+                return info.Sid == IntPtr.Zero ? null : new SecurityIdentifier(info.Sid).Value;
+            }
+            finally
+            {
+                LsaFreeMemory(buffer);
+            }
+        }
+        finally
+        {
+            LsaClose(policy);
+        }
+    }
+
     // --- WTS ----------------------------------------------------------------------------------
 
     public const int WTSUserName = 5;

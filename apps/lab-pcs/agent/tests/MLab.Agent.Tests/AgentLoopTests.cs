@@ -238,7 +238,7 @@ public class AgentLoopTests
         public IReadOnlyList<ProfileInfo> Current = [];
         public readonly Dictionary<string, string> Resolve = [];
         public readonly List<string> Deleted = [];
-        public string MachineSid => Machine;
+        public string? DomainSid => "S-1-5-21-900-800-700";
         public IReadOnlyList<ProfileInfo> List() => Current.Where(p => !Deleted.Contains(p.Sid)).ToList();
         public void Delete(string sid) => Deleted.Add(sid);
         public string? ResolveSid(string account) => Resolve.GetValueOrDefault(account);

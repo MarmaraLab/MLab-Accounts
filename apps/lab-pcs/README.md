@@ -23,12 +23,11 @@ monitoring. Our agent handles the rest:
 
 ## Status
 
-- **Agent:** written and unit-tested on Linux, including a contract test against the server's JSON.
-  **It hasn't run on Windows yet.** These still need testing on the trial laptop:
-  - the WLAN API calls and netsh filters
-  - the domain password policy applied to the offline account's `Lab` + code password
-  - Kerberos check-in from Windows
-  - `veyon-cli` key import
+- **Agent:** unit-tested on Linux, including contract tests against the server's JSON.
+  - **Tested on Windows 11 Pro (2026-12-13):** Kerberos check-in, profile wipe, and the full
+    offline-unlock cycle. Results are in `spikes/samba-ad-trial/README.md`.
+  - **Still to test:** the Wi-Fi lock (WLAN API calls and netsh filters) and the `veyon-cli` key
+    import.
 - **Server:** written and tested. Its Kerberos check-in was checked against the trial DC with a
   real computer ticket (see `spikes/samba-ad-trial/README.md`).
 

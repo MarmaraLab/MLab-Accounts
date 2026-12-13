@@ -28,9 +28,12 @@ handing out a password that keeps working afterwards.
   - The code is TOTP (RFC 6238) from a per-lab secret, 6 digits, with a **long step: 10 minutes
     by default, configurable.** A 30-second step is too short for a teacher to read a code out
     and a room to type it, because a Windows account holds only one password at a time.
-  - **A fixed prefix goes in front of the code** (default `Lab`, so `Lab493817`). Domain password
-    policy also applies to local accounts on member PCs, and a bare 6-digit code fails Samba's
-    default complexity and length rules. To confirm on the trial laptop.
+  - **A fixed prefix goes in front of the code** (default `Lab`, so `Lab493817`).
+    - On Windows Server AD, the Default Domain Policy GPO pushes the domain's password rules to
+      member PCs' local accounts. A bare 6-digit code fails those complexity and length rules.
+    - Samba creates that GPO empty, so on the trial the rules didn't reach local accounts
+      (tested 2026-12-13).
+    - The prefix keeps the code valid if the school ever sets password rules by GPO.
 - **The teacher gets the code from either of these:**
   - **An authenticator app on their phone**, enrolled once from a QR code (an `otpauth://` URI
     with `period=600`). It works with no network at all. Not every app honours `period`, so test
@@ -74,8 +77,11 @@ handing out a password that keeps working afterwards.
   account lockout (Windows 11 defaults to 10 failed attempts, then a 10-minute lockout, per PC).
 - A code read out just before a step ends may stop working. The dashboard and most apps show the
   time left, so the teacher can wait for the next code.
-- PC clocks must be within a few minutes. Domain members sync with the DC while online, and drift
-  while offline is small. A PC with a dead clock battery will reject codes.
+- PC clocks must be within a few minutes. Drift while offline is small, but a PC with a dead
+  clock battery will reject codes.
+  - Domain members sync with the DC only if it serves **signed NTP**. Samba needs an NTP server
+    that uses its signing socket (chrony's `ntpsigndsocket`). The deployment must set this up.
+  - Without it, as on the trial, PCs keep their own clocks: the trial laptop was 51 s fast.
 - A PC that has never been online since it was imaged has no secret and no offline mode.
 - Still open: which teachers get which labs' secrets. That needs staff accounts and roles
   (ADR 0001).

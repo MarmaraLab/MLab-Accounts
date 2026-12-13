@@ -81,10 +81,14 @@ users.
 ### Profile wipe
 
 - **When:** at startup and after each logoff.
-- **What's deleted:** the profiles of domain accounts that aren't signed in, plus the offline
-  account's profile.
+- **What's deleted:** the profiles of the joined domain's accounts that aren't signed in, plus
+  the offline account's profile.
 - **How:** through Windows' own profile API (WMI `Win32_UserProfile.Delete`).
-- **Never touched:** local accounts, system profiles, and a configurable keep list (for admins).
+- **Never touched:**
+  - local accounts and system profiles
+  - profiles from any other domain, or from an earlier Windows install. The agent reads the joined
+    domain's SID locally from the LSA, so this works while the DC is down.
+  - a configurable keep list (for admins)
 - Students are standard users, so almost everything they change lives in their profile. A
   profile wipe covers that. A full revert-to-boot (VHDX differencing disks, which Pro supports) is
   for later, in its own ADR.
@@ -124,7 +128,8 @@ users.
   - only during lessons, and only by teachers of that room
   - students told about it in the school's privacy notice
 - The server needs a service account, an SPN and a keytab, created by the bootstrap script.
-- Kerberos needs PC clocks within 5 minutes of the DC. Domain time sync covers that.
+- Kerberos needs PC clocks within 5 minutes of the DC. Domain time sync covers that, once the DC
+  serves signed NTP (ADR 0005).
 - A wrong Wi-Fi lock can cut a PC off the network. On the trial laptop, the first test must allow
   the network it's actually on.
 - Still open: Veyon's Turkish UI, the teacher PC setup, and how teachers are matched to rooms

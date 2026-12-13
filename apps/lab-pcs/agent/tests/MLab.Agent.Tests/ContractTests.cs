@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using MLab.Agent.Core;
 
@@ -55,5 +56,33 @@ public class ContractTests
         var e = json.GetProperty("events")[0];
         Assert.Equal("ok", e.GetProperty("data").GetProperty("condition").GetString());
         Assert.True(e.TryGetProperty("id", out _) && e.TryGetProperty("time", out _) && e.TryGetProperty("kind", out _));
+    }
+}
+
+public class HttpServerClientTests
+{
+    sealed class SilentServer : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            throw new UnreachableException();
+        }
+    }
+
+    [Fact]
+    public async Task A_server_that_never_answers_is_reported_as_a_timeout()
+    {
+        using var http = new HttpClient(new SilentServer()) { BaseAddress = new Uri("https://pcs.example/"), Timeout = TimeSpan.FromMilliseconds(50) };
+        var e = await Assert.ThrowsAsync<TimeoutException>(() => new HttpServerClient(http).CheckInAsync(new StatusReport(), CancellationToken.None));
+        Assert.Contains("no answer from the server", e.Message);
+    }
+
+    [Fact]
+    public async Task Stopping_the_agent_is_still_a_cancellation()
+    {
+        using var http = new HttpClient(new SilentServer()) { BaseAddress = new Uri("https://pcs.example/") };
+        using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new HttpServerClient(http).CheckInAsync(new StatusReport(), stop.Token));
     }
 }

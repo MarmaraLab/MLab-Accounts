@@ -211,13 +211,13 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
             return;
         }
 
-        var machineSid = Get(() => p.Profiles.MachineSid, "", "read the machine SID");
+        var domainSid = Get<string?>(() => p.Profiles.DomainSid, null, "read the domain SID");
         var offlineName = cfg.Offline?.Account ?? _state.OfflineAccount;
         var offlineSid = offlineName is null ? null : Get(() => p.Account.Sid(offlineName), null, "read the offline account SID");
         var profiles = Get<IReadOnlyList<ProfileInfo>?>(() => p.Profiles.List(), null, "list profiles");
-        if (profiles is null || machineSid.Length == 0) return;
+        if (profiles is null) return;
 
-        var plan = ProfileWipe.Plan(profiles, machineSid, keep, offlineSid);
+        var plan = ProfileWipe.Plan(profiles, domainSid, keep, offlineSid);
         int deleted = 0, failed = 0;
         foreach (var profile in plan.Delete)
         {

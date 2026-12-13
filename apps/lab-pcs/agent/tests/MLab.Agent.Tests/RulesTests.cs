@@ -6,12 +6,15 @@ namespace MLab.Agent.Tests;
 public class ProfileWipeTests
 {
     const string Machine = "S-1-5-21-111-222-333";
+    const string Domain = "S-1-5-21-900-800-700";
     const string Student = "S-1-5-21-900-800-700-1105";
     const string Teacher = "S-1-5-21-900-800-700-1106";
     const string KeptAdmin = "S-1-5-21-900-800-700-1110";
     const string DomainAdministrator = "S-1-5-21-900-800-700-500";
     const string LocalUser = Machine + "-1001";
     const string Offline = Machine + "-1002";
+    // A profile left by another domain, or by an earlier Windows install with another machine SID.
+    const string Foreign = "S-1-5-21-555-666-777-1105";
 
     static ProfileInfo P(string sid, bool loaded = false, bool special = false) => new(sid, @"C:\Users\" + sid[^4..], loaded, special);
 
@@ -19,9 +22,9 @@ public class ProfileWipeTests
     public void Deletes_domain_and_offline_profiles_only()
     {
         var plan = ProfileWipe.Plan(
-            [P(Student), P(Teacher), P(KeptAdmin), P(DomainAdministrator), P(LocalUser), P(Offline),
-             P("S-1-5-18", special: true), P("S-1-5-19"), P("S-1-12-1-5-6-7-8")],
-            Machine, new HashSet<string> { KeptAdmin }, Offline);
+            [P(Student), P(Teacher), P(KeptAdmin), P(DomainAdministrator), P(LocalUser), P(Offline), P(Foreign),
+             P("S-1-5-18", special: true), P("S-1-5-19"), P("S-1-12-1-5-6-7-8"), P(Machine + "-500")],
+            Domain, new HashSet<string> { KeptAdmin }, Offline);
 
         Assert.Equal([Student, Teacher, Offline], plan.Delete.Select(p => p.Sid));
         Assert.Equal(0, plan.Busy);
@@ -30,15 +33,19 @@ public class ProfileWipeTests
     [Fact]
     public void Loaded_profiles_are_left_and_counted()
     {
-        var plan = ProfileWipe.Plan([P(Student, loaded: true), P(Teacher)], Machine, new HashSet<string>(), null);
+        var plan = ProfileWipe.Plan([P(Student, loaded: true), P(Teacher)], Domain, new HashSet<string>(), null);
         Assert.Equal([Teacher], plan.Delete.Select(p => p.Sid));
         Assert.Equal(1, plan.Busy);
     }
 
-    [Fact]
-    public void An_unknown_machine_sid_deletes_nothing()
+    [Theory]
+    [InlineData(null)] // not joined, or the SID couldn't be read
+    [InlineData("")]
+    [InlineData("S-1-5-32")] // not a domain SID
+    public void Without_a_domain_only_the_offline_profile_goes(string? domain)
     {
-        Assert.Empty(ProfileWipe.Plan([P(Student)], "", new HashSet<string>(), null).Delete);
+        var plan = ProfileWipe.Plan([P(Student), P(LocalUser), P(Offline)], domain, new HashSet<string>(), Offline);
+        Assert.Equal([Offline], plan.Delete.Select(p => p.Sid));
     }
 }
 

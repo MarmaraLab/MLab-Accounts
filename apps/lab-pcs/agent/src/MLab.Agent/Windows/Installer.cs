@@ -117,6 +117,7 @@ internal static class Cli
         Console.WriteLine($"Server:           {Settings.ServerUrl ?? "(none)"}");
         Console.WriteLine($"Config version:   {c?.Version ?? "(none yet)"}");
         Console.WriteLine($"Room:             {c?.Offline?.Room ?? "(none)"}");
+        Console.WriteLine($"Domain SID:       {DomainSid()}");
         Console.WriteLine($"Offline account:  {state.OfflineAccount ?? "(none)"}");
         Console.WriteLine($"Wi-Fi network:    {c?.Wifi?.Ssid ?? "(none)"}");
         Console.WriteLine($"Wi-Fi lock:       {(state.LockedSsids is { } l ? "on, allows " + string.Join(", ", l) : "off")}");
@@ -125,6 +126,18 @@ internal static class Cli
         foreach (var e in state.PendingEvents.TakeLast(10))
             Console.WriteLine($"  {e.Time.ToLocalTime():yyyy-MM-dd HH:mm:ss} {e.Kind} {string.Join(" ", e.Data.Select(d => $"{d.Key}={d.Value}"))}");
         return 0;
+    }
+
+    static string DomainSid()
+    {
+        try
+        {
+            return Native.PrimaryDomainSid() ?? "(not joined: the wipe only touches the offline account)";
+        }
+        catch (Exception e)
+        {
+            return $"(can't read: {e.Message})";
+        }
     }
 
     /// <summary>Prints this room's current offline code, for testing without a phone.</summary>

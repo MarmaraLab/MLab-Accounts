@@ -166,20 +166,8 @@ internal sealed class WinOfflineAccount : IOfflineAccount
 
 internal sealed partial class WinProfiles : IProfileStore
 {
-    string? _machineSid;
-
-    /// <summary>Any local account's domain SID: there's always at least DefaultAccount or Guest.</summary>
-    public string MachineSid => _machineSid ??= ReadMachineSid();
-
-    static string ReadMachineSid()
-    {
-        using var ctx = new PrincipalContext(ContextType.Machine);
-        using var searcher = new PrincipalSearcher(new UserPrincipal(ctx));
-        foreach (var p in searcher.FindAll())
-            using (p)
-                if (p.Sid?.AccountDomainSid is { } domain) return domain.Value;
-        throw new InvalidOperationException("no local accounts found");
-    }
+    /// <summary>Read each time: a PC can be joined to another domain while the agent runs.</summary>
+    public string? DomainSid => Native.PrimaryDomainSid();
 
     public IReadOnlyList<ProfileInfo> List()
     {

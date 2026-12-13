@@ -105,7 +105,48 @@ are left as legacy test accounts outside the class groups.
   - `samba-tool computer create` makes an account with no keys. Set a password before exporting
     a keytab.
   - In MIT `krb5.conf`, a realm's `{ kdc = ... }` block must span several lines.
-- **Not done yet:** there's no DNS record for `pcs.ad.mlab.test`. Add one for the laptop trial.
+- **DNS:** `pcs.ad.mlab.test` is an A record for the DC host. It was added with
+  `samba-tool dns add localhost ad.mlab.test pcs A <ip> -P`.
+
+## mlab-agent on the Windows laptop (2026-12-13)
+
+**Setup:**
+- The server ran from this machine: `mlab-pcs serve`, with a certificate from the trial CA. The CA
+  was imported into the laptop's `LocalMachine\Root`.
+- The agent was installed with `mlab-agent install --server https://pcs.ad.mlab.test:8443`.
+- No Wi-Fi settings were sent, so the Wi-Fi lock wasn't tested.
+
+| Tested | Result |
+| --- | --- |
+| Check-in with Kerberos as the computer account (LocalSystem, Negotiate) | Works. Each check-in is a 401 challenge, then a 200. |
+| Status: signed-in user, Wi-Fi, agent version | Works |
+| Profile wipe at the first config | Deleted the 2 trial-student profiles. Kept the local accounts and leftover local profiles. |
+| DC stopped: `ogrenci` opens with the room code | Opened about 2½ min later (120 s plus probes). The password is `Lab` + code. |
+| Code rotation; server and PC agree | Works. The old code is refused. |
+| Real sign-in as `.\ogrenci` at the sign-in screen | Works |
+| DC back during the session | The account stays open |
+| Sign out | Within seconds: account disabled, password randomized, profile deleted |
+| Events queued while the server was unreachable | Delivered once check-ins resumed |
+
+**Findings:**
+- **No domain time sync.** The laptop's time source was `Local CMOS Clock`, and it ran 51 s fast.
+  - Cause: Windows members only accept *signed* NTP from a DC, and the trial has no NTP server
+    using Samba's signing socket.
+  - Production needs chrony with `ntpsigndsocket` next to Samba. Offline codes and Kerberos both
+    depend on it.
+- **The domain password policy doesn't reach local accounts.**
+  - Samba creates the Default Domain Policy GPO empty. `gpresult` shows it as
+    "Not Applied (Empty)".
+  - The domain's rules (complexity on, minimum 7) live on the domain object, so they only cover
+    domain accounts. The laptop's local policy stayed at length 0 with complexity off.
+  - The `Lab` prefix is kept anyway (ADR 0005).
+- **With the DC down, check-ins fail too.** The server's name is only in the DC's DNS.
+  - In production the DC and the server share one host, so this mostly overlaps with a full outage.
+  - Events wait in the agent's queue meanwhile.
+- **Switch user is not sign out.** A *disconnected* `ogrenci` session keeps the account open, by
+  design. Teachers should tell students to sign out.
+- **SSH to the laptop slowed to about 10 s per connection** while the DC was down, probably from
+  name lookups to it. Logons and the agent were unaffected.
 
 ## Per-student quotas (tested 2026-12-11)
 
