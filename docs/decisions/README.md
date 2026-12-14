@@ -14,6 +14,7 @@ the old one `Superseded by NNNN`.
 | 0004 | School registry: Python CLI, SQLite, LDAPS                       | Accepted |
 | 0005 | Offline classroom unlock: shared local account, rotating code    | Proposed |
 | 0006 | Lab PCs: Veyon for room control, our agent for wipe and Wi-Fi     | Proposed |
+| 0007 | Lab PC apps: winget's catalog, installed by our agent             | Proposed |
 
 ## Template
 

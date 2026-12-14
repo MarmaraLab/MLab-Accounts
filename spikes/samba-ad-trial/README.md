@@ -336,6 +336,43 @@ part sets `Wallpaper` to `C:\ProgramData\MLab\Wallpaper\wallpaper.jpg` and `Wall
 | File replaced on the server, no restart | The new image was on the laptop within a check-in. |
 | `MLAB\25-9001` signs in | The school wallpaper is on the desktop, and Settings won't let them change it. |
 
+### Round 6: Windows 11 Education and apps (agent 0.5.0, 2026-12-14)
+
+The laptop was changed from Windows 11 Pro to **Education** (26H2, build 26300) with a product key.
+The domain join, the agent and Veyon all carried on unchanged. Education is the Enterprise-class
+edition; "Pro Education" is Pro with school defaults and has none of the following.
+
+A fourth GPO, `gpo/lab-pc-education.json`, holds what only Education/Enterprise honours. It's
+linked to `OU=LabPCs` and denied to Domain Admins like the others. `gpo create` failed with
+`-H ldap://localhost` (an error looking up the DC); without `-H` it works, as in the first round.
+
+| Setting | Result |
+| ------- | ------ |
+| `LockScreenImage` = the agent's wallpaper file, `LockScreenOverlaysDisabled` | The lock screen shows the school image, with no tips over it |
+| `DisableAcrylicBackgroundOnLogon` | The same image, sharp, behind the sign-in box |
+| `AllowTelemetry` = 0 | Diagnostic data off. Pro's minimum is "required" |
+| `DisableWindowsConsumerFeatures`, `DisableSoftLanding`, `DisableWindowsSpotlightFeatures` (user) | Set. Microsoft's suggested apps and tips are off |
+| `EnableFirstLogonAnimation` = 0, `DisableStatusMessages` | The "Hi" animation is gone; "Preparing Windows" still showed |
+| Custom Logon: `HideFirstLogonAnimation`, `AnimationDisabled`, `UIVerbosityLevel` = 1 | After a restart, a first sign-in shows only the school image: no text at all |
+| App-V `Enabled` | Not enough on its own: the client stayed disabled until `Enable-Appv` ran |
+
+Custom Logon is an optional Windows feature (Enterprise/Education only). It must be on before its
+values do anything, and they're read at boot:
+
+```powershell
+dism /online /enable-feature /featurename:Client-DeviceLockdown /featurename:Client-EmbeddedLogon /norestart
+Enable-Appv   # only if App-V packages are used
+```
+
+This matters because the profile wipe makes every student sign-in a first sign-in. These two
+steps were run by hand; the agent should run them on Education PCs. The Custom Logon values sit
+outside the Policies keys, so the GPO leaves them in place if it's removed.
+
+Apps (ADR 0007): the laptop reported its installed programs. `mlab-pcs apps add 7-zip --from
+<laptop>` upgraded its 7-Zip 26.02 to 26.06 with the same exe installer it had come from, and
+`apps add Notepad++.Notepad++` installed the MSI. Each finished about 5 s after the laptop's next
+check-in. Details are in ADR 0007.
+
 ## Per-student quotas (tested 2026-12-11)
 
 Home folders sit on their own XFS filesystem mounted with `prjquota`. `quotas.sh` makes each

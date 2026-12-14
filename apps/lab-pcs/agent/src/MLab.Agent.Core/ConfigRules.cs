@@ -17,6 +17,7 @@ public static partial class ConfigRules
         if (c.Wifi is { } w) ValidateWifi(w, errors);
         if (c.Wallpaper is { } wallpaper && !Sha256Hex().IsMatch(wallpaper.Sha256))
             errors.Add("wallpaper.sha256 must be 64 lowercase hex digits");
+        ValidateApps(c.Apps, errors);
         if (c.Wipe is { } wipe)
         {
             foreach (var k in wipe.Keep)
@@ -32,6 +33,29 @@ public static partial class ConfigRules
 
     [GeneratedRegex("^[0-9a-f]{64}$")]
     private static partial Regex Sha256Hex();
+
+    static void ValidateApps(IReadOnlyList<AppConfig> apps, List<string> errors)
+    {
+        if (apps.Count > 200) errors.Add("apps may list at most 200 apps");
+        foreach (var a in apps)
+        {
+            if (!AppId().IsMatch(a.Id)) { errors.Add("apps has an invalid id"); continue; }
+            if (!Sha256Hex().IsMatch(a.Sha256)) errors.Add($"apps.{a.Id}.sha256 must be 64 lowercase hex digits");
+            if (a.Type is not ("msi" or "exe")) errors.Add($"apps.{a.Id}.type must be msi or exe");
+            if (!AppText().IsMatch(a.Args)) errors.Add($"apps.{a.Id}.args must be at most 1000 characters on one line");
+            if (a.Name.Length > 256 || a.Version.Length > 64) errors.Add($"apps.{a.Id} has too long a name or version");
+            if (a.Detect is { } d && (d.Length is 0 or > 256 || d.Contains('\\') || d.Any(char.IsControl)))
+                errors.Add($"apps.{a.Id}.detect is not a registry key name");
+        }
+        if (apps.GroupBy(a => a.Id, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1))
+            errors.Add("apps lists an id twice");
+    }
+
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$")]
+    private static partial Regex AppId();
+
+    [GeneratedRegex(@"^[^\x00-\x1f]{0,1000}$")]
+    private static partial Regex AppText();
 
     static void ValidateOffline(OfflineConfig o, List<string> errors)
     {

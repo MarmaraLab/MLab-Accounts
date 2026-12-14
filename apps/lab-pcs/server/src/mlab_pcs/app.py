@@ -5,7 +5,7 @@ agent's StatusReport; the answer carries the PC's config when its version differ
 queued commands. A PC is less trusted than the server: everything it sends is checked and capped.
 
 GET /api/agent/wallpaper, authenticated the same way, returns the desktop wallpaper whose hash the
-config carries.
+config carries. GET /api/agent/apps/<sha256> returns an installer from the app catalog (ADR 0007).
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -28,12 +29,13 @@ from starlette.routing import Route
 from mlab_pcs import agentconfig
 from mlab_pcs.auth import Authenticator, computer_name
 from mlab_pcs.config import Settings
-from mlab_pcs.db import Database, Event, utc_now
+from mlab_pcs.db import Database, Event, InstalledApp, utc_now
 
 log = logging.getLogger(__name__)
 
 MAX_BODY = 1_000_000
 MAX_EVENTS = 500
+MAX_INSTALLED = 2000
 
 
 class BadReport(ValueError):
@@ -46,6 +48,7 @@ class Report:
     config_version: str | None
     status: dict[str, Any]
     events: list[Event]
+    installed: list[InstalledApp] | None = None
 
 
 def parse_report(body: Any, pc: str) -> Report:
@@ -72,14 +75,23 @@ def parse_report(body: Any, pc: str) -> Report:
         "offlineMode": body.get("offlineMode") is True,
         "maintenanceUntil": _text(body.get("maintenanceUntil"), 40),
     }
-    return Report(agent_version, config_version, status, events)
+
+    # The installed-programs list comes only when it changed since the agent last sent it.
+    installed = None
+    if (raw_apps := body.get("apps")) is not None:
+        if not isinstance(raw_apps, list) or len(raw_apps) > MAX_INSTALLED:
+            raise BadReport(f"apps must be a list of at most {MAX_INSTALLED}")
+        installed = [InstalledApp(key, name, _text(a.get("version"), 64), _text(a.get("publisher"), 256))
+                     for a in raw_apps if isinstance(a, dict)
+                     and (key := _text(a.get("key"), 256)) and (name := _text(a.get("name"), 256))]
+    return Report(agent_version, config_version, status, events, installed)
 
 
 def handle_checkin(db: Database, settings: Settings, pc: str, principal: str, report: Report,
                    address: str | None, now: datetime) -> dict[str, Any]:
     room, commands = db.record_checkin(pc, principal, now, report.agent_version, report.config_version,
-                                       address, report.status, report.events)
-    config = agentconfig.build(settings, room)
+                                       address, report.status, report.events, report.installed)
+    config = agentconfig.build(settings, room, db.apps())
     response: dict[str, Any] = {"commands": commands}
     if report.config_version != config["version"]:
         response["config"] = config
@@ -131,6 +143,18 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
             return JSONResponse({"error": "no wallpaper is set"}, 404, headers=mutual)
         return FileResponse(settings.wallpaper, media_type="image/jpeg", headers=mutual)
 
+    async def installer(request: Request) -> Response:
+        who = await authenticate(request)
+        if isinstance(who, Response):
+            return who
+        mutual = who[2]
+        sha256 = request.path_params["sha256"]
+        app = await run_in_threadpool(db.app_by_sha256, sha256) if _SHA256.match(sha256) else None
+        path = settings.apps_dir / sha256
+        if app is None or not path.is_file():
+            return JSONResponse({"error": "no such installer"}, 404, headers=mutual)
+        return FileResponse(path, media_type="application/octet-stream", headers=mutual)
+
     async def healthz(request: Request) -> Response:
         return PlainTextResponse("ok")
 
@@ -151,8 +175,12 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
 
     return Starlette(routes=[Route("/api/agent/checkin", checkin, methods=["POST"]),
                              Route("/api/agent/wallpaper", wallpaper, methods=["GET"]),
+                             Route("/api/agent/apps/{sha256}", installer, methods=["GET"]),
                              Route("/healthz", healthz, methods=["GET"])],
                      lifespan=lifespan)
+
+
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _text(value: Any, limit: int) -> str | None:

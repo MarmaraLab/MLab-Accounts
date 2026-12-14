@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0004 are accepted. The first code, the school registry (`registry/`), is in progress.
+ADRs 0001–0004 are accepted; 0005–0007 are proposed. The first code, the school registry (`registry/`), is in progress.
 
 1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
@@ -41,6 +41,12 @@ ADRs 0001–0004 are accepted. The first code, the school registry (`registry/`)
    Wi-Fi allows PC-to-PC traffic), plus our C# agent `mlab-agent` for profile wipe and
    shared-folder cleanup, the offline unlock, a Wi-Fi lock and status. It reports to a Python
    server in `apps/lab-pcs/`.
+   Windows 11 Education was tested on the laptop (2026-12-14). Its extra GPO,
+   `spikes/samba-ad-trial/gpo/lab-pc-education.json`, sets the school image on the lock and sign-in
+   screens, turns diagnostic data off and hides the first-sign-in screens.
+7. **Lab PC apps**: ADR 0007 (proposed). The agent reports installed programs; the server matches
+   them to winget's catalog, downloads and hash-checks installers, and every agent installs them
+   silently. Tested with agent 0.5.0.
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 

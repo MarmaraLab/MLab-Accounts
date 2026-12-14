@@ -18,6 +18,7 @@ public sealed record AgentConfig
     public WipeConfig? Wipe { get; init; }
     public VeyonConfig? Veyon { get; init; }
     public WallpaperConfig? Wallpaper { get; init; }
+    public IReadOnlyList<AppConfig> Apps { get; init; } = [];
 }
 
 /// <summary>ADR 0005: the shared offline account and its rotating code.</summary>
@@ -68,6 +69,23 @@ public sealed record WallpaperConfig
 {
     /// <summary>SHA-256 of the JPEG, in lowercase hex.</summary>
     public string Sha256 { get; init; } = "";
+}
+
+/// <summary>An app every lab PC installs (ADR 0007). The installer comes from the server by its hash.</summary>
+public sealed record AppConfig
+{
+    /// <summary>The winget package ID, e.g. <c>7zip.7zip</c>.</summary>
+    public string Id { get; init; } = "";
+    public string Name { get; init; } = "";
+    public string Version { get; init; } = "";
+    /// <summary>SHA-256 of the installer, in lowercase hex.</summary>
+    public string Sha256 { get; init; } = "";
+    /// <summary><c>msi</c> (run with msiexec) or <c>exe</c>.</summary>
+    public string Type { get; init; } = "";
+    /// <summary>Silent switches for an exe; extra properties for an msi.</summary>
+    public string Args { get; init; } = "";
+    /// <summary>The installed-programs key the app registers: if it's there, the app is installed.</summary>
+    public string? Detect { get; init; }
 }
 
 public sealed record VeyonConfig

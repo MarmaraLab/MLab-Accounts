@@ -220,6 +220,20 @@ users.
   or setting the lock screen image by Group Policy. The first needs patched system files; the
   second needs Enterprise or Education.
 
+### Windows 11 Education (tested 2026-12-14)
+
+Pro covers everything above. If the school licenses Windows 11 **Education** (not "Pro
+Education", which is Pro), a further GPO adds:
+- the school image on the lock screen and behind the sign-in box;
+- diagnostic data fully off, where Pro's minimum is "required";
+- Microsoft's suggested apps, tips and Spotlight off;
+- no Windows text at first sign-in, with Custom Logon. Every student sign-in is a first sign-in,
+  because of the profile wipe.
+
+It also brings App-V, a possible second package type for apps (ADR 0007). Custom Logon and the
+App-V client are Windows features that must be turned on per PC. The agent should do that when
+it finds it's on Education. The trial is in `spikes/samba-ad-trial/README.md`, round 6.
+
 ## Consequences
 
 - Room control and monitoring come from a mature tool instead of months of our own work. Our agent

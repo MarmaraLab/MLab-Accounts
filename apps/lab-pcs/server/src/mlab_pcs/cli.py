@@ -9,9 +9,9 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from mlab_pcs import agentconfig, codes
+from mlab_pcs import agentconfig, codes, winget
 from mlab_pcs.config import ConfigError, Settings, load_env_file, valid_room
-from mlab_pcs.db import Database, Pc, utc_now
+from mlab_pcs.db import App, Database, InstalledApp, Pc, iso, utc_now
 
 _PC_NAME = re.compile(r"^[A-Za-z0-9-]{1,15}$")
 
@@ -53,6 +53,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     config = sub.add_parser("config", help="print the config a PC gets, secrets hidden")
     config.add_argument("pc")
+
+    apps = sub.add_parser(
+        "apps", help="the apps every lab PC installs (ADR 0007)",
+        description="list: the catalog and how many PCs have each app. installed PC: what a PC has, "
+                    "matched to winget. search TEXT: look in winget's catalog. add ID, or add NAME --from PC: "
+                    "download the installer and have every lab PC install it. remove ID: stop installing it. "
+                    "refresh: fetch winget's index again.")
+    apps.add_argument("action", nargs="?", choices=["list", "installed", "search", "add", "remove", "refresh"],
+                      default="list")
+    apps.add_argument("target", nargs="?", help="a PC (installed), search text, winget ID, or app name (with --from)")
+    apps.add_argument("--from", dest="from_pc", metavar="PC", help="add: pick the app from what this PC has installed")
+    apps.add_argument("--version", help="add: a version other than the latest")
     return p
 
 
@@ -193,13 +205,144 @@ def cmd_wipe(args: argparse.Namespace, settings: Settings, db: Database) -> int:
 def cmd_config(args: argparse.Namespace, settings: Settings, db: Database) -> int:
     pc = db.pc(_pc_arg(args.pc))
     room = db.room(pc.room) if pc and pc.room else None
-    print(json.dumps(agentconfig.redacted(agentconfig.build(settings, room)), indent=2, ensure_ascii=False))
+    print(json.dumps(agentconfig.redacted(agentconfig.build(settings, room, db.apps())), indent=2, ensure_ascii=False))
     return 0
+
+
+def cmd_apps(args: argparse.Namespace, settings: Settings, db: Database) -> int:
+    try:
+        return _APP_ACTIONS[args.action](args, settings, db)
+    except winget.WingetError as e:
+        raise UserError(str(e)) from e
+
+
+def _apps_list(args: argparse.Namespace, settings: Settings, db: Database) -> int:
+    catalog = db.apps()
+    if not catalog:
+        print("No apps yet. Add one with: mlab-pcs apps add <winget ID>, or apps add <name> --from <PC>")
+        return 0
+    installed = db.installed()
+    rows = []
+    for a in catalog:
+        has = sum(1 for entries in installed.values() if a.detect and _has_key(entries, a.detect))
+        rows.append([a.id, a.name, a.version, a.type, f"{has}/{len(installed)}" if a.detect else "?"])
+    _table(["ID", "NAME", "VERSION", "TYPE", "ON PCS"], rows)
+    return 0
+
+
+def _apps_installed(args: argparse.Namespace, settings: Settings, db: Database) -> int:
+    pc = _known_pc(db, _need(args.target, "which PC?"))
+    entries = db.installed(pc).get(pc, [])
+    if not entries:
+        print(f"{pc} hasn't reported its installed programs yet (agent 0.5.0 or later does).")
+        return 0
+    index = winget.index(settings.apps_dir)
+    catalog = {a.id.lower() for a in db.apps()}
+    rows = []
+    for e in entries:
+        packages = index.by_product_code(e.key)
+        ids = ", ".join(p.id + (" *" if p.id.lower() in catalog else "") for p in packages)
+        latest = packages[0].latest_version if len(packages) == 1 else ""
+        rows.append([e.name, e.version or "", ids or "-", latest])
+    _table(["NAME", "VERSION", "WINGET ID", "LATEST"], rows)
+    print("\n* already in the catalog. Add one with: mlab-pcs apps add <name or ID> --from " + pc)
+    return 0
+
+
+def _apps_search(args: argparse.Namespace, settings: Settings, db: Database) -> int:
+    text = _need(args.target, "search for what?")
+    found = winget.index(settings.apps_dir).search(text)
+    if not found:
+        print(f"Nothing in winget's catalog matches {text!r}.")
+        return 0
+    _table(["ID", "NAME", "LATEST"], [[p.id, p.name, p.latest_version] for p in found])
+    return 0
+
+
+def _apps_add(args: argparse.Namespace, settings: Settings, db: Database) -> int:
+    target = _need(args.target, "add which app?")
+    index = winget.index(settings.apps_dir)
+    same_key = None
+    if args.from_pc:
+        pc = _known_pc(db, args.from_pc)
+        entry = _pick_installed(db.installed(pc).get(pc, []), target, pc)
+        packages = index.by_product_code(entry.key)
+        if not packages:
+            raise UserError(f"{entry.name} isn't in winget's catalog, so it can't be added this way yet")
+        if len(packages) > 1:
+            raise UserError(f"{entry.name} matches several winget packages; add one by ID: "
+                            + ", ".join(p.id for p in packages))
+        package, same_key = packages[0], entry.key
+    else:
+        package = index.by_id(target) if winget.valid_id(target) else None
+        if package is None:
+            hint = ", ".join(p.id for p in index.search(target, 5))
+            raise UserError(f"no winget package {target}" + (f"; did you mean: {hint}" if hint else ""))
+    version = args.version or package.latest_version
+    installer = winget.choose_installer(winget.fetch_manifest(package.id, version), same_key)
+    print(f"{package.name} {version}: {installer.winget_type} installer ({installer.architecture})")
+    print(f"  from {installer.url}")
+    winget.download_installer(installer, settings.apps_dir)
+    print(f"  downloaded, SHA-256 matches the manifest: {installer.sha256}")
+    old = next((a for a in db.apps() if a.id.lower() == package.id.lower()), None)
+    db.put_app(App(package.id, package.name, version, installer.sha256, installer.type, installer.args,
+                   installer.detect, installer.url, iso(utc_now())))
+    if old and old.sha256 != installer.sha256:
+        _drop_unused_installer(db, settings, old.sha256)
+    print(f"Added. Each lab PC installs it silently at its next check-in (within {settings.checkin_seconds} s).")
+    return 0
+
+
+def _apps_remove(args: argparse.Namespace, settings: Settings, db: Database) -> int:
+    app = db.remove_app(_need(args.target, "remove which app?"))
+    if app is None:
+        raise UserError(f"{args.target} isn't in the catalog")
+    _drop_unused_installer(db, settings, app.sha256)
+    print(f"Removed {app.id} from the catalog. PCs that have it keep it: uninstalling isn't supported yet.")
+    return 0
+
+
+def _apps_refresh(args: argparse.Namespace, settings: Settings, db: Database) -> int:
+    path = winget.refresh_index(settings.apps_dir)
+    print(f"winget's index is up to date: {path}")
+    return 0
+
+
+_APP_ACTIONS = {"list": _apps_list, "installed": _apps_installed, "search": _apps_search, "add": _apps_add,
+                "remove": _apps_remove, "refresh": _apps_refresh}
+
+
+def _pick_installed(entries: list[InstalledApp], target: str, pc: str) -> InstalledApp:
+    """The PC's entry whose key or name is `target`; failing that, the only one whose name contains it."""
+    wanted = target.casefold()
+    exact = [e for e in entries if wanted in (e.key.casefold(), e.name.casefold())]
+    found = exact or [e for e in entries if wanted in e.name.casefold()]
+    if not found:
+        raise UserError(f"{pc} has nothing installed called {target!r} (see: mlab-pcs apps installed {pc})")
+    if len(found) > 1:
+        raise UserError(f"{target!r} matches several of {pc}'s apps: " + ", ".join(e.name for e in found))
+    return found[0]
+
+
+def _has_key(entries: list[InstalledApp], key: str) -> bool:
+    return any(e.key.casefold() == key.casefold() for e in entries)
+
+
+def _drop_unused_installer(db: Database, settings: Settings, sha256: str) -> None:
+    if db.app_by_sha256(sha256) is None:
+        (settings.apps_dir / sha256).unlink(missing_ok=True)
+
+
+def _need(value: str | None, question: str) -> str:
+    if not value:
+        raise UserError(question)
+    return value
 
 
 COMMANDS = {
     "serve": cmd_serve, "rooms": cmd_rooms, "assign": cmd_assign, "pcs": cmd_pcs, "events": cmd_events,
     "code": cmd_code, "enroll": cmd_enroll, "maintenance": cmd_maintenance, "wipe": cmd_wipe, "config": cmd_config,
+    "apps": cmd_apps,
 }
 
 

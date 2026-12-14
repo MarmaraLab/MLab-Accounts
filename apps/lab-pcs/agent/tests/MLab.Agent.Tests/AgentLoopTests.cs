@@ -33,6 +33,7 @@ public class AgentLoopTests
         public readonly FakeStore Store = new();
         public readonly FakeShared Shared = new();
         public readonly FakeWallpaper Wallpaper = new();
+        public readonly FakeApps Apps = new();
         public readonly AgentLoop Loop;
         public bool ShuttingDown;
 
@@ -40,7 +41,7 @@ public class AgentLoopTests
         {
             Store.State.Config = saved;
             Wifi.Account = Account;
-            Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store, Shared, Wallpaper),
+            Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store, Shared, Wallpaper, Apps),
                 NullLogger.Instance, Time, "0.1.0") { WakeSettle = TimeSpan.Zero, SystemShutdown = () => ShuttingDown };
             Loop.Start();
         }
@@ -600,6 +601,147 @@ public class AgentLoopTests
 
     // --- Fakes -------------------------------------------------------------------------------
 
+    // --- Apps (ADR 0007) ---------------------------------------------------------------------
+
+    static readonly AppConfig Zipper = new()
+    {
+        Id = "Example.Zipper", Name = "Zipper", Version = "2.1", Sha256 = new string('a', 64), Type = "msi",
+        Detect = "{11111111-2222-3333-4444-555555555555}",
+    };
+
+    [Fact]
+    public async Task Sends_the_installed_programs_list_only_when_it_changed()
+    {
+        var f = new Fakes(Config);
+        f.Apps.Entries = [new InstalledApp("Notes", "Notes", "1.0", "Example")];
+        await f.Steps(7); // check-ins at 0 s and 30 s
+        Assert.Equal(["Notes"], f.Server.Reports[0].Apps!.Select(a => a.Key));
+        Assert.Null(f.Server.Reports[1].Apps);
+
+        f.Apps.Entries.Add(new InstalledApp("Paint", "Paint", "2.0", null));
+        await f.Steps(12); // read again within a minute, sent at the next check-in
+        Assert.Equal(["Notes", "Paint"], f.Server.Reports.Last(r => r.Apps is not null).Apps!.Select(a => a.Key));
+        Assert.Single(f.Server.Reports, r => r.Apps is { Count: 2 });
+    }
+
+    [Fact]
+    public async Task A_list_that_couldnt_be_read_is_never_sent_as_empty()
+    {
+        var f = new Fakes(Config);
+        f.Apps.ListFails = true;
+        await f.Steps(7);
+        Assert.All(f.Server.Reports, r => Assert.Null(r.Apps));
+        Assert.Empty(f.Apps.Ran);
+    }
+
+    [Fact]
+    public async Task Installs_an_app_from_the_server_checks_its_hash_and_deletes_the_installer()
+    {
+        var f = new Fakes(Config with { Apps = [Zipper] });
+        await f.Steps(10);
+        Assert.Equal(["Example.Zipper 2.1"], f.Apps.Ran);
+        Assert.Equal([Zipper.Sha256], f.Server.AppDownloads);
+        Assert.Equal([$@"C:\ProgramData\MLab\Apps\{Zipper.Sha256}.msi"], f.Apps.Deleted);
+        Assert.Equal(Zipper.Sha256, f.Loop.State.InstalledApps["example.zipper"]);
+        Assert.Equal(Zipper.Sha256, f.Store.State.InstalledApps["Example.Zipper"]);
+        var installed = f.Loop.State.PendingEvents.Concat(f.Server.Reports.SelectMany(r => r.Events)).Single(e => e.Kind == "app-installed");
+        Assert.Equal("installed", installed.Data["result"]);
+    }
+
+    [Fact]
+    public async Task An_app_already_on_the_pc_is_taken_as_it_is()
+    {
+        var f = new Fakes(Config with { Apps = [Zipper] });
+        f.Apps.Entries = [new InstalledApp(Zipper.Detect!.ToUpperInvariant(), "Zipper", "2.1", null)];
+        await f.Steps(3);
+        Assert.Empty(f.Server.AppDownloads);
+        Assert.Empty(f.Apps.Ran);
+        Assert.Equal(Zipper.Sha256, f.Loop.State.InstalledApps[Zipper.Id]);
+    }
+
+    [Fact]
+    public async Task An_app_found_at_an_older_version_is_upgraded()
+    {
+        var exe = Zipper with { Type = "exe", Args = "/S", Detect = "Zipper" };
+        var f = new Fakes(Config with { Apps = [exe] });
+        f.Apps.Entries = [new InstalledApp("Zipper", "Zipper", "2.0.9", null)];
+        await f.Steps(3);
+        Assert.Equal(["Example.Zipper 2.1"], f.Apps.Ran);
+
+        var newer = new Fakes(Config with { Apps = [exe] });
+        newer.Apps.Entries = [new InstalledApp("Zipper", "Zipper", "2.10", null)];
+        await newer.Steps(3);
+        Assert.Empty(newer.Apps.Ran); // never downgraded
+    }
+
+    [Theory]
+    [InlineData("26.02", "26.06", true)]
+    [InlineData("8.9", "8.10", true)]
+    [InlineData("3.0", "3.0.0", false)]
+    [InlineData("3.0.1", "3.0", false)]
+    [InlineData("2.1-beta", "2.2", false)]
+    [InlineData(null, "2.2", false)]
+    [InlineData("1.0", "latest", false)]
+    public void Compares_versions_number_by_number(string? installed, string wanted, bool older) =>
+        Assert.Equal(older, AppVersions.IsOlder(installed, wanted));
+
+    [Fact]
+    public async Task A_wrong_hash_or_a_failed_install_is_tried_again_later()
+    {
+        var f = new Fakes(Config with { Apps = [Zipper] });
+        f.Server.AppDownloadFails = true;
+        await f.Steps(10);
+        Assert.Single(f.Server.AppDownloads); // not before AppRetry
+
+        f.Server.AppDownloadFails = false;
+        f.Server.AppDelivers = new string('b', 64);
+        f.Time.Advance(TimeSpan.FromMinutes(15));
+        await f.Steps(10);
+        Assert.Empty(f.Apps.Ran); // never run
+        Assert.Equal(2, f.Apps.Deleted.Count);
+        Assert.Equal(2, f.Server.AppDownloads.Count);
+
+        f.Server.AppDelivers = null;
+        f.Apps.ExitCode = 1603;
+        f.Time.Advance(TimeSpan.FromMinutes(15));
+        await f.Steps(10);
+        Assert.Equal(["Example.Zipper 2.1"], f.Apps.Ran);
+        Assert.False(f.Loop.State.InstalledApps.ContainsKey(Zipper.Id));
+
+        f.Apps.ExitCode = 3010;
+        f.Time.Advance(TimeSpan.FromMinutes(15));
+        await f.Steps(10);
+        Assert.Equal(2, f.Apps.Ran.Count);
+        Assert.True(f.Loop.State.InstalledApps.ContainsKey(Zipper.Id));
+        var errors = f.Loop.State.PendingEvents.Concat(f.Server.Reports.SelectMany(r => r.Events))
+            .Where(e => e.Kind == "app-failed").Select(e => e.Data["error"]).Distinct().ToList();
+        Assert.Equal(["server down", "the installer doesn't match the config's hash", "the installer exited with code 1603"], errors);
+    }
+
+    [Fact]
+    public async Task A_new_version_upgrades_an_app_the_agent_installed()
+    {
+        var f = new Fakes(Config with { Apps = [Zipper] });
+        await f.Steps(3);
+        var next = Zipper with { Version = "2.2", Sha256 = new string('c', 64) };
+        f.Loop.State.Config = Config with { Apps = [next] };
+        await f.Steps(3);
+        Assert.Equal(["Example.Zipper 2.1", "Example.Zipper 2.2"], f.Apps.Ran);
+        Assert.Equal(next.Sha256, f.Loop.State.InstalledApps[Zipper.Id]);
+    }
+
+    [Fact]
+    public async Task An_app_removed_from_the_catalog_is_forgotten_not_uninstalled()
+    {
+        var f = new Fakes(Config with { Apps = [Zipper] });
+        await f.Steps(3);
+        f.Loop.State.Config = Config;
+        await f.Steps(2);
+        Assert.Empty(f.Loop.State.InstalledApps);
+        Assert.Single(f.Apps.Ran);
+        Assert.Single(f.Apps.Entries); // still installed
+    }
+
     sealed class FakeDc : IDcProbe
     {
         public bool Reachable = true;
@@ -699,6 +841,27 @@ public class AgentLoopTests
         public void InstallDefault() => Installed.Add("default");
     }
 
+    sealed class FakeApps : IApps
+    {
+        public List<InstalledApp> Entries = [];
+        public readonly List<string> Ran = [];
+        public readonly List<string> Deleted = [];
+        public int ExitCode;
+        public bool ListFails;
+
+        public IReadOnlyList<InstalledApp> List() => ListFails ? throw new IOException("registry") : Entries.ToList();
+        public string InstallerPath(AppConfig app) => $@"C:\ProgramData\MLab\Apps\{app.Sha256}.{app.Type}";
+        public void Delete(string file) => Deleted.Add(file);
+
+        public Task<int> RunAsync(AppConfig app, string file, CancellationToken ct)
+        {
+            Ran.Add($"{app.Id} {app.Version}");
+            if (ExitCode is 0 or 3010 && app.Detect is { } key && !Entries.Any(e => e.Key == key))
+                Entries.Add(new InstalledApp(key, app.Name, app.Version, null));
+            return Task.FromResult(ExitCode);
+        }
+    }
+
     sealed class FakeVeyon : IVeyon
     {
         public bool Installed { get; set; }
@@ -718,6 +881,17 @@ public class AgentLoopTests
         public byte[] WallpaperImage = [];
         public bool WallpaperFails;
         public int WallpaperFetches;
+
+        /// <summary>The hash of what a download delivers; null delivers the right file.</summary>
+        public string? AppDelivers;
+        public bool AppDownloadFails;
+        public readonly List<string> AppDownloads = [];
+
+        public Task<string> DownloadAppAsync(string sha256, string file, CancellationToken ct)
+        {
+            AppDownloads.Add(sha256);
+            return AppDownloadFails ? Task.FromException<string>(new HttpRequestException("server down")) : Task.FromResult(AppDelivers ?? sha256);
+        }
 
         public Task<byte[]> GetWallpaperAsync(CancellationToken ct)
         {

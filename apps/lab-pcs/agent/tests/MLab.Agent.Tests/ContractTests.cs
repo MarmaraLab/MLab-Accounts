@@ -12,7 +12,7 @@ namespace MLab.Agent.Tests;
 public class ContractTests
 {
     const string ServerResponse = """
-        {"commands": [{"id": "c1", "kind": "maintenance", "until": "2026-12-13T15:00:00Z"}], "config": {"checkInSeconds": 30, "offline": {"account": "ogrenci", "prefix": "Lab", "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "stepSeconds": 600, "digits": 6, "enterAfterSeconds": 120, "leaveAfterSeconds": 30, "room": "lab-1"}, "wifi": {"ssid": "Okul", "security": "wpa2-psk", "hidden": false, "allowed": ["Okul", "Okul-5G"], "lock": true, "key": "synthetic-pass-123"}, "wipe": {"enabled": true, "keep": ["MLAB\\yonetici"], "shared": true, "keepPaths": ["C:\\ProgramData\\Vendor"]}, "wallpaper": {"sha256": "6c8e3f1b2a4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7"}, "version": "1c8288cdc0a27a2c"}}
+        {"commands": [{"id": "c1", "kind": "maintenance", "until": "2026-12-13T15:00:00Z"}], "config": {"checkInSeconds": 30, "offline": {"account": "ogrenci", "prefix": "Lab", "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "stepSeconds": 600, "digits": 6, "enterAfterSeconds": 120, "leaveAfterSeconds": 30, "room": "lab-1"}, "wifi": {"ssid": "Okul", "security": "wpa2-psk", "hidden": false, "allowed": ["Okul", "Okul-5G"], "lock": true, "key": "synthetic-pass-123"}, "wipe": {"enabled": true, "keep": ["MLAB\\yonetici"], "shared": true, "keepPaths": ["C:\\ProgramData\\Vendor"]}, "wallpaper": {"sha256": "6c8e3f1b2a4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7"}, "apps": [{"id": "Example.Zipper", "name": "Zipper", "version": "2.1", "sha256": "1b3694f6f1449fb5ee98cbdae5b3dcce4a86e7f4929e8543dc28b89b55b89187", "type": "msi", "args": "ALLUSERS=1", "detect": "{11111111-2222-3333-4444-555555555555}"}, {"id": "Example.Editor", "name": "Editor", "version": "8.9", "sha256": "2b3694f6f1449fb5ee98cbdae5b3dcce4a86e7f4929e8543dc28b89b55b89187", "type": "exe", "args": "/S"}], "version": "1c8288cdc0a27a2c"}}
         """;
 
     [Fact]
@@ -36,6 +36,12 @@ public class ContractTests
         Assert.True(c.Wipe.Shared);
         Assert.Equal([@"C:\ProgramData\Vendor"], c.Wipe.KeepPaths);
         Assert.Equal("6c8e3f1b2a4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7", c.Wallpaper!.Sha256);
+        Assert.Equal(new AppConfig
+        {
+            Id = "Example.Zipper", Name = "Zipper", Version = "2.1", Sha256 = "1b3694f6f1449fb5ee98cbdae5b3dcce4a86e7f4929e8543dc28b89b55b89187",
+            Type = "msi", Args = "ALLUSERS=1", Detect = "{11111111-2222-3333-4444-555555555555}",
+        }, c.Apps[0]);
+        Assert.Equal(("exe", "/S", null), (c.Apps[1].Type, c.Apps[1].Args, c.Apps[1].Detect));
         Assert.Empty(ConfigRules.Validate(c));
     }
 
@@ -49,11 +55,15 @@ public class ContractTests
             Sessions = [new SessionInfo(2, "MLAB", "25-1409", "active")],
             Wifi = [new WifiStatus("Wi-Fi", true, true, true, "Okul")],
             Events = [AgentEvent.Create("wifi", DateTimeOffset.UnixEpoch, ("condition", "ok"))],
+            Apps = [new InstalledApp("Zipper", "Zipper 2.0", "2.0", "Example")],
         };
         var json = JsonDocument.Parse(JsonSerializer.Serialize(report, Json.Options)).RootElement;
         // The keys mlab_pcs.app.parse_report reads.
-        foreach (var key in new[] { "agentVersion", "configVersion", "time", "sessions", "wifi", "wifiLocked", "offlineMode", "events" })
+        foreach (var key in new[] { "agentVersion", "configVersion", "time", "sessions", "wifi", "wifiLocked", "offlineMode", "events", "apps" })
             Assert.True(json.TryGetProperty(key, out _), key);
+        var app = json.GetProperty("apps")[0];
+        Assert.Equal(("Zipper", "Zipper 2.0", "2.0", "Example"), (app.GetProperty("key").GetString(), app.GetProperty("name").GetString(),
+            app.GetProperty("version").GetString(), app.GetProperty("publisher").GetString()));
         Assert.Equal("25-1409", json.GetProperty("sessions")[0].GetProperty("user").GetString());
         Assert.True(json.GetProperty("wifi")[0].GetProperty("hardwareRadioOn").GetBoolean());
         var e = json.GetProperty("events")[0];
@@ -109,6 +119,27 @@ public class HttpServerClientTests
         // Without a length up front, the limit holds while reading.
         using var chunked = Client(new FileServer(new StreamContent(new MemoryStream(new byte[HttpServerClient.MaxWallpaperBytes + 1]))));
         await Assert.ThrowsAsync<InvalidDataException>(() => new HttpServerClient(chunked).GetWallpaperAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Downloads_an_installer_to_a_file_and_returns_its_hash()
+    {
+        var data = new byte[300_000];
+        Random.Shared.NextBytes(data);
+        var server = new FileServer(new StreamContent(new MemoryStream(data)));
+        using var http = Client(server);
+        var file = Path.GetTempFileName();
+        try
+        {
+            var hash = await new HttpServerClient(http).DownloadAppAsync(new string('a', 64), file, CancellationToken.None);
+            Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(data)), hash);
+            Assert.Equal(data, await File.ReadAllBytesAsync(file));
+            Assert.Equal($"/api/agent/apps/{new string('a', 64)}", server.Path);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
     }
 
     [Fact]

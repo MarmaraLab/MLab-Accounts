@@ -12,7 +12,8 @@ public sealed record Platform(
     IServerClient Server,
     IStateStore Store,
     ISharedFolders Shared,
-    IWallpaper Wallpaper);
+    IWallpaper Wallpaper,
+    IApps Apps);
 
 public interface IDcProbe
 {
@@ -127,6 +128,27 @@ public interface IServerClient
 
     /// <summary>The wallpaper whose hash the config carries.</summary>
     Task<byte[]> GetWallpaperAsync(CancellationToken ct);
+
+    /// <summary>Streams the installer with this hash into <paramref name="file"/> and returns the
+    /// SHA-256 of what arrived.</summary>
+    Task<string> DownloadAppAsync(string sha256, string file, CancellationToken ct);
+}
+
+/// <summary>Installed programs and app installs (ADR 0007).</summary>
+public interface IApps
+{
+    /// <summary>The machine-wide entries of Windows' installed-programs list, both 32- and 64-bit,
+    /// without system components and updates.</summary>
+    IReadOnlyList<InstalledApp> List();
+
+    /// <summary>Where to download this installer: a folder only SYSTEM and Administrators can
+    /// write to, so nobody can swap the file between the hash check and the run.</summary>
+    string InstallerPath(AppConfig app);
+
+    /// <summary>Runs the installer silently and waits for it; returns its exit code.</summary>
+    Task<int> RunAsync(AppConfig app, string file, CancellationToken ct);
+
+    void Delete(string file);
 }
 
 /// <summary>The desktop wallpaper file. The lab PC GPO's Desktop Wallpaper policy points to it,
@@ -160,6 +182,8 @@ public sealed class AgentState
     public string? AppliedVeyonVersion { get; set; }
     /// <summary>The SHA-256 of the wallpaper in place, or <c>default</c> for Windows' own.</summary>
     public string? AppliedWallpaper { get; set; }
+    /// <summary>Apps of the catalog this PC has, by ID, with the installer hash that put them there.</summary>
+    public Dictionary<string, string> InstalledApps { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Resolved SIDs of the wipe keep list, so the wipe works with no DC.</summary>
     public Dictionary<string, string> KeepSids { get; set; } = [];
     /// <summary>Folders whose top level the agent closed to students, with their access lists

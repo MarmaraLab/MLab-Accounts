@@ -12,12 +12,12 @@ from pathlib import Path
 from typing import Any
 
 from mlab_pcs.config import Settings
-from mlab_pcs.db import Room
+from mlab_pcs.db import App, Room
 
 _KEY_NAME = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
 
-def build(s: Settings, room: Room | None) -> dict[str, Any]:
+def build(s: Settings, room: Room | None, apps: list[App] | None = None) -> dict[str, Any]:
     """The config for a PC in `room`. PCs in no room get everything except the offline unlock."""
     cfg: dict[str, Any] = {"checkInSeconds": s.checkin_seconds}
     if room is not None:
@@ -40,6 +40,11 @@ def build(s: Settings, room: Room | None) -> dict[str, Any]:
     if s.wallpaper:
         # Only the hash: the image itself is fetched from /api/agent/wallpaper when it changes.
         cfg["wallpaper"] = {"sha256": file_sha256(s.wallpaper)}
+    if apps:
+        # Installers are fetched from /api/agent/apps/<sha256>; the agent checks the hash.
+        cfg["apps"] = [{k: v for k, v in {"id": a.id, "name": a.name, "version": a.version, "sha256": a.sha256,
+                                          "type": a.type, "args": a.args, "detect": a.detect}.items() if v is not None}
+                       for a in sorted(apps, key=lambda a: a.id.lower())]
     cfg["version"] = _fingerprint(cfg)[:16]
     return cfg
 

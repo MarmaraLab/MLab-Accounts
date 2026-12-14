@@ -9,6 +9,10 @@ public sealed record AgentEvent(string Id, DateTimeOffset Time, string Kind, IRe
         new(Guid.NewGuid().ToString("N"), time, kind, data.ToDictionary(d => d.Key, d => d.Value));
 }
 
+/// <summary>An entry of Windows' installed-programs list. <see cref="Key"/> is its registry key's
+/// name, which winget calls the product code.</summary>
+public sealed record InstalledApp(string Key, string Name, string? Version, string? Publisher);
+
 public sealed record WifiStatus(string Interface, bool RadioOn, bool HardwareRadioOn, bool Connected, string? Ssid);
 
 /// <summary>Sent to the server on every check-in.</summary>
@@ -23,6 +27,8 @@ public sealed record StatusReport
     public bool OfflineMode { get; init; }
     public DateTimeOffset? MaintenanceUntil { get; init; }
     public IReadOnlyList<AgentEvent> Events { get; init; } = [];
+    /// <summary>The installed-programs list, sent only when it changed since the server last got it.</summary>
+    public IReadOnlyList<InstalledApp>? Apps { get; init; }
 }
 
 /// <summary>The server's answer: a new config when the agent's is out of date, and commands.</summary>

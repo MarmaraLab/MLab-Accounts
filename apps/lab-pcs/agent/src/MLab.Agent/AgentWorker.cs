@@ -49,7 +49,8 @@ internal sealed class AgentWorker(ILogger<AgentWorker> log, IHostLifetime lifeti
             server,
             new DpapiStateStore(dir, log),
             new WinSharedFolders(),
-            new WinWallpaper());
+            new WinWallpaper(),
+            new WinApps());
 
         log.LogInformation("mlab-agent {Version} starting, server {Server}", Version, url?.AbsoluteUri ?? "none");
         try

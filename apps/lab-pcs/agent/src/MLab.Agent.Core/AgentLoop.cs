@@ -5,8 +5,8 @@ namespace MLab.Agent.Core;
 
 /// <summary>
 /// The agent's main loop (ADR 0006). Every tick it looks at sessions, DC reachability and Wi-Fi,
-/// drives the offline unlock, the profile wipe, the Wi-Fi lock and Veyon's config, and checks in
-/// with the server when due. Each part fails on its own: one broken feature never stops the rest.
+/// drives the offline unlock, the profile wipe, the Wi-Fi lock, Veyon's config, the wallpaper and
+/// app installs (ADR 0007), and checks in with the server when due. Each part fails on its own: one broken feature never stops the rest.
 /// A step never waits on the network: the DC probe and the check-in run in the background, and a
 /// step picks up their results. So a Wi-Fi change that wakes the loop is handled at once.
 /// </summary>
@@ -40,6 +40,13 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
     private Task<byte[]>? _wallpaperDownload;
     private string? _wallpaperTried;
     private DateTimeOffset _nextWallpaper = DateTimeOffset.MinValue;
+    private IReadOnlyList<InstalledApp>? _installed;
+    private DateTimeOffset _nextInventory = DateTimeOffset.MinValue;
+    private string? _appsAcked;
+    private string? _appsSending;
+    private AppConfig? _appInstalling;
+    private Task<int>? _appInstall;
+    private readonly Dictionary<string, DateTimeOffset> _appRetry = new(StringComparer.OrdinalIgnoreCase);
     private Task<bool>? _probe;
     private SweepTarget? _sweepDue;
     private Task<SweepResult>? _sweep;
@@ -54,6 +61,10 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
     public TimeSpan WipeRetry { get; init; } = TimeSpan.FromSeconds(30);
     public TimeSpan WipeGiveUp { get; init; } = TimeSpan.FromMinutes(10);
     public TimeSpan ApplyRetry { get; init; } = TimeSpan.FromMinutes(5);
+    /// <summary>How often the installed-programs list is read (also right after each install).</summary>
+    public TimeSpan InventoryEvery { get; init; } = TimeSpan.FromMinutes(1);
+    /// <summary>A failed app install is tried again after this.</summary>
+    public TimeSpan AppRetry { get; init; } = TimeSpan.FromMinutes(15);
     /// <summary>How often to retry Wi-Fi notifications when the WLAN service isn't available.</summary>
     public TimeSpan WatchRetry { get; init; } = TimeSpan.FromMinutes(1);
     /// <summary>After a wake-up, how long to let Windows settle before looking.</summary>
@@ -202,6 +213,7 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
         RunWifi(cfg, interfaces, now);
         RunVeyon(cfg, now);
         RunWallpaper(cfg, now, ct);
+        RunApps(cfg, now, ct);
         if (_checkIn is null && now >= _nextCheckIn) BeginCheckIn(sessions, interfaces, now, ct);
         if (_checkIn is { IsCompleted: true }) FinishCheckIn(now, ct);
 
@@ -628,11 +640,123 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
         AddEvent(AgentEvent.Create("wallpaper", now, ("image", applied == DefaultWallpaper ? applied : applied[..16])));
     }
 
+    // --- Apps (ADR 0007) ---------------------------------------------------------------------
+
+    /// <summary>
+    /// Reads the installed-programs list (the check-in sends it when it changed) and installs the
+    /// config's apps one at a time, in the background: download from the server, check the hash,
+    /// run silently as SYSTEM. An app already on the PC (put there by hand) is taken as it is,
+    /// unless its version is older than the catalog's; one the agent installed is upgraded when the
+    /// catalog's installer changes.
+    /// </summary>
+    void RunApps(AgentConfig? cfg, DateTimeOffset now, CancellationToken ct)
+    {
+        if (_appInstall is { IsCompleted: true } done)
+        {
+            _appInstall = null;
+            FinishApp(done, now, ct);
+        }
+        if (now >= _nextInventory)
+        {
+            _installed = Get(() => p.Apps.List(), _installed, "list installed programs");
+            _nextInventory = now + InventoryEvery;
+        }
+        if (cfg is null || _installed is null || _appInstall is not null || ct.IsCancellationRequested) return;
+
+        // Apps that left the catalog stay installed: uninstalling isn't supported yet.
+        var gone = _state.InstalledApps.Keys.Where(id => !cfg.Apps.Any(a => Same(a.Id, id))).ToList();
+        foreach (var id in gone) _state.InstalledApps.Remove(id);
+        if (gone.Count > 0) _dirty = true;
+
+        foreach (var app in cfg.Apps)
+        {
+            var mine = _state.InstalledApps.TryGetValue(app.Id, out var sha);
+            if (mine && sha == app.Sha256) continue;
+            if (_appRetry.TryGetValue(app.Sha256, out var retry) && now < retry) continue;
+            if (!mine && app.Detect is { } key && _installed.FirstOrDefault(i => Same(i.Key, key)) is { } found
+                && !AppVersions.IsOlder(found.Version, app.Version))
+            {
+                AppInstalled(app, "already installed", now);
+                continue;
+            }
+            _appInstalling = app;
+            _appInstall = Begin(() => InstallAsync(app, ct));
+            AddEvent(AgentEvent.Create("app-installing", now, ("id", app.Id), ("version", app.Version)));
+            return;
+        }
+    }
+
+    /// <summary>Runs in the background: touches no agent state.</summary>
+    async Task<int> InstallAsync(AppConfig app, CancellationToken ct)
+    {
+        var file = p.Apps.InstallerPath(app);
+        try
+        {
+            var got = await p.Server.DownloadAppAsync(app.Sha256, file, ct);
+            if (got != app.Sha256) throw new InvalidDataException("the installer doesn't match the config's hash");
+            return await p.Apps.RunAsync(app, file, ct);
+        }
+        finally
+        {
+            try
+            {
+                p.Apps.Delete(file);
+            }
+            catch (Exception e)
+            {
+                log.LogWarning("Couldn't delete the installer {File}: {Error}", file, e.Message);
+            }
+        }
+    }
+
+    void FinishApp(Task<int> install, DateTimeOffset now, CancellationToken ct)
+    {
+        var app = _appInstalling!;
+        _appInstalling = null;
+        _nextInventory = DateTimeOffset.MinValue; // what it installed shows up in the next report
+        if (!install.IsCompletedSuccessfully)
+        {
+            if (ct.IsCancellationRequested) return;
+            AppFailed(app, install.Exception?.GetBaseException().Message ?? "canceled", now);
+            return;
+        }
+        // 3010 and 1641: installed, and Windows wants a restart to finish.
+        switch (install.Result)
+        {
+            case 0:
+                AppInstalled(app, "installed", now);
+                break;
+            case 3010 or 1641:
+                AppInstalled(app, "installed, restart needed", now);
+                break;
+            default:
+                AppFailed(app, $"the installer exited with code {install.Result}", now);
+                break;
+        }
+    }
+
+    void AppInstalled(AppConfig app, string result, DateTimeOffset now)
+    {
+        _state.InstalledApps[app.Id] = app.Sha256;
+        _dirty = true;
+        AddEvent(AgentEvent.Create("app-installed", now, ("id", app.Id), ("version", app.Version), ("result", result)));
+    }
+
+    void AppFailed(AppConfig app, string error, DateTimeOffset now)
+    {
+        _appRetry[app.Sha256] = now + AppRetry;
+        log.LogWarning("Couldn't install {App} {Version}: {Error}", app.Id, app.Version, error);
+        AddEvent(AgentEvent.Create("app-failed", now, ("id", app.Id), ("version", app.Version), ("error", error)));
+    }
+
     // --- Check-in ---------------------------------------------------------------------------
 
     void BeginCheckIn(IReadOnlyList<SessionInfo> sessions, IReadOnlyList<WifiInterface> interfaces, DateTimeOffset now, CancellationToken ct)
     {
         _checkInSent = _state.PendingEvents.ToList();
+        // The installed-programs list only when it changed since the server last got it.
+        var apps = _installed is null ? null : Json.Fingerprint(_installed);
+        _appsSending = apps != _appsAcked ? apps : null;
         var report = new StatusReport
         {
             AgentVersion = version,
@@ -644,6 +768,7 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
             OfflineMode = OfflineModeOn,
             MaintenanceUntil = _state.MaintenanceUntil,
             Events = _checkInSent,
+            Apps = _appsSending is null ? null : _installed,
         };
         _checkIn = Begin(() => p.Server.CheckInAsync(report, ct));
     }
@@ -666,6 +791,7 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
         _checkInFailures = 0;
         var sentIds = _checkInSent.Select(e => e.Id).ToHashSet();
         if (_state.PendingEvents.RemoveAll(e => sentIds.Contains(e.Id)) > 0) _dirty = true;
+        if (_appsSending is not null) _appsAcked = _appsSending;
         if (response.Config is { } config) ApplyConfig(config, now);
         foreach (var command in response.Commands) RunCommand(command, now);
         _nextCheckIn = now + TimeSpan.FromSeconds(_state.Config?.CheckInSeconds ?? 30);

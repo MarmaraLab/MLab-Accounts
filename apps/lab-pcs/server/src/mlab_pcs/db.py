@@ -1,4 +1,5 @@
-"""The server's state: rooms and their offline secrets, PCs, queued commands, agent events.
+"""The server's state: rooms and their offline secrets, PCs, queued commands, agent events, the app
+catalog and what each PC has installed.
 
 Room secrets open a room's PCs during an outage, and PC status names the students signed in, so
 the file is created mode 0600. Events are pruned after MLAB_PCS_EVENT_DAYS.
@@ -17,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -62,6 +63,33 @@ CREATE TABLE event (
 CREATE INDEX event_pc_at ON event (pc, at);
 """
 
+# Each entry upgrades the schema from that version to the next. A new database gets _SCHEMA and
+# then every step.
+_MIGRATIONS = {
+    1: """
+CREATE TABLE app (
+    id         TEXT PRIMARY KEY,             -- winget package ID (ADR 0007)
+    name       TEXT NOT NULL,
+    version    TEXT NOT NULL,
+    sha256     TEXT NOT NULL,                -- the installer, kept in MLAB_PCS_APPS_DIR
+    type       TEXT NOT NULL CHECK (type IN ('msi', 'exe')),
+    args       TEXT NOT NULL,
+    detect     TEXT,                         -- installed-programs key that shows it's installed
+    source_url TEXT NOT NULL,
+    added_at   TEXT NOT NULL
+);
+
+CREATE TABLE pc_app (                        -- each PC's installed-programs list, as last reported
+    pc        TEXT NOT NULL,
+    key       TEXT NOT NULL,                 -- the registry key's name: winget's product code
+    name      TEXT NOT NULL,
+    version   TEXT,
+    publisher TEXT,
+    PRIMARY KEY (pc, key)
+);
+""",
+}
+
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
@@ -93,6 +121,27 @@ class Pc:
 
 
 @dataclass(frozen=True)
+class App:
+    id: str
+    name: str
+    version: str
+    sha256: str
+    type: str
+    args: str
+    detect: str | None
+    source_url: str
+    added_at: str
+
+
+@dataclass(frozen=True)
+class InstalledApp:
+    key: str
+    name: str
+    version: str | None
+    publisher: str | None
+
+
+@dataclass(frozen=True)
 class Event:
     id: str
     pc: str
@@ -109,12 +158,19 @@ class Database:
             os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
             with self.connect() as conn:
                 conn.executescript(_SCHEMA)
-                conn.execute("INSERT INTO meta VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
+                conn.execute("INSERT INTO meta VALUES ('schema_version', '1')")
                 conn.execute("PRAGMA journal_mode=WAL")
         with self.connect() as conn:
-            version = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
-            if version is None or int(version[0]) != SCHEMA_VERSION:
-                raise RuntimeError(f"{path}: unexpected schema version {version and version[0]}")
+            row = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+            version = int(row[0]) if row else None
+            if version is None or version > SCHEMA_VERSION:
+                raise RuntimeError(f"{path}: unexpected schema version {version}")
+            while version < SCHEMA_VERSION:
+                for statement in _MIGRATIONS[version].split(";"):
+                    if statement.strip():
+                        conn.execute(statement)
+                version += 1
+                conn.execute("UPDATE meta SET value = ? WHERE key = 'schema_version'", (str(version),))
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -174,10 +230,13 @@ class Database:
 
     def record_checkin(self, pc: str, principal: str, now: datetime, agent_version: str,
                        config_version: str | None, address: str | None, status: dict[str, Any],
-                       events: list[Event]) -> tuple[Room | None, list[dict[str, Any]]]:
+                       events: list[Event], installed: list[InstalledApp] | None = None,
+                       ) -> tuple[Room | None, list[dict[str, Any]]]:
         """Stores a check-in and hands out queued commands, in one transaction.
 
-        Returns the PC's room (None if unassigned) and its commands, now marked delivered.
+        `installed` replaces the PC's installed-programs list; None keeps the last one (agents
+        send it only when it changed). Returns the PC's room (None if unassigned) and its
+        commands, now marked delivered.
         """
         t = iso(now)
         with self.connect() as conn:
@@ -191,6 +250,11 @@ class Database:
             conn.executemany(
                 "INSERT OR IGNORE INTO event (id, pc, at, kind, data, received_at) VALUES (?, ?, ?, ?, ?, ?)",
                 [(e.id, pc, e.at, e.kind, json.dumps(e.data, ensure_ascii=False), t) for e in events])
+            if installed is not None:
+                conn.execute("DELETE FROM pc_app WHERE pc = ?", (pc,))
+                conn.executemany(
+                    "INSERT OR IGNORE INTO pc_app (pc, key, name, version, publisher) VALUES (?, ?, ?, ?, ?)",
+                    [(pc, a.key, a.name, a.version, a.publisher) for a in installed])
             room_row = conn.execute(
                 "SELECT room.* FROM pc JOIN room ON room.name = pc.room WHERE pc.name = ?", (pc,)).fetchone()
             commands = conn.execute(
@@ -218,6 +282,38 @@ class Database:
     def prune_events(self, before: datetime) -> int:
         with self.connect() as conn:
             return conn.execute("DELETE FROM event WHERE received_at < ?", (iso(before),)).rowcount
+
+    # --- Apps (ADR 0007) -----------------------------------------------------------------
+
+    def put_app(self, app: App) -> None:
+        """Adds an app to the catalog, or replaces the entry with the same ID (a new version)."""
+        with self.connect() as conn:
+            conn.execute("INSERT OR REPLACE INTO app VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         (app.id, app.name, app.version, app.sha256, app.type, app.args, app.detect,
+                          app.source_url, app.added_at))
+
+    def remove_app(self, app_id: str) -> App | None:
+        with self.connect() as conn:
+            row = conn.execute("DELETE FROM app WHERE id = ? COLLATE NOCASE RETURNING *", (app_id,)).fetchone()
+        return App(**row) if row else None
+
+    def apps(self) -> list[App]:
+        with self.connect() as conn:
+            return [App(**r) for r in conn.execute("SELECT * FROM app ORDER BY id")]
+
+    def app_by_sha256(self, sha256: str) -> App | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM app WHERE sha256 = ?", (sha256,)).fetchone()
+        return App(**row) if row else None
+
+    def installed(self, pc: str | None = None) -> dict[str, list[InstalledApp]]:
+        """Each PC's installed-programs list, by PC name."""
+        out: dict[str, list[InstalledApp]] = {}
+        with self.connect() as conn:
+            for r in conn.execute("SELECT * FROM pc_app WHERE (? IS NULL OR pc = ?) ORDER BY pc, name COLLATE NOCASE",
+                                  (pc, pc)):
+                out.setdefault(r["pc"], []).append(InstalledApp(r["key"], r["name"], r["version"], r["publisher"]))
+        return out
 
 
 def _pc(row: sqlite3.Row) -> Pc:

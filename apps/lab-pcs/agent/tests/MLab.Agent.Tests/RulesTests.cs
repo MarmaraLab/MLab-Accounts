@@ -235,3 +235,28 @@ public class PasswordsTests
         }
     }
 }
+
+public class AppRulesTests
+{
+    static readonly AppConfig Good = new()
+    {
+        Id = "Example.Zipper", Name = "Zipper", Version = "2.1", Sha256 = new string('a', 64), Type = "msi",
+        Args = "ALLUSERS=1", Detect = "{11111111-2222-3333-4444-555555555555}",
+    };
+
+    static IReadOnlyList<string> Check(params AppConfig[] apps) => ConfigRules.Validate(new AgentConfig { Apps = apps });
+
+    [Fact]
+    public void Accepts_a_good_app() => Assert.Empty(Check(Good, Good with { Id = "Notepad++.Notepad++", Type = "exe", Args = "/S", Detect = null }));
+
+    [Fact]
+    public void Rejects_bad_apps()
+    {
+        Assert.Contains("apps has an invalid id", Check(Good with { Id = "../x" }));
+        Assert.Contains("apps.Example.Zipper.sha256 must be 64 lowercase hex digits", Check(Good with { Sha256 = new string('A', 64) }));
+        Assert.Contains("apps.Example.Zipper.type must be msi or exe", Check(Good with { Type = "msix" }));
+        Assert.Contains("apps.Example.Zipper.args must be at most 1000 characters on one line", Check(Good with { Args = "/S\r\nevil" }));
+        Assert.Contains("apps.Example.Zipper.detect is not a registry key name", Check(Good with { Detect = @"..\Run" }));
+        Assert.Contains("apps lists an id twice", Check(Good, Good with { Id = "example.zipper" }));
+    }
+}

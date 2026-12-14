@@ -1,5 +1,3 @@
-using System.Security.AccessControl;
-using System.Security.Principal;
 using MLab.Agent.Core;
 
 namespace MLab.Agent.Windows;
@@ -29,19 +27,5 @@ internal sealed class WinWallpaper : IWallpaper
         File.Move(temp, Target, overwrite: true);
     }
 
-    static void EnsureDir()
-    {
-        var security = new DirectorySecurity();
-        security.SetOwner(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
-        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-        const InheritanceFlags inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
-        foreach (var sid in new[] { WellKnownSidType.LocalSystemSid, WellKnownSidType.BuiltinAdministratorsSid })
-            security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid, null), FileSystemRights.FullControl,
-                inherit, PropagationFlags.None, AccessControlType.Allow));
-        security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null),
-            FileSystemRights.ReadAndExecute, inherit, PropagationFlags.None, AccessControlType.Allow));
-        var dir = new DirectoryInfo(Dir);
-        if (!dir.Exists) dir.Create(security);
-        else dir.SetAccessControl(security);
-    }
+    static void EnsureDir() => ProtectedFolder.Ensure(Dir, usersRead: true);
 }

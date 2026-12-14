@@ -105,6 +105,7 @@ class Settings:
     veyon_config: str = ""
     veyon_keys_dir: str = ""
     wallpaper: str = ""
+    apps_dir: Path = Path("data/apps")
     issuer: str = "MLab"
     event_days: int = 90
 
@@ -149,6 +150,7 @@ class Settings:
             veyon_config=e("MLAB_PCS_VEYON_CONFIG", "").strip(),
             veyon_keys_dir=e("MLAB_PCS_VEYON_KEYS_DIR", "").strip(),
             wallpaper=e("MLAB_PCS_WALLPAPER", "").strip(),
+            apps_dir=Path(e("MLAB_PCS_APPS_DIR", "data/apps").strip() or "data/apps"),
             issuer=e("MLAB_PCS_ISSUER", "MLab").strip() or "MLab",
             event_days=_int("MLAB_PCS_EVENT_DAYS", 90),
         )
