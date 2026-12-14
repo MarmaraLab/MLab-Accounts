@@ -12,7 +12,7 @@ namespace MLab.Agent.Tests;
 public class ContractTests
 {
     const string ServerResponse = """
-        {"commands": [{"id": "c1", "kind": "maintenance", "until": "2026-12-13T15:00:00Z"}], "config": {"checkInSeconds": 30, "offline": {"account": "ogrenci", "prefix": "Lab", "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "stepSeconds": 600, "digits": 6, "enterAfterSeconds": 120, "leaveAfterSeconds": 30, "room": "lab-1"}, "wifi": {"ssid": "Okul", "security": "wpa2-psk", "hidden": false, "allowed": ["Okul", "Okul-5G"], "lock": true, "key": "synthetic-pass-123"}, "wipe": {"enabled": true, "keep": ["MLAB\\yonetici"], "shared": true, "keepPaths": ["C:\\ProgramData\\Vendor"]}, "wallpaper": {"sha256": "6c8e3f1b2a4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7"}, "apps": [{"id": "Example.Zipper", "name": "Zipper", "version": "2.1", "sha256": "1b3694f6f1449fb5ee98cbdae5b3dcce4a86e7f4929e8543dc28b89b55b89187", "type": "msi", "args": "ALLUSERS=1", "detect": "{11111111-2222-3333-4444-555555555555}"}, {"id": "Example.Editor", "name": "Editor", "version": "8.9", "sha256": "2b3694f6f1449fb5ee98cbdae5b3dcce4a86e7f4929e8543dc28b89b55b89187", "type": "exe", "args": "/S"}], "version": "1c8288cdc0a27a2c"}}
+        {"commands": [{"id": "c1", "kind": "maintenance", "until": "2026-12-13T15:00:00Z"}], "config": {"checkInSeconds": 30, "offline": {"account": "ogrenci", "prefix": "Lab", "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "stepSeconds": 600, "digits": 6, "enterAfterSeconds": 120, "leaveAfterSeconds": 30, "room": "lab-1"}, "wifi": {"ssid": "Okul", "security": "wpa2-psk", "hidden": false, "allowed": ["Okul", "Okul-5G"], "lock": true, "key": "synthetic-pass-123"}, "wipe": {"enabled": true, "keep": ["MLAB\\yonetici"], "shared": true, "keepPaths": ["C:\\ProgramData\\Vendor"]}, "wallpaper": {"sha256": "6c8e3f1b2a4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7"}, "apps": [{"id": "Example.Zipper", "name": "Zipper", "version": "2.1", "sha256": "1b3694f6f1449fb5ee98cbdae5b3dcce4a86e7f4929e8543dc28b89b55b89187", "type": "msi", "args": "ALLUSERS=1", "detect": "{11111111-2222-3333-4444-555555555555}"}, {"id": "Example.Editor", "name": "Editor", "version": "8.9", "sha256": "2b3694f6f1449fb5ee98cbdae5b3dcce4a86e7f4929e8543dc28b89b55b89187", "type": "exe", "args": "/S"}], "veyonRooms": {"version": "9f1c0a2b3c4d5e6f", "objects": [{"Type": 2, "Uid": "{11111111-2222-3333-4444-555555555555}", "Name": "lab-1"}, {"Type": 3, "Uid": "{11111111-2222-3333-4444-666666666666}", "Name": "LAB1-PC01", "HostAddress": "10.0.0.11", "ParentUid": "{11111111-2222-3333-4444-555555555555}"}]}, "version": "1c8288cdc0a27a2c"}}
         """;
 
     [Fact]
@@ -42,6 +42,11 @@ public class ContractTests
             Type = "msi", Args = "ALLUSERS=1", Detect = "{11111111-2222-3333-4444-555555555555}",
         }, c.Apps[0]);
         Assert.Equal(("exe", "/S", null), (c.Apps[1].Type, c.Apps[1].Args, c.Apps[1].Detect));
+        Assert.Equal("9f1c0a2b3c4d5e6f", c.VeyonRooms!.Version);
+        Assert.Equal(new VeyonNetworkObject
+        {
+            Type = 3, Uid = "{11111111-2222-3333-4444-666666666666}", Name = "LAB1-PC01", HostAddress = "10.0.0.11", ParentUid = "{11111111-2222-3333-4444-555555555555}",
+        }, c.VeyonRooms.Objects[1]);
         Assert.Empty(ConfigRules.Validate(c));
     }
 

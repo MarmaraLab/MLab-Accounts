@@ -31,7 +31,16 @@ def build_parser() -> argparse.ArgumentParser:
     assign.add_argument("room")
     assign.add_argument("pcs", nargs="+", metavar="pc")
 
+    role = sub.add_parser("role", help="mark PCs as lab PCs (the default) or teacher PCs")
+    role.add_argument("role", choices=["lab", "teacher"])
+    role.add_argument("pcs", nargs="+", metavar="pc")
+
+    forget = sub.add_parser("forget", help="remove PCs that left the school, so the room list drops them")
+    forget.add_argument("pcs", nargs="+", metavar="pc")
+
     sub.add_parser("pcs", help="list PCs and what they last reported")
+
+    sub.add_parser("veyon-rooms", help="print the room list teacher PCs get, as a `veyon-cli config import` file")
 
     events = sub.add_parser("events", help="show recent agent events")
     events.add_argument("--pc")
@@ -139,14 +148,39 @@ def cmd_assign(args: argparse.Namespace, settings: Settings, db: Database) -> in
     return 0
 
 
+def cmd_role(args: argparse.Namespace, settings: Settings, db: Database) -> int:
+    for name in args.pcs:
+        db.set_role(_pc_arg(name), args.role)
+    if args.role == agentconfig.TEACHER:
+        print(f"{len(args.pcs)} PC(s) are now teacher PCs. At their next check-in they get Veyon Master's settings "
+              "and the room list, and no offline account, profile wipe, shared-folder cleanup or Wi-Fi lock.")
+    else:
+        print(f"{len(args.pcs)} PC(s) are now lab PCs.")
+    return 0
+
+
+def cmd_forget(args: argparse.Namespace, settings: Settings, db: Database) -> int:
+    unknown = [name for name in args.pcs if not db.forget(_pc_arg(name))]
+    if unknown:
+        print(f"Unknown PC(s): {', '.join(unknown)}", file=sys.stderr)
+    print(f"Forgot {len(args.pcs) - len(unknown)} PC(s). One that checks in again comes back, in no room.")
+    return 1 if unknown else 0
+
+
+def cmd_veyon_rooms(args: argparse.Namespace, settings: Settings, db: Database) -> int:
+    rooms = agentconfig.veyon_rooms(settings, db.pcs(), [r.name for r, _ in db.rooms()], utc_now())
+    print(json.dumps({"BuiltinDirectory": {"NetworkObjects": rooms}}, indent=2, ensure_ascii=False))
+    return 0
+
+
 def cmd_pcs(args: argparse.Namespace, settings: Settings, db: Database) -> int:
     now = utc_now()
-    rows = [[pc.name, pc.room or "-", _ago(pc.last_seen, now), _state(pc, settings, now), _users(pc), _wifi(pc),
+    rows = [[pc.name, pc.room or "-", pc.role, _ago(pc.last_seen, now), _state(pc, settings, now), _users(pc), _wifi(pc),
              "yes" if (pc.status or {}).get("offlineMode") else "no", pc.agent_version or "-"] for pc in db.pcs()]
     if not rows:
         print("No PCs yet. They appear here at their first check-in, or when assigned to a room.")
         return 0
-    _table(["PC", "ROOM", "LAST SEEN", "STATE", "SIGNED IN", "WI-FI", "OFFLINE", "AGENT"], rows)
+    _table(["PC", "ROOM", "ROLE", "LAST SEEN", "STATE", "SIGNED IN", "WI-FI", "OFFLINE", "AGENT"], rows)
     return 0
 
 
@@ -205,7 +239,12 @@ def cmd_wipe(args: argparse.Namespace, settings: Settings, db: Database) -> int:
 def cmd_config(args: argparse.Namespace, settings: Settings, db: Database) -> int:
     pc = db.pc(_pc_arg(args.pc))
     room = db.room(pc.room) if pc and pc.room else None
-    print(json.dumps(agentconfig.redacted(agentconfig.build(settings, room, db.apps())), indent=2, ensure_ascii=False))
+    role = pc.role if pc else "lab"
+    rooms = None
+    if role == agentconfig.TEACHER:
+        rooms = agentconfig.veyon_rooms(settings, db.pcs(), [r.name for r, _ in db.rooms()], utc_now())
+    config = agentconfig.build(settings, room, db.apps(), role, rooms)
+    print(json.dumps(agentconfig.redacted(config), indent=2, ensure_ascii=False))
     return 0
 
 
@@ -342,7 +381,7 @@ def _need(value: str | None, question: str) -> str:
 COMMANDS = {
     "serve": cmd_serve, "rooms": cmd_rooms, "assign": cmd_assign, "pcs": cmd_pcs, "events": cmd_events,
     "code": cmd_code, "enroll": cmd_enroll, "maintenance": cmd_maintenance, "wipe": cmd_wipe, "config": cmd_config,
-    "apps": cmd_apps,
+    "apps": cmd_apps, "role": cmd_role, "forget": cmd_forget, "veyon-rooms": cmd_veyon_rooms,
 }
 
 

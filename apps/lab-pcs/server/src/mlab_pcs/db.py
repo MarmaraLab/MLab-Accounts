@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -88,6 +88,9 @@ CREATE TABLE pc_app (                        -- each PC's installed-programs lis
     PRIMARY KEY (pc, key)
 );
 """,
+    2: """
+ALTER TABLE pc ADD COLUMN role TEXT NOT NULL DEFAULT 'lab' CHECK (role IN ('lab', 'teacher'));
+""",
 }
 
 
@@ -118,6 +121,7 @@ class Pc:
     config_version: str | None
     address: str | None
     status: dict[str, Any] | None
+    role: str = "lab"                        # lab, or teacher: the teacher's PC in a room
 
 
 @dataclass(frozen=True)
@@ -219,6 +223,19 @@ class Database:
             conn.execute("INSERT INTO pc (name, room) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET room = excluded.room",
                          (pc, room))
 
+    def set_role(self, pc: str, role: str) -> None:
+        with self.connect() as conn:
+            conn.execute("INSERT INTO pc (name, role) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET role = excluded.role",
+                         (pc, role))
+
+    def forget(self, pc: str) -> bool:
+        """Removes a PC, its installed-programs list and its undelivered commands. Its events stay,
+        as history. A PC that checks in again comes back, in no room."""
+        with self.connect() as conn:
+            conn.execute("DELETE FROM pc_app WHERE pc = ?", (pc,))
+            conn.execute("DELETE FROM command WHERE pc = ? AND delivered_at IS NULL", (pc,))
+            return conn.execute("DELETE FROM pc WHERE name = ?", (pc,)).rowcount == 1
+
     def pc(self, name: str) -> Pc | None:
         with self.connect() as conn:
             row = conn.execute("SELECT * FROM pc WHERE name = ?", (name,)).fetchone()
@@ -319,4 +336,4 @@ class Database:
 def _pc(row: sqlite3.Row) -> Pc:
     return Pc(row["name"], row["principal"], row["room"], row["first_seen"], row["last_seen"],
               row["agent_version"], row["config_version"], row["address"],
-              json.loads(row["status"]) if row["status"] else None)
+              json.loads(row["status"]) if row["status"] else None, row["role"])

@@ -200,6 +200,7 @@ def test_version_1_database_is_upgraded(tmp_path: Path) -> None:
     conn = sqlite3.connect(path)
     conn.execute("DROP TABLE app")
     conn.execute("DROP TABLE pc_app")
+    conn.execute("ALTER TABLE pc DROP COLUMN role")
     conn.execute("UPDATE meta SET value = '1'")
     conn.commit()
     conn.close()
@@ -207,7 +208,9 @@ def test_version_1_database_is_upgraded(tmp_path: Path) -> None:
     db = Database(path)
     db.put_app(app_entry())
     assert [a.id for a in db.apps()] == ["Example.Zipper"]
-    assert sqlite3.connect(path).execute("SELECT value FROM meta").fetchone() == ("2",)
+    db.set_role("LAB1-PC01", "teacher")
+    assert db.pc("LAB1-PC01").role == "teacher"
+    assert sqlite3.connect(path).execute("SELECT value FROM meta").fetchone() == ("3",)
 
 
 # --- CLI -------------------------------------------------------------------------------------

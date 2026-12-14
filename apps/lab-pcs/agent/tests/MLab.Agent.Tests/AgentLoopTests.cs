@@ -443,8 +443,14 @@ public class AgentLoopTests
         f.Time.Advance(TimeSpan.FromSeconds(30));
         await Eventually(() => f.Sessions.Lists >= 2);
         Assert.Equal(1, f.Wifi.WatchAttempts); // not before a minute has passed
-        f.Time.Advance(TimeSpan.FromSeconds(35));
-        await Eventually(() => f.Wifi.Changed is not null);
+        // In steps: the loop may still be in the step that listed sessions, and a wait it starts
+        // after one big jump would never end.
+        await Eventually(() =>
+        {
+            f.Time.Advance(TimeSpan.FromSeconds(5));
+            return f.Wifi.Changed is not null;
+        });
+        Assert.Equal(2, f.Wifi.WatchAttempts);
 
         await stop.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
@@ -600,6 +606,88 @@ public class AgentLoopTests
     }
 
     // --- Fakes -------------------------------------------------------------------------------
+
+    // --- Teacher PCs: Veyon Master's room list ------------------------------------------------
+
+    static VeyonRoomsConfig Rooms(string version, int pcs) => new()
+    {
+        Version = version,
+        Objects = [new VeyonNetworkObject { Type = 2, Uid = "{11111111-2222-3333-4444-555555555555}", Name = "lab-1" },
+            .. Enumerable.Range(1, pcs).Select(i => new VeyonNetworkObject
+            {
+                Type = 3, Uid = $"{{11111111-2222-3333-4444-{i:D12}}}", Name = $"LAB1-PC{i:D2}",
+                HostAddress = $"10.0.0.{i}", ParentUid = "{11111111-2222-3333-4444-555555555555}",
+            })],
+    };
+
+    [Fact]
+    public async Task Sets_the_room_list_on_a_teacher_pc_when_it_changes()
+    {
+        var f = new Fakes(Config with { VeyonRooms = Rooms("r1", 1) });
+        f.Veyon.Installed = true;
+        await f.Steps(5);
+        Assert.Equal([2], f.Veyon.RoomLists);
+        Assert.Equal("r1", f.Store.State.AppliedVeyonRooms);
+
+        f.Loop.State.Config = Config with { VeyonRooms = Rooms("r2", 2) };
+        await f.Steps(5);
+        Assert.Equal([2, 3], f.Veyon.RoomLists);
+
+        f.Loop.State.Config = Config; // a lab PC again: the list is emptied, once
+        await f.Steps(5);
+        Assert.Equal([2, 3, 0], f.Veyon.RoomLists);
+        Assert.Null(f.Loop.State.AppliedVeyonRooms);
+        Assert.Contains(f.Loop.State.PendingEvents.Concat(f.Server.Reports.SelectMany(r => r.Events)),
+            e => e.Kind == "veyon-rooms" && e.Data["pcs"] == "2");
+    }
+
+    [Fact]
+    public async Task Turning_back_into_a_lab_pc_clears_the_list_after_the_lab_veyon_config()
+    {
+        var teacher = new VeyonConfig { Version = "teacher", Config = "{}" };
+        var f = new Fakes(Config with { Veyon = teacher, VeyonRooms = Rooms("r1", 1) });
+        f.Veyon.Installed = true;
+        await f.Steps(3);
+        Assert.Equal([2], f.Veyon.RoomLists);
+
+        f.Server.Responses.Enqueue(new CheckInResponse { Config = Config with { Veyon = teacher with { Version = "lab" } } });
+        await f.Steps(8);
+        Assert.Equal(["teacher", "lab"], f.Veyon.Applied);
+        Assert.Equal([2, 0], f.Veyon.RoomLists);
+        Assert.Null(f.Loop.State.AppliedVeyonRooms);
+        await f.Steps(8);
+        Assert.Equal([2, 0], f.Veyon.RoomLists); // and only once
+    }
+
+    [Fact]
+    public async Task A_lab_pc_never_touches_the_room_list()
+    {
+        var f = new Fakes(Config with { Veyon = new VeyonConfig { Version = "lab", Config = "{}" } });
+        f.Veyon.Installed = true;
+        await f.Steps(5);
+        Assert.Equal(["lab"], f.Veyon.Applied);
+        Assert.Empty(f.Veyon.RoomLists);
+    }
+
+    [Fact]
+    public async Task A_new_veyon_config_puts_the_room_list_back_and_waits_for_veyon()
+    {
+        var veyon = new VeyonConfig { Version = "c1", Config = "{}" };
+        var f = new Fakes(Config with { Veyon = veyon, VeyonRooms = Rooms("r1", 1) });
+        await f.Steps(3);
+        Assert.Empty(f.Veyon.RoomLists); // Veyon isn't installed yet
+
+        f.Veyon.Installed = true;
+        f.Time.Advance(TimeSpan.FromMinutes(5));
+        await f.Steps(3);
+        Assert.Equal(["c1"], f.Veyon.Applied);
+        Assert.Equal([2], f.Veyon.RoomLists);
+
+        f.Server.Responses.Enqueue(new CheckInResponse { Config = Config with { Veyon = veyon with { Version = "c2" }, VeyonRooms = Rooms("r1", 1) } });
+        await f.Steps(8); // the next check-in brings it
+        Assert.Equal(["c1", "c2"], f.Veyon.Applied);
+        Assert.Equal([2, 2], f.Veyon.RoomLists); // the same list, written again after the import
+    }
 
     // --- Apps (ADR 0007) ---------------------------------------------------------------------
 
@@ -867,6 +955,9 @@ public class AgentLoopTests
         public bool Installed { get; set; }
         public readonly List<string> Applied = [];
         public void Apply(VeyonConfig config) => Applied.Add(config.Version);
+        /// <summary>The number of rooms and PCs in each room list set.</summary>
+        public readonly List<int> RoomLists = [];
+        public void SetRooms(IReadOnlyList<VeyonNetworkObject> objects) => RoomLists.Add(objects.Count);
     }
 
     sealed class FakeServer : IServerClient

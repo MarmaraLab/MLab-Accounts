@@ -236,6 +236,33 @@ public class PasswordsTests
     }
 }
 
+public class RoomRulesTests
+{
+    static readonly VeyonNetworkObject Room = new() { Type = 2, Uid = "{11111111-2222-3333-4444-555555555555}", Name = "lab-1" };
+    static readonly VeyonNetworkObject Pc = new()
+    {
+        Type = 3, Uid = "{11111111-2222-3333-4444-666666666666}", Name = "LAB1-PC01", HostAddress = "lab1-pc01.ad.example.org", ParentUid = Room.Uid,
+    };
+
+    static IReadOnlyList<string> Check(params VeyonNetworkObject[] objects) =>
+        ConfigRules.Validate(new AgentConfig { VeyonRooms = new VeyonRoomsConfig { Version = "r1", Objects = objects } });
+
+    [Fact]
+    public void Accepts_rooms_and_pcs() =>
+        Assert.Empty(Check(Room, Pc, Pc with { Uid = "{11111111-2222-3333-4444-777777777777}", HostAddress = "10.0.0.7" }));
+
+    [Fact]
+    public void Rejects_bad_entries()
+    {
+        Assert.Contains("veyonRooms has an invalid Uid", Check(Room with { Uid = "lab-1" }));
+        Assert.Contains($"veyonRooms.{Pc.Uid} needs a host name or IP address", Check(Room, Pc with { HostAddress = "pc; rm -rf" }));
+        Assert.Contains($"veyonRooms.{Pc.Uid} must be in one of the list's rooms", Check(Pc));
+        Assert.Contains($"veyonRooms.{Pc.Uid} must be a room (2) or a PC (3)", Check(Room, Pc with { Type = 5 }));
+        Assert.Contains($"veyonRooms.{Room.Uid} has an invalid name", Check(Room with { Name = "a\nb" }));
+        Assert.Contains("veyonRooms lists a Uid twice", Check(Room, Room));
+    }
+}
+
 public class AppRulesTests
 {
     static readonly AppConfig Good = new()

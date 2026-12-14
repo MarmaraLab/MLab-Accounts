@@ -6,6 +6,7 @@ a config that agents would reject, rather than every PC silently keeping its old
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import unicodedata
@@ -14,6 +15,16 @@ from pathlib import Path
 
 
 MAX_WALLPAPER = 20 * 1024 * 1024
+
+
+def _json_object_problem(path: Path) -> str | None:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except OSError:
+        return "is not a readable file"
+    except ValueError:
+        return "is not valid JSON"
+    return None if isinstance(value, dict) else "must hold a JSON object"
 
 
 def wallpaper_problem(path: Path) -> str | None:
@@ -104,6 +115,7 @@ class Settings:
     wipe_keep_paths: tuple[str, ...] = ()
     veyon_config: str = ""
     veyon_keys_dir: str = ""
+    veyon_master_config: str = ""
     wallpaper: str = ""
     apps_dir: Path = Path("data/apps")
     issuer: str = "MLab"
@@ -149,6 +161,7 @@ class Settings:
             wipe_keep_paths=_list("MLAB_PCS_WIPE_KEEP_PATHS"),
             veyon_config=e("MLAB_PCS_VEYON_CONFIG", "").strip(),
             veyon_keys_dir=e("MLAB_PCS_VEYON_KEYS_DIR", "").strip(),
+            veyon_master_config=e("MLAB_PCS_VEYON_MASTER_CONFIG", "").strip(),
             wallpaper=e("MLAB_PCS_WALLPAPER", "").strip(),
             apps_dir=Path(e("MLAB_PCS_APPS_DIR", "data/apps").strip() or "data/apps"),
             issuer=e("MLAB_PCS_ISSUER", "MLab").strip() or "MLab",
@@ -195,6 +208,11 @@ class Settings:
             errors.append("MLAB_PCS_VEYON_CONFIG is not a file")
         if self.veyon_keys_dir and not Path(self.veyon_keys_dir).is_dir():
             errors.append("MLAB_PCS_VEYON_KEYS_DIR is not a directory")
+        if self.veyon_master_config:
+            if not self.veyon_config:
+                errors.append("MLAB_PCS_VEYON_MASTER_CONFIG needs MLAB_PCS_VEYON_CONFIG")
+            elif (problem := _json_object_problem(Path(self.veyon_master_config))):
+                errors.append(f"MLAB_PCS_VEYON_MASTER_CONFIG {problem}")
         if self.wallpaper and (problem := wallpaper_problem(Path(self.wallpaper))):
             errors.append(f"MLAB_PCS_WALLPAPER {problem}")
         if self.event_days < 1:

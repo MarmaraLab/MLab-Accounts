@@ -37,6 +37,9 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
     private DateTimeOffset _nextWipe = DateTimeOffset.MinValue;
     private DateTimeOffset _nextWifiApply = DateTimeOffset.MinValue;
     private DateTimeOffset _nextVeyonApply = DateTimeOffset.MinValue;
+    private DateTimeOffset _nextRoomsApply = DateTimeOffset.MinValue;
+    private string? _roomsTried;
+    private bool _roomsStale;
     private Task<byte[]>? _wallpaperDownload;
     private string? _wallpaperTried;
     private DateTimeOffset _nextWallpaper = DateTimeOffset.MinValue;
@@ -569,15 +572,48 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
 
     void RunVeyon(AgentConfig? cfg, DateTimeOffset now)
     {
-        if (cfg?.Veyon is not { } veyon || veyon.Version == _state.AppliedVeyonVersion || now < _nextVeyonApply) return;
-        _nextVeyonApply = now + ApplyRetry;
-        if (!Get(() => p.Veyon.Installed, false, "check for Veyon")) return;
-        if (Try(() => p.Veyon.Apply(veyon), "apply the Veyon config", now, "veyon"))
+        if (cfg?.Veyon is { } veyon && veyon.Version != _state.AppliedVeyonVersion && now >= _nextVeyonApply)
         {
-            _state.AppliedVeyonVersion = veyon.Version;
-            _dirty = true;
-            AddEvent(AgentEvent.Create("veyon-config", now, ("version", veyon.Version)));
+            _nextVeyonApply = now + ApplyRetry;
+            if (Get(() => p.Veyon.Installed, false, "check for Veyon")
+                && Try(() => p.Veyon.Apply(veyon), "apply the Veyon config", now, "veyon"))
+            {
+                _state.AppliedVeyonVersion = veyon.Version;
+                // The import may carry a room list of its own: put ours back over it (or clear it).
+                _roomsStale = true;
+                _roomsTried = null;
+                _dirty = true;
+                AddEvent(AgentEvent.Create("veyon-config", now, ("version", veyon.Version)));
+            }
         }
+        RunVeyonRooms(cfg, now);
+    }
+
+    /// <summary>
+    /// Keeps Veyon Master's room list in step with the server's, on a teacher PC. A PC that stops
+    /// being a teacher PC gets an empty list. Master picks the list up by itself within a minute,
+    /// and a PC added to a room the teacher has ticked arrives ticked.
+    /// </summary>
+    void RunVeyonRooms(AgentConfig? cfg, DateTimeOffset now)
+    {
+        if (cfg is null) return;
+        var rooms = cfg.VeyonRooms;
+        // A lab PC that never had a list has nothing to do.
+        if (rooms is null && _state.AppliedVeyonRooms is null) return;
+        var wanted = rooms?.Version ?? "none"; // "none": write an empty list
+        if (wanted == _state.AppliedVeyonRooms && !_roomsStale) return;
+        // A new list goes in at once; one that failed is tried again after ApplyRetry.
+        if (wanted == _roomsTried && now < _nextRoomsApply) return;
+        _roomsTried = wanted;
+        _nextRoomsApply = now + ApplyRetry;
+        if (!Get(() => p.Veyon.Installed, false, "check for Veyon")) return;
+        if (!Try(() => p.Veyon.SetRooms(rooms?.Objects ?? []), "set Veyon's room list", now, "veyon")) return;
+        _state.AppliedVeyonRooms = rooms?.Version;
+        _roomsStale = false;
+        _dirty = true;
+        AddEvent(AgentEvent.Create("veyon-rooms", now, ("version", rooms?.Version ?? "none"),
+            ("rooms", (rooms?.Objects.Count(o => o.Type == VeyonNetworkObject.LocationType) ?? 0).ToString()),
+            ("pcs", (rooms?.Objects.Count(o => o.Type == VeyonNetworkObject.HostType) ?? 0).ToString())));
     }
 
     // --- Wallpaper --------------------------------------------------------------------------

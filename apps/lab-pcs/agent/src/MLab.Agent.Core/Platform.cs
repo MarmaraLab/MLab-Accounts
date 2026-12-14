@@ -120,6 +120,9 @@ public interface IVeyon
     bool Installed { get; }
 
     void Apply(VeyonConfig config);
+
+    /// <summary>Replaces Master's room list (an empty one clears it) without restarting the service.</summary>
+    void SetRooms(IReadOnlyList<VeyonNetworkObject> objects);
 }
 
 public interface IServerClient
@@ -180,6 +183,8 @@ public sealed class AgentState
     /// <summary>Networks the WLAN filter currently allows; null when no lock is applied.</summary>
     public List<string>? LockedSsids { get; set; }
     public string? AppliedVeyonVersion { get; set; }
+    /// <summary>The version of the room list in Veyon's config, on a teacher PC.</summary>
+    public string? AppliedVeyonRooms { get; set; }
     /// <summary>The SHA-256 of the wallpaper in place, or <c>default</c> for Windows' own.</summary>
     public string? AppliedWallpaper { get; set; }
     /// <summary>Apps of the catalog this PC has, by ID, with the installer hash that put them there.</summary>

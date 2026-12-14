@@ -91,7 +91,12 @@ def handle_checkin(db: Database, settings: Settings, pc: str, principal: str, re
                    address: str | None, now: datetime) -> dict[str, Any]:
     room, commands = db.record_checkin(pc, principal, now, report.agent_version, report.config_version,
                                        address, report.status, report.events, report.installed)
-    config = agentconfig.build(settings, room, db.apps())
+    me = db.pc(pc)
+    role = me.role if me else "lab"
+    rooms = None
+    if role == agentconfig.TEACHER:
+        rooms = agentconfig.veyon_rooms(settings, db.pcs(), [r.name for r, _ in db.rooms()], now)
+    config = agentconfig.build(settings, room, db.apps(), role, rooms)
     response: dict[str, Any] = {"commands": commands}
     if report.config_version != config["version"]:
         response["config"] = config

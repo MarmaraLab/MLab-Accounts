@@ -1,4 +1,9 @@
-"""Builds the config each agent gets (the JSON form of MLab.Agent.Core's AgentConfig)."""
+"""Builds the config each agent gets (the JSON form of MLab.Agent.Core's AgentConfig).
+
+A teacher PC (role "teacher") gets a different config from a lab PC: no offline account, no
+profile wipe or shared-folder cleanup, no Wi-Fi lock, Veyon Master's settings on top of the lab
+PCs' Veyon config, and the room list Veyon Master shows.
+"""
 
 from __future__ import annotations
 
@@ -7,20 +12,34 @@ import hashlib
 import json
 import os
 import re
+import uuid
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from mlab_pcs.config import Settings
-from mlab_pcs.db import App, Room
+from mlab_pcs.db import App, Pc, Room
+
+TEACHER = "teacher"
+UNASSIGNED = "Atanmamış bilgisayarlar"
+# A PC's check-in address is used while it's fresh. Wi-Fi addresses change, and a stale one may
+# belong to another PC by now, so after this the PC's DNS name is used instead.
+ADDRESS_FRESH = timedelta(hours=1)
+# Veyon remembers which rooms and PCs a teacher ticked by these IDs, so they must never change.
+_VEYON_NAMESPACE = uuid.UUID("4f6a2b1e-8d3c-4e57-9a0b-6c2d1e3f4a5b")
+_LOCATION, _HOST = 2, 3  # Veyon's NetworkObject::Type
 
 _KEY_NAME = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
 
-def build(s: Settings, room: Room | None, apps: list[App] | None = None) -> dict[str, Any]:
-    """The config for a PC in `room`. PCs in no room get everything except the offline unlock."""
+def build(s: Settings, room: Room | None, apps: list[App] | None = None, role: str = "lab",
+          rooms: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """The config for a PC in `room`. Lab PCs in no room get everything except the offline unlock.
+    `rooms` is the Veyon room list (see veyon_rooms), sent to teacher PCs only."""
+    teacher = role == TEACHER
     cfg: dict[str, Any] = {"checkInSeconds": s.checkin_seconds}
-    if room is not None:
+    if room is not None and not teacher:
         o = s.offline
         cfg["offline"] = {
             "account": o.account, "prefix": o.prefix, "secret": room.secret, "stepSeconds": o.step,
@@ -29,14 +48,17 @@ def build(s: Settings, room: Room | None, apps: list[App] | None = None) -> dict
         }
     if (w := s.wifi) is not None:
         wifi: dict[str, Any] = {"ssid": w.ssid, "security": w.security, "hidden": w.hidden,
-                                "allowed": list(w.allowed), "lock": w.lock}
+                                "allowed": list(w.allowed), "lock": w.lock and not teacher}
         if w.key:
             wifi["key"] = w.key
         cfg["wifi"] = wifi
-    cfg["wipe"] = {"enabled": s.wipe_enabled, "keep": list(s.wipe_keep), "shared": s.wipe_shared,
-                   "keepPaths": list(s.wipe_keep_paths)}
+    cfg["wipe"] = {"enabled": s.wipe_enabled and not teacher, "keep": list(s.wipe_keep),
+                   "shared": s.wipe_shared and not teacher, "keepPaths": list(s.wipe_keep_paths)}
     if s.veyon_config:
-        cfg["veyon"] = _veyon(s)
+        cfg["veyon"] = _veyon(s, teacher)
+    if teacher and rooms is not None:
+        # Apart from "veyon": a new room list mustn't restart Veyon's service.
+        cfg["veyonRooms"] = {"version": _fingerprint(rooms)[:16], "objects": rooms}
     if s.wallpaper:
         # Only the hash: the image itself is fetched from /api/agent/wallpaper when it changes.
         cfg["wallpaper"] = {"sha256": file_sha256(s.wallpaper)}
@@ -50,7 +72,7 @@ def build(s: Settings, room: Room | None, apps: list[App] | None = None) -> dict
 
 
 def redacted(cfg: dict[str, Any]) -> dict[str, Any]:
-    """A copy safe to print: no room secret, no Wi-Fi key, no Veyon blob."""
+    """A copy safe to print: no room secret, no Wi-Fi key, no Veyon blob or room list."""
     out = copy.deepcopy(cfg)
     if "offline" in out:
         out["offline"]["secret"] = "***"
@@ -58,17 +80,57 @@ def redacted(cfg: dict[str, Any]) -> dict[str, Any]:
         out["wifi"]["key"] = "***"
     if "veyon" in out:
         out["veyon"]["config"] = f"<{len(cfg['veyon']['config'])} characters>"
+    if "veyonRooms" in out:
+        out["veyonRooms"]["objects"] = f"<{len(cfg['veyonRooms']['objects'])} rooms and PCs>"
     return out
 
 
-def _veyon(s: Settings) -> dict[str, Any]:
+def veyon_rooms(s: Settings, pcs: list[Pc], room_names: list[str], now: datetime) -> list[dict[str, Any]]:
+    """Every room and its PCs, as Veyon's built-in directory lists them (`BuiltinDirectory/
+    NetworkObjects`). PCs in no room go in one more location, so a new PC shows up at once."""
+    by_room: dict[str | None, list[Pc]] = {}
+    for pc in pcs:
+        by_room.setdefault(pc.room, []).append(pc)
+    objects: list[dict[str, Any]] = []
+    for name in sorted(room_names) + ([None] if by_room.get(None) else []):
+        location = _veyon_uid("room", name or "")
+        objects.append({"Type": _LOCATION, "Uid": location, "Name": name or UNASSIGNED})
+        for pc in sorted(by_room.get(name, []), key=lambda p: p.name):
+            objects.append({"Type": _HOST, "Uid": _veyon_uid("pc", pc.name), "Name": pc.name,
+                            "HostAddress": _address(s, pc, now), "ParentUid": location})
+    return objects
+
+
+def _address(s: Settings, pc: Pc, now: datetime) -> str:
+    if pc.address and pc.last_seen:
+        seen = datetime.strptime(pc.last_seen, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        if now - seen <= ADDRESS_FRESH:
+            return pc.address
+    return f"{pc.name.lower()}.{s.realm.lower()}" if s.realm else pc.name.lower()
+
+
+def _veyon_uid(kind: str, name: str) -> str:
+    return "{" + str(uuid.uuid5(_VEYON_NAMESPACE, f"{kind}:{name}")) + "}"
+
+
+def _veyon(s: Settings, teacher: bool = False) -> dict[str, Any]:
     keys: dict[str, str] = {}
     if s.veyon_keys_dir:
         for path in sorted(Path(s.veyon_keys_dir).glob("*.pem")):
             if not _KEY_NAME.match(path.stem):
                 raise ValueError(f"Veyon key file name must be letters, digits, - or _: {path.name}")
             keys[path.stem] = path.read_text(encoding="utf-8")
-    veyon = {"config": Path(s.veyon_config).read_text(encoding="utf-8"), "publicKeys": keys}
+    config = Path(s.veyon_config).read_text(encoding="utf-8")
+    if teacher and s.veyon_master_config:
+        # Section by section: Master's settings win where both set the same key.
+        merged = json.loads(config)
+        for section, values in json.loads(Path(s.veyon_master_config).read_text(encoding="utf-8")).items():
+            if isinstance(values, dict) and isinstance(merged.get(section), dict):
+                merged[section] = {**merged[section], **values}
+            else:
+                merged[section] = values
+        config = json.dumps(merged, ensure_ascii=False, indent=4)
+    veyon = {"config": config, "publicKeys": keys}
     veyon["version"] = _fingerprint(veyon)[:16]
     return veyon
 

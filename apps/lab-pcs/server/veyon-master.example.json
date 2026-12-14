@@ -1,0 +1,25 @@
+{
+    "UI": {
+        "Language": "Turkish - Türkçe (tr_TR)"
+    },
+    "Authentication": {
+        "Method": "1"
+    },
+    "Features": {
+        "DisabledFeatures": [
+            "{d5ee3aac-2a87-4d05-b827-0c20344490bd}",
+            "{f483c659-b5e7-4dbc-bd91-2c9403e70ebd}",
+            "{7310707d-3918-460d-a949-65bd152cb958}",
+            "{7310707d-3918-460d-a949-b060bcc4074e}",
+            "{09bcb3a1-fc11-4d03-8cf1-efd26be8655b}"
+        ]
+    },
+    "Master": {
+        "AutoSelectCurrentLocation": "true",
+        "ShowCurrentLocationOnly": "true",
+        "HideLocalComputer": "true",
+        "HideEmptyLocations": "true",
+        "AutoAdjustMonitoringIconSize": "true",
+        "ConfirmUnsafeActions": "true"
+    }
+}

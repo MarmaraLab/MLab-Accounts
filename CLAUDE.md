@@ -40,7 +40,8 @@ ADRs 0001–0004 are accepted; 0005–0007 are proposed. The first code, the sch
 6. **Lab PCs**: ADR 0006 (proposed): Veyon for room control and screen monitoring (if the school
    Wi-Fi allows PC-to-PC traffic), plus our C# agent `mlab-agent` for profile wipe and
    shared-folder cleanup, the offline unlock, a Wi-Fi lock and status. It reports to a Python
-   server in `apps/lab-pcs/`.
+   server in `apps/lab-pcs/`. A teacher's PC runs the same agent in teacher mode: Veyon Master's
+   settings and the room list from the server, without the lab lockdown (agent 0.6.0).
    Windows 11 Education was tested on the laptop (2026-12-14). Its extra GPO,
    `spikes/samba-ad-trial/gpo/lab-pc-education.json`, sets the school image on the lock and sign-in
    screens, turns diagnostic data off and hides the first-sign-in screens.

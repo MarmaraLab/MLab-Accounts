@@ -312,7 +312,7 @@ Master ran on the Linux dev machine from Veyon's Ubuntu package in Docker
 ```sh
 veyon-master/run.sh cli authkeys create teacher
 veyon-master/run.sh cli authkeys export teacher/public /out/teacher.pem   # veyon-master/out/; copy to MLAB_PCS_VEYON_KEYS_DIR
-veyon-master/run.sh cli networkobjects add location Trial
+veyon-master/run.sh cli networkobjects add location Trial                   # by hand until round 7
 veyon-master/run.sh cli networkobjects add computer laptop <laptop address> "" Trial
 veyon-master/run.sh                                                         # opens Master
 ```
@@ -372,6 +372,28 @@ Apps (ADR 0007): the laptop reported its installed programs. `mlab-pcs apps add 
 <laptop>` upgraded its 7-Zip 26.02 to 26.06 with the same exe installer it had come from, and
 `apps add Notepad++.Notepad++` installed the MSI. Each finished about 5 s after the laptop's next
 check-in. Details are in ADR 0007.
+
+### Round 7: teacher PCs and the room list (agent 0.6.0, 2026-12-14)
+
+Veyon Master's room list now comes from the server's rooms (ADR 0006, "Teacher PCs and the room
+list"), so nobody adds PCs to Master by hand. The server's `MLAB_PCS_VEYON_MASTER_CONFIG` was a
+copy of `apps/lab-pcs/server/veyon-master.example.json`.
+
+| Tested | Result |
+| --- | --- |
+| `mlab-pcs role teacher <laptop>` | One check-in later: the room list (`veyon-cli networkobjects list` showed "lab-1" with the laptop), Turkish UI, Master settings and the disabled features. Offline account, profile wipe, shared-folder cleanup and Wi-Fi lock lifted. |
+| `role lab` again, agent 0.6.0 before the fix | The Wi-Fi lock and cleanup came back, but **the room list stayed**, and so did Master's settings: `config import` merges. |
+| `role lab` again, with the fix (`config clear` before each import) | The list was emptied and the Master settings and disabled features were gone. `Authentication/Method` was still `1`. Master in Docker still got past key authentication. |
+| Master in Docker with `sync-rooms.sh` running, `mlab-pcs assign lab-1 FAKE-PC01` | The made-up PC was in Master's room list within 30 s, without a restart. |
+
+The Docker Master has no agent, so [`veyon-master/sync-rooms.sh`](veyon-master/sync-rooms.sh) plays
+its part: every 30 s it imports `mlab-pcs veyon-rooms` into Master's config.
+[`run.sh`](veyon-master/run.sh) now keeps Master's per-user settings, including the ticked rooms,
+in a third volume.
+
+```sh
+veyon-master/sync-rooms.sh <mlab-pcs .env>   # runs until stopped
+```
 
 ## Per-student quotas (tested 2026-12-11)
 

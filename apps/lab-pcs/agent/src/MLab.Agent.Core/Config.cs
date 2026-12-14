@@ -19,6 +19,8 @@ public sealed record AgentConfig
     public VeyonConfig? Veyon { get; init; }
     public WallpaperConfig? Wallpaper { get; init; }
     public IReadOnlyList<AppConfig> Apps { get; init; } = [];
+    /// <summary>Teacher PCs only: the rooms and PCs Veyon Master shows.</summary>
+    public VeyonRoomsConfig? VeyonRooms { get; init; }
 }
 
 /// <summary>ADR 0005: the shared offline account and its rotating code.</summary>
@@ -69,6 +71,30 @@ public sealed record WallpaperConfig
 {
     /// <summary>SHA-256 of the JPEG, in lowercase hex.</summary>
     public string Sha256 { get; init; } = "";
+}
+
+/// <summary>
+/// The room list for Veyon Master on a teacher PC: Veyon's own <c>BuiltinDirectory/NetworkObjects</c>
+/// entries, with Veyon's own field names. Applied apart from <see cref="VeyonConfig"/>, without
+/// restarting Veyon's service: Master reads it again by itself about once a minute.
+/// </summary>
+public sealed record VeyonRoomsConfig
+{
+    public string Version { get; init; } = "";
+    public IReadOnlyList<VeyonNetworkObject> Objects { get; init; } = [];
+}
+
+/// <summary>A room (<see cref="LocationType"/>) or a PC in one (<see cref="HostType"/>).</summary>
+public sealed record VeyonNetworkObject
+{
+    public const int LocationType = 2;
+    public const int HostType = 3;
+
+    [JsonPropertyName("Type")] public int Type { get; init; }
+    [JsonPropertyName("Uid")] public string Uid { get; init; } = "";
+    [JsonPropertyName("Name")] public string Name { get; init; } = "";
+    [JsonPropertyName("HostAddress")] public string? HostAddress { get; init; }
+    [JsonPropertyName("ParentUid")] public string? ParentUid { get; init; }
 }
 
 /// <summary>An app every lab PC installs (ADR 0007). The installer comes from the server by its hash.</summary>

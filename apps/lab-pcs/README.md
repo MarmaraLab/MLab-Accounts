@@ -19,7 +19,9 @@ screen monitoring. Our agent handles the rest:
   The filter is applied only after the PC has been seen on an allowed network, so a wrong network
   name can't cut a PC off.
 - **Veyon configuration:** applies the config and teacher keys sent by the server. The server's
-  keys are the whole set, so a key it drops is removed from every PC.
+  config and keys are the whole set, so a setting or key it drops is removed from every PC.
+- **Teacher PCs:** a PC marked as the teacher's gets Veyon Master's settings and the room list
+  (every room and its PCs), and none of the lab lockdown. See "Teacher PCs" below.
 - **Wallpaper:** downloads the school wallpaper set on the server and keeps it where the lab PC
   GPO's wallpaper policy points (`C:\ProgramData\MLab\Wallpaper\wallpaper.jpg`). Without one,
   it puts Windows' default image there.
@@ -43,6 +45,8 @@ screen monitoring. Our agent handles the rest:
   - **App installs (agent 0.5.0, 2026-12-14):** 7-Zip picked from the laptop's own list and
     upgraded, and Notepad++ installed fresh, each within seconds of a check-in. Results are in
     ADR 0007.
+  - **Teacher PCs (agent 0.6.0, 2026-12-14):** the laptop was set to teacher and back. The
+    room list and Master settings came and went in one check-in each. Results are in ADR 0006.
 - **Server:** written and tested. Its Kerberos check-in was checked against the trial DC with a
   real computer ticket (see `spikes/samba-ad-trial/README.md`).
 
@@ -71,6 +75,26 @@ mlab-agent.exe uninstall   & rem also lifts the Wi-Fi filter, disables the offli
 A GPO can set the server URL instead, at `HKLM\SOFTWARE\Policies\MLab\Agent\ServerUrl`. State is
 kept in `C:\ProgramData\MLab\Agent`, readable only by SYSTEM and Administrators, and encrypted with
 machine-scope DPAPI. Logs go to the Windows Application event log under the source `MLabAgent`.
+
+## Teacher PCs
+
+On the server:
+
+```sh
+mlab-pcs assign lab-1 LAB1-TEACHER   # the teacher's PC goes in its room, like the others
+mlab-pcs role teacher LAB1-TEACHER   # then it gets Veyon Master's settings and the room list
+mlab-pcs role lab LAB1-TEACHER       # back to a lab PC
+mlab-pcs veyon-rooms                 # the room list, as a `veyon-cli config import` file
+mlab-pcs forget OLD-PC               # a PC that left the school: off the room list
+```
+
+Set `MLAB_PCS_VEYON_MASTER_CONFIG` to a copy of `server/veyon-master.example.json`. Its
+disabled features are, in order: screenshots, Wake-on-LAN (the PCs are on Wi-Fi), remote log-in,
+user identification, and "install updates and shut down". Master opens on the teacher's own room
+and hides the teacher's PC.
+
+The teacher's private Veyon key isn't sent by the server: import it on each teacher PC by hand
+(`veyon-cli authkeys import <name>/private <file>`).
 
 ## Apps (ADR 0007)
 

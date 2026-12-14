@@ -37,7 +37,10 @@ users.
 
 - **Where it's installed:** the Veyon service goes on every lab PC, and Veyon Master on teacher
   PCs.
-- **Rooms:** one OU per room under `OU=LabPCs`, read by Veyon's LDAP integration.
+- **Rooms:** the rooms on our server (`mlab-pcs assign`), sent to teacher PCs as Veyon's room
+  list (see "Teacher PCs and the room list"). An earlier draft read one OU per room with Veyon's
+  LDAP integration. One list on our server means no OUs to keep in step with the rooms, and no
+  directory credentials on teacher PCs.
 - **Access:**
   - Authentication by key file. The private key is readable only by the teachers' AD group.
   - Access-control rules allow teachers only, and only for PCs in the room they're in.
@@ -220,6 +223,44 @@ users.
   or setting the lock screen image by Group Policy. The first needs patched system files; the
   second needs Enterprise or Education.
 
+### Teacher PCs and the room list (tested 2026-12-14)
+
+A teacher's PC runs the same agent, marked with `mlab-pcs role teacher <PC>` and assigned to its
+room like the others. It gets:
+- **No lab lockdown:** no offline account, profile wipe, shared-folder cleanup or Wi-Fi lock.
+- **Veyon Master's settings:** a JSON file on the server (`MLAB_PCS_VEYON_MASTER_CONFIG`), merged
+  section by section over the lab PCs' Veyon config. The example opens Master in Turkish, on the
+  teacher's own room only, and turns off screenshots, Wake-on-LAN, remote log-in, user
+  identification and "install updates and shut down".
+- **The room list:** every room and its PCs, in Veyon's own format (`BuiltinDirectory/
+  NetworkObjects`). PCs in no room are listed under "Atanmamış bilgisayarlar", so a new PC shows
+  up before anyone assigns it.
+  - A PC's address is the one it last checked in from, if that was within the hour. Otherwise
+    it's the PC's DNS name, because a Wi-Fi address may have moved to another PC by then.
+  - Each room and PC has a fixed ID derived from its name. Veyon remembers ticked rooms by these
+    IDs. In Veyon's source, a PC added to a ticked room arrives ticked.
+  - The agent writes the list with `veyon-cli config import` and doesn't restart Veyon. Master
+    reads the list again by itself every 60 s. The list has its own version, apart from the
+    Veyon config's, so a PC changing address never restarts the service.
+
+Veyon's `config import` merges into the existing config. The agent now runs `config clear` first,
+so the server's file is the whole config. Without it, a teacher PC set back to a lab PC kept
+Master's disabled features, which Veyon's service refuses as well. The running service keeps its
+config until the restart that follows the import.
+
+Tested with agent 0.6.0 on the trial laptop:
+- set to teacher: the room list, Turkish UI and Master settings arrived in one check-in;
+- set back to lab: the list was emptied, the Master settings and disabled features were gone,
+  and the key authentication stayed;
+- Veyon Master in Docker, kept in step by `spikes/samba-ad-trial/veyon-master/sync-rooms.sh`,
+  listed a PC newly assigned to its room within 30 s, without a restart.
+
+Not covered yet:
+- How the teacher's private key reaches teacher PCs. For now it's imported by hand.
+- The Turkish wording. Veyon's own translation is used until ours is agreed.
+- Access rules by room run on the lab PC, which would then need the room list too.
+- Matching teachers rather than PCs to rooms needs staff accounts (ADR 0001).
+
 ### Windows 11 Education (tested 2026-12-14)
 
 Pro covers everything above. If the school licenses Windows 11 **Education** (not "Pro
@@ -249,5 +290,5 @@ it finds it's on Education. The trial is in `spikes/samba-ad-trial/README.md`, r
   serves signed NTP (ADR 0005).
 - A wrong Wi-Fi lock can cut a PC off the network. On the trial laptop, the first test must allow
   the network it's actually on.
-- Still open: Veyon's Turkish UI, the teacher PC setup, and how teachers are matched to rooms
-  (needs staff accounts, ADR 0001).
+- Still open: Veyon's Turkish UI, how the teacher key reaches teacher PCs, and how teachers are
+  matched to rooms (needs staff accounts, ADR 0001).

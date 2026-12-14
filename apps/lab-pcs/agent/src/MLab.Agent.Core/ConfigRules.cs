@@ -18,6 +18,7 @@ public static partial class ConfigRules
         if (c.Wallpaper is { } wallpaper && !Sha256Hex().IsMatch(wallpaper.Sha256))
             errors.Add("wallpaper.sha256 must be 64 lowercase hex digits");
         ValidateApps(c.Apps, errors);
+        if (c.VeyonRooms is { } rooms) ValidateRooms(rooms, errors);
         if (c.Wipe is { } wipe)
         {
             foreach (var k in wipe.Keep)
@@ -33,6 +34,38 @@ public static partial class ConfigRules
 
     [GeneratedRegex("^[0-9a-f]{64}$")]
     private static partial Regex Sha256Hex();
+
+    static void ValidateRooms(VeyonRoomsConfig rooms, List<string> errors)
+    {
+        if (rooms.Objects.Count > 5000) errors.Add("veyonRooms may list at most 5000 rooms and PCs");
+        var locations = rooms.Objects.Where(o => o.Type == VeyonNetworkObject.LocationType).Select(o => o.Uid).ToHashSet();
+        foreach (var o in rooms.Objects)
+        {
+            if (!VeyonUid().IsMatch(o.Uid)) { errors.Add("veyonRooms has an invalid Uid"); continue; }
+            if (o.Name.Length is 0 or > 256 || o.Name.Any(char.IsControl)) errors.Add($"veyonRooms.{o.Uid} has an invalid name");
+            switch (o.Type)
+            {
+                case VeyonNetworkObject.LocationType:
+                    break;
+                case VeyonNetworkObject.HostType:
+                    if (o.HostAddress is null || !HostAddress().IsMatch(o.HostAddress))
+                        errors.Add($"veyonRooms.{o.Uid} needs a host name or IP address");
+                    if (o.ParentUid is null || !locations.Contains(o.ParentUid))
+                        errors.Add($"veyonRooms.{o.Uid} must be in one of the list's rooms");
+                    break;
+                default:
+                    errors.Add($"veyonRooms.{o.Uid} must be a room (2) or a PC (3)");
+                    break;
+            }
+        }
+        if (rooms.Objects.GroupBy(o => o.Uid).Any(g => g.Count() > 1)) errors.Add("veyonRooms lists a Uid twice");
+    }
+
+    [GeneratedRegex(@"^\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}$")]
+    private static partial Regex VeyonUid();
+
+    [GeneratedRegex(@"^[A-Za-z0-9.:_-]{1,255}$")]
+    private static partial Regex HostAddress();
 
     static void ValidateApps(IReadOnlyList<AppConfig> apps, List<string> errors)
     {
