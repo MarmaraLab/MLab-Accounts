@@ -26,5 +26,19 @@
     "class": "USER",
     "type": "REG_DWORD",
     "data": 1
+  },
+  {
+    "keyname": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+    "valuename": "Wallpaper",
+    "class": "USER",
+    "type": "REG_SZ",
+    "data": "C:\\ProgramData\\MLab\\Wallpaper\\wallpaper.jpg"
+  },
+  {
+    "keyname": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+    "valuename": "WallpaperStyle",
+    "class": "USER",
+    "type": "REG_SZ",
+    "data": "4"
   }
 ]

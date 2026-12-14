@@ -96,6 +96,7 @@ internal static class Installer
             return 1;
         }
         if (Directory.Exists(Paths.StateDir)) Directory.Delete(Paths.StateDir, recursive: true);
+        if (Directory.Exists(WinWallpaper.Dir)) Directory.Delete(WinWallpaper.Dir, recursive: true);
         Console.WriteLine("MLabAgent removed. The Wi-Fi filter is lifted, the offline account disabled, and closed folders reopened.");
         if (!string.Equals(Environment.ProcessPath, Target, StringComparison.OrdinalIgnoreCase) && File.Exists(Target))
             File.Delete(Target);

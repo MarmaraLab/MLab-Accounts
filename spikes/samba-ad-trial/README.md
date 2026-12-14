@@ -299,6 +299,43 @@ trial student through `icacls /setowner`:
   - `Public` lets only INTERACTIVE, BATCH and SERVICE write, so checking it as a student took a
     real sign-in (in the table above).
 
+### Round 5: Veyon and the wallpaper (agent 0.3.2 and 0.4.0, 2026-12-13)
+
+**Veyon.** The laptop got the Veyon 4.11.7 service only (`veyon-…-win64-setup.exe /S /NoMaster`),
+after checking the installer against the SHA-256 GitHub publishes and its Authenticode signature
+(Veyon Solutions). The server's `MLAB_PCS_VEYON_CONFIG` is the laptop's own `veyon-cli config
+export`, with `Core/InstallationID` removed (it's per install) and key-file authentication set.
+
+Master ran on the Linux dev machine from Veyon's Ubuntu package in Docker
+([`veyon-master/`](veyon-master/)), sharing the desktop through XWayland:
+
+```sh
+veyon-master/run.sh cli authkeys create teacher
+veyon-master/run.sh cli authkeys export teacher/public /out/teacher.pem   # veyon-master/out/; copy to MLAB_PCS_VEYON_KEYS_DIR
+veyon-master/run.sh cli networkobjects add location Trial
+veyon-master/run.sh cli networkobjects add computer laptop <laptop address> "" Trial
+veyon-master/run.sh                                                         # opens Master
+```
+
+| Tested | Result |
+| --- | --- |
+| Veyon's default config | `Authentication/Method` 0: logon authentication, a Windows password per PC. Key files are 1. |
+| `"Method": 1` in the config the agent imports | Veyon left the method empty. Its own export writes `"1"`, a string; with that it took. |
+| The agent applies a changed config | **Bug:** `authkeys import` refused the key that was already there ("One or more key files already exist"), so the agent never restarted Veyon. Agent 0.3.2 deletes the PC's public keys, then imports the server's set. |
+| Master, room "Trial" ticked | The laptop's screen showed up, and a remote view opened. |
+
+**Wallpaper.** The server's `MLAB_PCS_WALLPAPER` names a JPEG; the config carries its SHA-256; the
+agent fetches the image from `GET /api/agent/wallpaper` with Kerberos. The lockdown GPO's user
+part sets `Wallpaper` to `C:\ProgramData\MLab\Wallpaper\wallpaper.jpg` and `WallpaperStyle` to
+`4` (crop to fit) ([`gpo/lab-pc-lockdown.json`](gpo/lab-pc-lockdown.json)).
+
+| Tested | Result |
+| --- | --- |
+| Agent 0.4.0, no wallpaper on the server | Windows' `img0.jpg` put in place, byte for byte. Folder owned by Administrators; SYSTEM and Administrators full control, Users read. |
+| Wallpaper set on the server | Fetched within a check-in (server log: 401, then 200 with the ticket); the hash matched. |
+| File replaced on the server, no restart | The new image was on the laptop within a check-in. |
+| `MLAB\25-9001` signs in | The school wallpaper is on the desktop, and Settings won't let them change it. |
+
 ## Per-student quotas (tested 2026-12-11)
 
 Home folders sit on their own XFS filesystem mounted with `prjquota`. `quotas.sh` makes each

@@ -13,6 +13,21 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+MAX_WALLPAPER = 20 * 1024 * 1024
+
+
+def wallpaper_problem(path: Path) -> str | None:
+    """Why the wallpaper file can't be sent to PCs, or None. Windows' wallpaper policy takes JPEG."""
+    if not path.is_file():
+        return "is not a file"
+    if path.stat().st_size > MAX_WALLPAPER:
+        return f"is larger than {MAX_WALLPAPER // (1024 * 1024)} MiB"
+    with path.open("rb") as f:
+        if f.read(3) != b"\xff\xd8\xff":
+            return "is not a JPEG image"
+    return None
+
+
 class ConfigError(Exception):
     pass
 
@@ -89,6 +104,7 @@ class Settings:
     wipe_keep_paths: tuple[str, ...] = ()
     veyon_config: str = ""
     veyon_keys_dir: str = ""
+    wallpaper: str = ""
     issuer: str = "MLab"
     event_days: int = 90
 
@@ -132,6 +148,7 @@ class Settings:
             wipe_keep_paths=_list("MLAB_PCS_WIPE_KEEP_PATHS"),
             veyon_config=e("MLAB_PCS_VEYON_CONFIG", "").strip(),
             veyon_keys_dir=e("MLAB_PCS_VEYON_KEYS_DIR", "").strip(),
+            wallpaper=e("MLAB_PCS_WALLPAPER", "").strip(),
             issuer=e("MLAB_PCS_ISSUER", "MLab").strip() or "MLab",
             event_days=_int("MLAB_PCS_EVENT_DAYS", 90),
         )
@@ -176,6 +193,8 @@ class Settings:
             errors.append("MLAB_PCS_VEYON_CONFIG is not a file")
         if self.veyon_keys_dir and not Path(self.veyon_keys_dir).is_dir():
             errors.append("MLAB_PCS_VEYON_KEYS_DIR is not a directory")
+        if self.wallpaper and (problem := wallpaper_problem(Path(self.wallpaper))):
+            errors.append(f"MLAB_PCS_WALLPAPER {problem}")
         if self.event_days < 1:
             errors.append("MLAB_PCS_EVENT_DAYS must be at least 1")
         return errors

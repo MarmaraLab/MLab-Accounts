@@ -6,24 +6,56 @@ namespace MLab.Agent.Core;
 
 /// <summary>
 /// Checks in with the management server. Authentication is the handler's job: on Windows it
-/// sends Kerberos as the computer account (ADR 0006).
+/// sends Kerberos as the computer account (ADR 0006). Each call has its own timeout, so the
+/// HttpClient's own should be infinite.
 /// </summary>
 public sealed class HttpServerClient(HttpClient http) : IServerClient
 {
-    public async Task<CheckInResponse> CheckInAsync(StatusReport report, CancellationToken ct)
+    public const int MaxWallpaperBytes = 20 * 1024 * 1024;
+    public TimeSpan CheckInTimeout { get; init; } = TimeSpan.FromSeconds(30);
+    /// <summary>Generous: a whole room may fetch a new wallpaper at once over Wi-Fi.</summary>
+    public TimeSpan DownloadTimeout { get; init; } = TimeSpan.FromMinutes(5);
+
+    public Task<CheckInResponse> CheckInAsync(StatusReport report, CancellationToken ct) =>
+        WithTimeout(CheckInTimeout, ct, async token =>
+        {
+            // Buffered content: a Negotiate challenge makes the handler send the body a second time.
+            using var content = new StringContent(JsonSerializer.Serialize(report, Json.Options), Encoding.UTF8, "application/json");
+            using var response = await http.PostAsync("api/agent/checkin", content, token);
+            response.EnsureSuccessStatusCode();
+            return await response.Content.ReadFromJsonAsync<CheckInResponse>(Json.Options, token) ?? new CheckInResponse();
+        });
+
+    public Task<byte[]> GetWallpaperAsync(CancellationToken ct) =>
+        WithTimeout(DownloadTimeout, ct, async token =>
+        {
+            using var response = await http.GetAsync("api/agent/wallpaper", HttpCompletionOption.ResponseHeadersRead, token);
+            response.EnsureSuccessStatusCode();
+            const string tooLarge = "the wallpaper is larger than 20 MiB";
+            if (response.Content.Headers.ContentLength > MaxWallpaperBytes) throw new InvalidDataException(tooLarge);
+            await using var stream = await response.Content.ReadAsStreamAsync(token);
+            using var image = new MemoryStream();
+            var buffer = new byte[81920];
+            int read;
+            while ((read = await stream.ReadAsync(buffer, token)) > 0)
+            {
+                if (image.Length + read > MaxWallpaperBytes) throw new InvalidDataException(tooLarge);
+                image.Write(buffer, 0, read);
+            }
+            return image.ToArray();
+        });
+
+    static async Task<T> WithTimeout<T>(TimeSpan timeout, CancellationToken ct, Func<CancellationToken, Task<T>> call)
     {
-        // Buffered content: a Negotiate challenge makes the handler send the body a second time.
-        using var content = new StringContent(JsonSerializer.Serialize(report, Json.Options), Encoding.UTF8, "application/json");
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(timeout);
         try
         {
-            using var response = await http.PostAsync("api/agent/checkin", content, ct);
-            response.EnsureSuccessStatusCode();
-            return await response.Content.ReadFromJsonAsync<CheckInResponse>(Json.Options, ct) ?? new CheckInResponse();
+            return await call(cts.Token);
         }
-        catch (TaskCanceledException e) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException e) when (!ct.IsCancellationRequested)
         {
-            // HttpClient reports its own timeout as a cancellation.
-            throw new TimeoutException($"no answer from the server within {http.Timeout.TotalSeconds:0} s", e);
+            throw new TimeoutException($"no answer from the server within {timeout.TotalSeconds:0} s", e);
         }
     }
 }
@@ -32,5 +64,8 @@ public sealed class HttpServerClient(HttpClient http) : IServerClient
 public sealed class NoServerClient : IServerClient
 {
     public Task<CheckInResponse> CheckInAsync(StatusReport report, CancellationToken ct) =>
+        throw new InvalidOperationException("no server URL is configured");
+
+    public Task<byte[]> GetWallpaperAsync(CancellationToken ct) =>
         throw new InvalidOperationException("no server URL is configured");
 }

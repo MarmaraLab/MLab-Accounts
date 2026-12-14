@@ -28,7 +28,7 @@ internal sealed class AgentWorker(ILogger<AgentWorker> log, IHostLifetime lifeti
             })
             {
                 BaseAddress = new Uri(url.AbsoluteUri.TrimEnd('/') + "/"),
-                Timeout = TimeSpan.FromSeconds(30),
+                Timeout = Timeout.InfiniteTimeSpan, // HttpServerClient times each call itself
             };
             server = new HttpServerClient(http);
         }
@@ -48,7 +48,8 @@ internal sealed class AgentWorker(ILogger<AgentWorker> log, IHostLifetime lifeti
             new WinVeyon(dir),
             server,
             new DpapiStateStore(dir, log),
-            new WinSharedFolders());
+            new WinSharedFolders(),
+            new WinWallpaper());
 
         log.LogInformation("mlab-agent {Version} starting, server {Server}", Version, url?.AbsoluteUri ?? "none");
         try

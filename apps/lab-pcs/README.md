@@ -18,7 +18,11 @@ monitoring. Our agent handles the rest:
 
   The filter is applied only after the PC has been seen on an allowed network, so a wrong network
   name can't cut a PC off.
-- **Veyon configuration:** applies the config and teacher keys sent by the server.
+- **Veyon configuration:** applies the config and teacher keys sent by the server. The server's
+  keys are the whole set, so a key it drops is removed from every PC.
+- **Wallpaper:** downloads the school wallpaper set on the server and keeps it where the lab PC
+  GPO's wallpaper policy points (`C:\ProgramData\MLab\Wallpaper\wallpaper.jpg`). Without one,
+  it puts Windows' default image there.
 - **Status:** reports sessions, Wi-Fi state and events to the server every 30 s.
 
 | Path      | What                                                                            |
@@ -30,9 +34,9 @@ monitoring. Our agent handles the rest:
 
 - **Agent:** unit-tested on Linux, including contract tests against the server's JSON.
   - **Tested on Windows 11 Pro (2026-12-13):** Kerberos check-in, profile wipe, the full
-    offline-unlock cycle, the Wi-Fi lock, restarts, the shared-folder cleanup and the clock sync
-    at boot. Results are in `spikes/samba-ad-trial/README.md`.
-  - **Still to test:** the `veyon-cli` key import.
+    offline-unlock cycle, the Wi-Fi lock, restarts, the shared-folder cleanup, the clock sync
+    at boot, the Veyon config and key import, and the wallpaper. Results are in
+    `spikes/samba-ad-trial/README.md`.
 - **Server:** written and tested. Its Kerberos check-in was checked against the trial DC with a
   real computer ticket (see `spikes/samba-ad-trial/README.md`).
 

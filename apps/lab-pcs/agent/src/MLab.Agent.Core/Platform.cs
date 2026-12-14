@@ -11,7 +11,8 @@ public sealed record Platform(
     IVeyon Veyon,
     IServerClient Server,
     IStateStore Store,
-    ISharedFolders Shared);
+    ISharedFolders Shared,
+    IWallpaper Wallpaper);
 
 public interface IDcProbe
 {
@@ -123,6 +124,20 @@ public interface IVeyon
 public interface IServerClient
 {
     Task<CheckInResponse> CheckInAsync(StatusReport report, CancellationToken ct);
+
+    /// <summary>The wallpaper whose hash the config carries.</summary>
+    Task<byte[]> GetWallpaperAsync(CancellationToken ct);
+}
+
+/// <summary>The desktop wallpaper file. The lab PC GPO's Desktop Wallpaper policy points to it,
+/// which also stops students changing it.</summary>
+public interface IWallpaper
+{
+    /// <summary>Puts this JPEG in place. Students see it from their next sign-in.</summary>
+    void Install(byte[] jpeg);
+
+    /// <summary>Puts Windows' own default image in place, so the policy never points at a missing file.</summary>
+    void InstallDefault();
 }
 
 public interface IStateStore
@@ -143,6 +158,8 @@ public sealed class AgentState
     /// <summary>Networks the WLAN filter currently allows; null when no lock is applied.</summary>
     public List<string>? LockedSsids { get; set; }
     public string? AppliedVeyonVersion { get; set; }
+    /// <summary>The SHA-256 of the wallpaper in place, or <c>default</c> for Windows' own.</summary>
+    public string? AppliedWallpaper { get; set; }
     /// <summary>Resolved SIDs of the wipe keep list, so the wipe works with no DC.</summary>
     public Dictionary<string, string> KeepSids { get; set; } = [];
     /// <summary>Folders whose top level the agent closed to students, with their access lists

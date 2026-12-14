@@ -17,6 +17,7 @@ public sealed record AgentConfig
     public WifiConfig? Wifi { get; init; }
     public WipeConfig? Wipe { get; init; }
     public VeyonConfig? Veyon { get; init; }
+    public WallpaperConfig? Wallpaper { get; init; }
 }
 
 /// <summary>ADR 0005: the shared offline account and its rotating code.</summary>
@@ -60,6 +61,13 @@ public sealed record WipeConfig
     /// <summary>Folders (absolute paths) that the shared-folder cleanup leaves alone, for software
     /// that needs them.</summary>
     public IReadOnlyList<string> KeepPaths { get; init; } = [];
+}
+
+/// <summary>The desktop wallpaper. The config carries only its hash; the image is downloaded.</summary>
+public sealed record WallpaperConfig
+{
+    /// <summary>SHA-256 of the JPEG, in lowercase hex.</summary>
+    public string Sha256 { get; init; } = "";
 }
 
 public sealed record VeyonConfig

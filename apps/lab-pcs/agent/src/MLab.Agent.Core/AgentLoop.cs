@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
 
 namespace MLab.Agent.Core;
@@ -36,6 +37,9 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
     private DateTimeOffset _nextWipe = DateTimeOffset.MinValue;
     private DateTimeOffset _nextWifiApply = DateTimeOffset.MinValue;
     private DateTimeOffset _nextVeyonApply = DateTimeOffset.MinValue;
+    private Task<byte[]>? _wallpaperDownload;
+    private string? _wallpaperTried;
+    private DateTimeOffset _nextWallpaper = DateTimeOffset.MinValue;
     private Task<bool>? _probe;
     private SweepTarget? _sweepDue;
     private Task<SweepResult>? _sweep;
@@ -197,6 +201,7 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
         var interfaces = Get(() => p.Wifi.Interfaces(), [], "list Wi-Fi interfaces");
         RunWifi(cfg, interfaces, now);
         RunVeyon(cfg, now);
+        RunWallpaper(cfg, now, ct);
         if (_checkIn is null && now >= _nextCheckIn) BeginCheckIn(sessions, interfaces, now, ct);
         if (_checkIn is { IsCompleted: true }) FinishCheckIn(now, ct);
 
@@ -561,6 +566,66 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
             _dirty = true;
             AddEvent(AgentEvent.Create("veyon-config", now, ("version", veyon.Version)));
         }
+    }
+
+    // --- Wallpaper --------------------------------------------------------------------------
+
+    const string DefaultWallpaper = "default";
+
+    /// <summary>
+    /// Keeps the wallpaper file in step with the config: the server's image when it sets one,
+    /// Windows' default otherwise (also before the first check-in), so the GPO's wallpaper policy
+    /// never points at a missing file.
+    /// </summary>
+    void RunWallpaper(AgentConfig? cfg, DateTimeOffset now, CancellationToken ct)
+    {
+        if (_wallpaperDownload is { IsCompleted: true } download)
+        {
+            _wallpaperDownload = null;
+            FinishWallpaper(download, now, ct);
+        }
+        var wanted = cfg?.Wallpaper?.Sha256 ?? DefaultWallpaper;
+        if (wanted == _state.AppliedWallpaper || _wallpaperDownload is not null) return;
+        // A new image is fetched at once; a failed one is retried after ApplyRetry.
+        if (wanted == _wallpaperTried && now < _nextWallpaper) return;
+        _wallpaperTried = wanted;
+        _nextWallpaper = now + ApplyRetry;
+        if (wanted == DefaultWallpaper)
+        {
+            if (Try(p.Wallpaper.InstallDefault, "put the default wallpaper in place", now, "wallpaper"))
+                WallpaperApplied(DefaultWallpaper, now);
+        }
+        else _wallpaperDownload = Begin(() => p.Server.GetWallpaperAsync(ct));
+    }
+
+    void FinishWallpaper(Task<byte[]> download, DateTimeOffset now, CancellationToken ct)
+    {
+        if (!download.IsCompletedSuccessfully)
+        {
+            if (ct.IsCancellationRequested) return;
+            var error = download.Exception?.GetBaseException().Message ?? "canceled";
+            log.LogWarning("Couldn't download the wallpaper: {Error}", error);
+            Report("wallpaper", AgentEvent.Create("error", now, ("what", "download the wallpaper"), ("error", error)), now);
+            return;
+        }
+        var image = download.Result;
+        var hash = Convert.ToHexStringLower(SHA256.HashData(image));
+        if (hash != _wallpaperTried)
+        {
+            // The server's file changed since the config was built: the next check-in brings its hash.
+            log.LogWarning("The wallpaper downloaded doesn't match the config's hash");
+            Report("wallpaper", AgentEvent.Create("error", now, ("what", "download the wallpaper"),
+                ("error", "the image doesn't match the config's hash")), now);
+            return;
+        }
+        if (Try(() => p.Wallpaper.Install(image), "install the wallpaper", now, "wallpaper")) WallpaperApplied(hash, now);
+    }
+
+    void WallpaperApplied(string applied, DateTimeOffset now)
+    {
+        _state.AppliedWallpaper = applied;
+        _dirty = true;
+        AddEvent(AgentEvent.Create("wallpaper", now, ("image", applied == DefaultWallpaper ? applied : applied[..16])));
     }
 
     // --- Check-in ---------------------------------------------------------------------------

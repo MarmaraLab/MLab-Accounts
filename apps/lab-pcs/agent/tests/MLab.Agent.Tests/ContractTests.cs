@@ -12,7 +12,7 @@ namespace MLab.Agent.Tests;
 public class ContractTests
 {
     const string ServerResponse = """
-        {"commands": [{"id": "c1", "kind": "maintenance", "until": "2026-12-13T15:00:00Z"}], "config": {"checkInSeconds": 30, "offline": {"account": "ogrenci", "prefix": "Lab", "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "stepSeconds": 600, "digits": 6, "enterAfterSeconds": 120, "leaveAfterSeconds": 30, "room": "lab-1"}, "wifi": {"ssid": "Okul", "security": "wpa2-psk", "hidden": false, "allowed": ["Okul", "Okul-5G"], "lock": true, "key": "synthetic-pass-123"}, "wipe": {"enabled": true, "keep": ["MLAB\\yonetici"], "shared": true, "keepPaths": ["C:\\ProgramData\\Vendor"]}, "version": "1c8288cdc0a27a2c"}}
+        {"commands": [{"id": "c1", "kind": "maintenance", "until": "2026-12-13T15:00:00Z"}], "config": {"checkInSeconds": 30, "offline": {"account": "ogrenci", "prefix": "Lab", "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "stepSeconds": 600, "digits": 6, "enterAfterSeconds": 120, "leaveAfterSeconds": 30, "room": "lab-1"}, "wifi": {"ssid": "Okul", "security": "wpa2-psk", "hidden": false, "allowed": ["Okul", "Okul-5G"], "lock": true, "key": "synthetic-pass-123"}, "wipe": {"enabled": true, "keep": ["MLAB\\yonetici"], "shared": true, "keepPaths": ["C:\\ProgramData\\Vendor"]}, "wallpaper": {"sha256": "6c8e3f1b2a4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7"}, "version": "1c8288cdc0a27a2c"}}
         """;
 
     [Fact]
@@ -35,6 +35,7 @@ public class ContractTests
         Assert.Equal([@"MLAB\yonetici"], c.Wipe!.Keep);
         Assert.True(c.Wipe.Shared);
         Assert.Equal([@"C:\ProgramData\Vendor"], c.Wipe.KeepPaths);
+        Assert.Equal("6c8e3f1b2a4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7", c.Wallpaper!.Sha256);
         Assert.Empty(ConfigRules.Validate(c));
     }
 
@@ -72,12 +73,42 @@ public class HttpServerClientTests
         }
     }
 
+    sealed class FileServer(HttpContent content) : HttpMessageHandler
+    {
+        public string? Path;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Path = request.RequestUri!.AbsolutePath;
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = content });
+        }
+    }
+
+    static HttpClient Client(HttpMessageHandler handler) =>
+        new(handler) { BaseAddress = new Uri("https://pcs.example/"), Timeout = Timeout.InfiniteTimeSpan };
+
     [Fact]
     public async Task A_server_that_never_answers_is_reported_as_a_timeout()
     {
-        using var http = new HttpClient(new SilentServer()) { BaseAddress = new Uri("https://pcs.example/"), Timeout = TimeSpan.FromMilliseconds(50) };
-        var e = await Assert.ThrowsAsync<TimeoutException>(() => new HttpServerClient(http).CheckInAsync(new StatusReport(), CancellationToken.None));
+        using var http = Client(new SilentServer());
+        var client = new HttpServerClient(http) { CheckInTimeout = TimeSpan.FromMilliseconds(50), DownloadTimeout = TimeSpan.FromMilliseconds(50) };
+        var e = await Assert.ThrowsAsync<TimeoutException>(() => client.CheckInAsync(new StatusReport(), CancellationToken.None));
         Assert.Contains("no answer from the server", e.Message);
+        await Assert.ThrowsAsync<TimeoutException>(() => client.GetWallpaperAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Downloads_the_wallpaper_up_to_20_MiB()
+    {
+        var server = new FileServer(new ByteArrayContent([0xFF, 0xD8, 0xFF, 1, 2, 3]));
+        using var http = Client(server);
+        Assert.Equal([0xFF, 0xD8, 0xFF, 1, 2, 3], await new HttpServerClient(http).GetWallpaperAsync(CancellationToken.None));
+        Assert.Equal("/api/agent/wallpaper", server.Path);
+
+        using var big = Client(new FileServer(new ByteArrayContent(new byte[HttpServerClient.MaxWallpaperBytes + 1])));
+        await Assert.ThrowsAsync<InvalidDataException>(() => new HttpServerClient(big).GetWallpaperAsync(CancellationToken.None));
+        // Without a length up front, the limit holds while reading.
+        using var chunked = Client(new FileServer(new StreamContent(new MemoryStream(new byte[HttpServerClient.MaxWallpaperBytes + 1]))));
+        await Assert.ThrowsAsync<InvalidDataException>(() => new HttpServerClient(chunked).GetWallpaperAsync(CancellationToken.None));
     }
 
     [Fact]

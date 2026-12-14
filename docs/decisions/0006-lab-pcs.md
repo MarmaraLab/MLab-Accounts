@@ -43,6 +43,13 @@ users.
   - Access-control rules allow teachers only, and only for PCs in the room they're in.
 - **Configuration:** Veyon's settings are kept on our server, and our agent applies them with
   `veyon-cli config import`. No PC is configured by hand.
+  - Veyon's own default is logon authentication, where the teacher types a Windows password for
+    each PC. The config must set key-file authentication: `"Authentication": {"Method": "1"}`, as
+    a string. Given the number 1, Veyon left the method empty.
+  - The server's teacher keys are the whole set: the agent deletes the PC's public keys and
+    imports the server's each time they change, so a key the server drops leaves every PC.
+  - Tested on the trial (2026-12-13) with Veyon 4.11.7: the agent applied the config and key, and
+    Master on a Linux desktop showed the laptop and opened a remote view.
 - **Licensing:** Veyon is deployed next to our code and not linked into it, so its GPL-2.0 doesn't
   conflict with our AGPL-3.0.
 - **Condition:** the school Wi-Fi must let teacher PCs reach lab PCs (TCP 11100, and 11400 the
@@ -81,6 +88,7 @@ users.
   3. **Offline unlock** (ADR 0005).
   4. **Wi-Fi lock** (below).
   5. **Veyon configuration** (above).
+  6. **Desktop wallpaper** (below).
 
 ### Profile wipe
 
@@ -190,6 +198,27 @@ users.
   - Physically unplugging a USB Wi-Fi adapter.
   - Phone USB tethering, which shows up as a new network adapter. Block it with device
     installation policy (deny new devices of the Net class). To trial.
+
+### Desktop wallpaper
+
+- **One school wallpaper on every lab PC, which students can't change.**
+- **How it's set:**
+  - The image is a JPEG on the server (`MLAB_PCS_WALLPAPER`, at most 20 MiB). The config carries
+    only its SHA-256.
+  - When the hash changes, the agent downloads the image from the server (Kerberos, like the
+    check-in), checks the hash, and puts it at `C:\ProgramData\MLab\Wallpaper\wallpaper.jpg`.
+    The folder is readable by everyone and writable only by SYSTEM and Administrators.
+  - Without a server image, the agent puts Windows' own default image there, so the path never
+    points at a missing file, which would give a black desktop.
+- **How it's locked:** the lab PC GPO's Desktop Wallpaper policy (user policy through loopback)
+  names that path. The policy also stops students changing it.
+- **When it shows:** from the next sign-in after the download, which is every student's next
+  sign-in, since profiles are wiped.
+- **Not covered:** the offline account (a local account gets no domain policy) and admins, who
+  are excluded from the GPO.
+- **Not possible on Pro:** replacing the first sign-in screens ("Hi", "We're getting things ready")
+  or setting the lock screen image by Group Policy. The first needs patched system files; the
+  second needs Enterprise or Education.
 
 ## Consequences
 

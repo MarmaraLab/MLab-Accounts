@@ -5,7 +5,9 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +37,9 @@ def build(s: Settings, room: Room | None) -> dict[str, Any]:
                    "keepPaths": list(s.wipe_keep_paths)}
     if s.veyon_config:
         cfg["veyon"] = _veyon(s)
+    if s.wallpaper:
+        # Only the hash: the image itself is fetched from /api/agent/wallpaper when it changes.
+        cfg["wallpaper"] = {"sha256": file_sha256(s.wallpaper)}
     cfg["version"] = _fingerprint(cfg)[:16]
     return cfg
 
@@ -61,6 +66,17 @@ def _veyon(s: Settings) -> dict[str, Any]:
     veyon = {"config": Path(s.veyon_config).read_text(encoding="utf-8"), "publicKeys": keys}
     veyon["version"] = _fingerprint(veyon)[:16]
     return veyon
+
+
+def file_sha256(path: str) -> str:
+    st = os.stat(path)
+    return _sha256(path, st.st_mtime_ns, st.st_size)
+
+
+@lru_cache(maxsize=4)
+def _sha256(path: str, mtime_ns: int, size: int) -> str:
+    """Cached by modification time and size, since every check-in builds the config."""
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def _fingerprint(value: Any) -> str:

@@ -32,6 +32,7 @@ public class AgentLoopTests
         public readonly FakeServer Server = new();
         public readonly FakeStore Store = new();
         public readonly FakeShared Shared = new();
+        public readonly FakeWallpaper Wallpaper = new();
         public readonly AgentLoop Loop;
         public bool ShuttingDown;
 
@@ -39,7 +40,7 @@ public class AgentLoopTests
         {
             Store.State.Config = saved;
             Wifi.Account = Account;
-            Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store, Shared),
+            Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store, Shared, Wallpaper),
                 NullLogger.Instance, Time, "0.1.0") { WakeSettle = TimeSpan.Zero, SystemShutdown = () => ShuttingDown };
             Loop.Start();
         }
@@ -534,6 +535,69 @@ public class AgentLoopTests
         Assert.Equal(["k1"], f.Veyon.Applied);
     }
 
+    static readonly byte[] Image = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
+    static readonly string ImageHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Image));
+
+    [Fact]
+    public async Task Puts_windows_default_wallpaper_in_place_when_the_server_sets_none()
+    {
+        var f = new Fakes();
+        await f.Steps(1);
+        Assert.Equal(["default"], f.Wallpaper.Installed); // before any config arrives too
+        await f.Steps(5);
+        Assert.Equal(["default"], f.Wallpaper.Installed);
+        Assert.Equal(0, f.Server.WallpaperFetches);
+    }
+
+    [Fact]
+    public async Task Downloads_the_servers_wallpaper_once_and_checks_its_hash()
+    {
+        var f = new Fakes(Config with { Wallpaper = new WallpaperConfig { Sha256 = ImageHash } });
+        f.Server.WallpaperImage = Image;
+        await f.Steps(10);
+        Assert.Equal([ImageHash], f.Wallpaper.Installed);
+        Assert.Equal(1, f.Server.WallpaperFetches);
+        Assert.Equal(ImageHash, f.Loop.State.AppliedWallpaper);
+        var e = Assert.Single(f.Server.Reports.SelectMany(r => r.Events).Concat(f.Loop.State.PendingEvents), e => e.Kind == "wallpaper");
+        Assert.Equal(ImageHash[..16], e.Data["image"]);
+    }
+
+    [Fact]
+    public async Task A_wallpaper_that_fails_or_doesnt_match_is_retried_later()
+    {
+        var f = new Fakes(Config with { Wallpaper = new WallpaperConfig { Sha256 = ImageHash } });
+        f.Server.WallpaperImage = [0xFF, 0xD8, 0xFF, 9];
+        await f.Steps(12); // 1 minute
+        Assert.Empty(f.Wallpaper.Installed);
+        Assert.Equal(1, f.Server.WallpaperFetches);
+        Assert.Contains(f.Server.Reports.SelectMany(r => r.Events).Concat(f.Loop.State.PendingEvents),
+            e => e.Kind == "error" && e.Data["what"] == "download the wallpaper");
+
+        f.Server.WallpaperFails = true;
+        await f.Steps(60); // past ApplyRetry
+        Assert.Equal(2, f.Server.WallpaperFetches);
+        f.Server.WallpaperFails = false;
+        f.Server.WallpaperImage = Image;
+        await f.Steps(60);
+        Assert.Equal([ImageHash], f.Wallpaper.Installed);
+    }
+
+    [Fact]
+    public async Task A_new_wallpaper_is_fetched_at_once_and_removing_it_restores_the_default()
+    {
+        var f = new Fakes(Config with { Wallpaper = new WallpaperConfig { Sha256 = ImageHash } });
+        f.Server.WallpaperImage = Image;
+        await f.Steps(2);
+        byte[] next = [0xFF, 0xD8, 0xFF, 0xE0, 4, 5, 6];
+        var nextHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(next));
+        f.Server.WallpaperImage = next;
+        f.Loop.State.Config = Config with { Wallpaper = new WallpaperConfig { Sha256 = nextHash } };
+        await f.Steps(2);
+        f.Loop.State.Config = Config;
+        await f.Steps(2);
+        Assert.Equal([ImageHash, nextHash, "default"], f.Wallpaper.Installed);
+    }
+
     // --- Fakes -------------------------------------------------------------------------------
 
     sealed class FakeDc : IDcProbe
@@ -628,6 +692,13 @@ public class AgentLoopTests
         }
     }
 
+    sealed class FakeWallpaper : IWallpaper
+    {
+        public readonly List<string> Installed = [];
+        public void Install(byte[] jpeg) => Installed.Add(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(jpeg)));
+        public void InstallDefault() => Installed.Add("default");
+    }
+
     sealed class FakeVeyon : IVeyon
     {
         public bool Installed { get; set; }
@@ -643,6 +714,16 @@ public class AgentLoopTests
         public int Attempts;
         /// <summary>Set to make check-ins hang until it's completed, like an unreachable server.</summary>
         public TaskCompletionSource<CheckInResponse>? Hang;
+
+        public byte[] WallpaperImage = [];
+        public bool WallpaperFails;
+        public int WallpaperFetches;
+
+        public Task<byte[]> GetWallpaperAsync(CancellationToken ct)
+        {
+            WallpaperFetches++;
+            return WallpaperFails ? Task.FromException<byte[]>(new HttpRequestException("server down")) : Task.FromResult(WallpaperImage);
+        }
 
         public Task<CheckInResponse> CheckInAsync(StatusReport report, CancellationToken ct)
         {

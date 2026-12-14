@@ -127,3 +127,33 @@ def test_prune_events(db: Database) -> None:
     db.record_checkin("LAB1-PC07", PC, T0, "0.1.0", None, None, {}, [Event("old", "LAB1-PC07", "t", "k", {})])
     assert db.prune_events(T0 + timedelta(days=1)) == 1
     assert db.events() == []
+
+
+JPEG = b"\xff\xd8\xff\xe0" + b"synthetic image bytes" * 10
+
+
+def test_wallpaper_hash_in_config_and_file_behind_kerberos(settings, db, auth, tmp_path) -> None:
+    import dataclasses
+    import hashlib
+
+    path = tmp_path / "wallpaper.jpg"
+    path.write_bytes(JPEG)
+    client = TestClient(create_app(dataclasses.replace(settings, wallpaper=str(path)), db, auth, now=lambda: T0))
+
+    config = checkin(client, report()).json()["config"]
+    assert config["wallpaper"] == {"sha256": hashlib.sha256(JPEG).hexdigest()}
+
+    assert client.get("/api/agent/wallpaper").status_code == 401
+    assert client.get("/api/agent/wallpaper", headers={"Authorization": f"Negotiate 25-1409@{REALM}"}).status_code == 403
+    r = client.get("/api/agent/wallpaper", headers={"Authorization": f"Negotiate {PC}"})
+    assert (r.status_code, r.headers["content-type"], r.content) == (200, "image/jpeg", JPEG)
+
+    path.write_bytes(JPEG + b"changed")  # a new file means a new hash, so a new config version
+    os.utime(path, ns=(1, 2))
+    changed = checkin(client, report(configVersion=config["version"])).json()["config"]
+    assert changed["wallpaper"]["sha256"] == hashlib.sha256(JPEG + b"changed").hexdigest()
+
+
+def test_no_wallpaper_set(client: TestClient) -> None:
+    assert "wallpaper" not in checkin(client, report()).json()["config"]
+    assert client.get("/api/agent/wallpaper", headers={"Authorization": f"Negotiate {PC}"}).status_code == 404

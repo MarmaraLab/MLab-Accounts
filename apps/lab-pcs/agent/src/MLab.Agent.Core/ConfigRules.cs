@@ -15,6 +15,8 @@ public static partial class ConfigRules
         if (c.CheckInSeconds is < 10 or > 3600) errors.Add("checkInSeconds must be 10-3600");
         if (c.Offline is { } o) ValidateOffline(o, errors);
         if (c.Wifi is { } w) ValidateWifi(w, errors);
+        if (c.Wallpaper is { } wallpaper && !Sha256Hex().IsMatch(wallpaper.Sha256))
+            errors.Add("wallpaper.sha256 must be 64 lowercase hex digits");
         if (c.Wipe is { } wipe)
         {
             foreach (var k in wipe.Keep)
@@ -27,6 +29,9 @@ public static partial class ConfigRules
 
     [GeneratedRegex(@"^[A-Za-z]:\\(?:[^\\/:*?""<>|\x00-\x1f]+(?:\\[^\\/:*?""<>|\x00-\x1f]+)*\\?)?$")]
     private static partial Regex LocalPath();
+
+    [GeneratedRegex("^[0-9a-f]{64}$")]
+    private static partial Regex Sha256Hex();
 
     static void ValidateOffline(OfflineConfig o, List<string> errors)
     {

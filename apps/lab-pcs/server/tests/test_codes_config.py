@@ -141,3 +141,15 @@ def test_veyon_config_and_keys(settings: Settings, tmp_path) -> None:
 def test_open_network_has_no_key(settings: Settings) -> None:
     cfg = agentconfig.build(replace(settings, wifi=Wifi(ssid="Misafir", security="open")), None)
     assert "key" not in cfg["wifi"]
+
+
+def test_wallpaper_must_be_a_jpeg_file(settings: Settings, tmp_path) -> None:
+    good, png, big = tmp_path / "a.jpg", tmp_path / "b.png", tmp_path / "c.jpg"
+    good.write_bytes(b"\xff\xd8\xff\xe0 synthetic")
+    png.write_bytes(b"\x89PNG\r\n\x1a\n synthetic")
+    with big.open("wb") as f:
+        f.write(b"\xff\xd8\xff")
+        f.truncate(20 * 1024 * 1024 + 1)
+    assert replace(settings, wallpaper=str(good)).problems() == []
+    for path, problem in ((tmp_path / "missing.jpg", "is not a file"), (png, "is not a JPEG"), (big, "larger than 20 MiB")):
+        assert any(problem in p for p in replace(settings, wallpaper=str(path)).problems()), path

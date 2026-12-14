@@ -3,6 +3,9 @@
 POST /api/agent/checkin, authenticated by Kerberos as the PC's computer account. The body is the
 agent's StatusReport; the answer carries the PC's config when its version differs, and any
 queued commands. A PC is less trusted than the server: everything it sends is checked and capped.
+
+GET /api/agent/wallpaper, authenticated the same way, returns the desktop wallpaper whose hash the
+config carries.
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ from typing import Any
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import JSONResponse, PlainTextResponse, Response
+from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
 from mlab_pcs import agentconfig
@@ -85,7 +88,8 @@ def handle_checkin(db: Database, settings: Settings, pc: str, principal: str, re
 
 def create_app(settings: Settings, db: Database, authenticator: Authenticator,
                now: Callable[[], datetime] = utc_now) -> Starlette:
-    async def checkin(request: Request) -> Response:
+    async def authenticate(request: Request) -> tuple[str, str, dict[str, str]] | Response:
+        """(PC name, principal, mutual-auth headers) for a computer of our realm, or the refusal."""
         auth = await run_in_threadpool(authenticator.authenticate, request.headers.get("authorization"))
         if auth.principal is None:
             return Response(status_code=401, headers={"WWW-Authenticate": "Negotiate"})
@@ -95,6 +99,13 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
         if pc is None:
             log.warning("Refused %s: not a computer account of %s", auth.principal, settings.realm)
             return JSONResponse({"error": "only computer accounts of this realm can check in"}, 403, headers=mutual)
+        return pc, auth.principal, mutual
+
+    async def checkin(request: Request) -> Response:
+        who = await authenticate(request)
+        if isinstance(who, Response):
+            return who
+        pc, principal, mutual = who
 
         body = bytearray()
         async for chunk in request.stream():
@@ -108,8 +119,17 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
             return JSONResponse({"error": "bad report"}, 400, headers=mutual)
 
         address = request.client.host if request.client else None
-        result = await run_in_threadpool(handle_checkin, db, settings, pc, auth.principal, report, address, now())
+        result = await run_in_threadpool(handle_checkin, db, settings, pc, principal, report, address, now())
         return JSONResponse(result, headers=mutual)
+
+    async def wallpaper(request: Request) -> Response:
+        who = await authenticate(request)
+        if isinstance(who, Response):
+            return who
+        mutual = who[2]
+        if not settings.wallpaper:
+            return JSONResponse({"error": "no wallpaper is set"}, 404, headers=mutual)
+        return FileResponse(settings.wallpaper, media_type="image/jpeg", headers=mutual)
 
     async def healthz(request: Request) -> Response:
         return PlainTextResponse("ok")
@@ -130,6 +150,7 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
             task.cancel()
 
     return Starlette(routes=[Route("/api/agent/checkin", checkin, methods=["POST"]),
+                             Route("/api/agent/wallpaper", wallpaper, methods=["GET"]),
                              Route("/healthz", healthz, methods=["GET"])],
                      lifespan=lifespan)
 
