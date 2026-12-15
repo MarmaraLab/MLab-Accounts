@@ -109,6 +109,19 @@ def test_choose_installer_inherits_root_fields() -> None:
     assert (i.type, i.detect, i.architecture) == ("exe", "Thing_is1", "x86")
 
 
+def test_choose_installer_merges_root_and_installer_switches() -> None:
+    # Shaped like winget's Autodesk.Fusion manifest: "--quiet" at the root, the all-users switch
+    # on the machine installer only.
+    i = winget.choose_installer({
+        "InstallerType": "exe", "InstallerSwitches": {"Silent": "--quiet", "SilentWithProgress": "--quiet"},
+        "Installers": [
+            {"Architecture": "x64", "Scope": "machine", "InstallerSwitches": {"Custom": "--globalinstall"},
+             "InstallerUrl": "https://e/x", "InstallerSha256": "e" * 64},
+            {"Architecture": "x64", "Scope": "user", "InstallerUrl": "https://e/x", "InstallerSha256": "e" * 64},
+        ]})
+    assert (i.type, i.args) == ("exe", "--quiet --globalinstall")
+
+
 def test_index_lookups(tmp_path: Path) -> None:
     index = winget.Index(make_index(tmp_path / "index.db"))
     assert index.by_id("example.zipper") == winget.Package("Example.Zipper", "Zipper", "2.1")

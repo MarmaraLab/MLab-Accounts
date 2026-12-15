@@ -183,6 +183,8 @@ def choose_installer(manifest: dict[str, Any], same_key: str | None = None) -> I
     skipped: list[str] = []
     for raw in manifest.get("Installers") or []:
         inst = {**root, **raw}
+        # As winget does: an installer's switches override the root's one by one, not as a whole.
+        inst["InstallerSwitches"] = {**(root.get("InstallerSwitches") or {}), **(raw.get("InstallerSwitches") or {})}
         arch, wtype = str(inst.get("Architecture", "")), str(inst.get("InstallerType", "")).lower()
         if arch not in _ARCH_ORDER:
             continue
