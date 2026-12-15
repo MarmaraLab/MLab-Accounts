@@ -1,0 +1,472 @@
+"""The dashboard's API (ADR 0009), under /api/manage/.
+
+Sign-in is HTTP Negotiate with the user's own Kerberos ticket, at /api/manage/login; the user's
+role comes from their AD groups. Then a session cookie (HttpOnly, Secure, SameSite=Strict) holds
+a random ID whose hash is in the database. Requests that change something must also carry
+`X-MLab-Dashboard: 1`, which a form on another site can't send.
+
+Teachers see only the rooms an admin gave them, and the activity log of those rooms for today.
+Every change is recorded with who made it; every read of the activity log is too.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import itertools
+import json
+import logging
+import re
+import secrets
+import threading
+from collections.abc import Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+
+from mlab_pcs import agentconfig, catalog, winget
+from mlab_pcs.auth import Authenticator
+from mlab_pcs.config import ACTIVITY_KINDS, Settings, activity_kinds, valid_room
+from mlab_pcs.db import Database, Pc, WebSession, iso
+from mlab_pcs.staff import ADMIN, TEACHER, Directory, DirectoryError
+
+log = logging.getLogger(__name__)
+
+COOKIE = "mlab_pcs_session"
+SESSION_LIFETIME = timedelta(hours=1)
+WRITE_HEADER = "x-mlab-dashboard"
+MAX_ACTIVITY = 2000
+MAX_JOBS = 50
+
+_USER = re.compile(r"^([^@/$\s]{1,64})@([A-Za-z0-9.-]+)$")
+_ACCOUNT = re.compile(r"^[^\"/\\\[\]:;|=,+*?<>@\s]{1,64}$")
+_PC = re.compile(r"^[A-Za-z0-9-]{1,15}$")
+
+Handler = Callable[[Request, WebSession], Awaitable[Response]]
+
+
+def error(message: str, status: int, headers: dict[str, str] | None = None) -> JSONResponse:
+    return JSONResponse({"error": message}, status, headers=headers)
+
+
+@dataclass
+class Job:
+    """A slow change, such as downloading an installer, that the dashboard follows."""
+    id: str
+    label: str
+    by: str
+    state: str = "queued"        # queued, running, done or failed
+    message: str = ""
+    started: str = ""
+    finished: str = ""
+    lines: list[str] = field(default_factory=list)
+
+    def json(self) -> dict[str, Any]:
+        return {"id": self.id, "label": self.label, "by": self.by, "state": self.state, "message": self.message,
+                "started": self.started, "finished": self.finished, "lines": self.lines[-20:]}
+
+
+class Jobs:
+    """Runs jobs one at a time, so two downloads never race on the catalog."""
+
+    def __init__(self, now: Callable[[], datetime]):
+        self._now = now
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlab-job")
+        self._jobs: dict[str, Job] = {}
+        self._lock = threading.Lock()
+        self._ids = itertools.count(1)
+
+    def start(self, label: str, by: str, work: Callable[[Job], str]) -> Job:
+        job = Job(f"j{next(self._ids)}", label, by)
+        with self._lock:
+            self._jobs[job.id] = job
+            for old in list(self._jobs)[:-MAX_JOBS]:
+                del self._jobs[old]
+        self._pool.submit(self._run, job, work)
+        return job
+
+    def _run(self, job: Job, work: Callable[[Job], str]) -> None:
+        job.state, job.started = "running", iso(self._now())
+        try:
+            job.message, job.state = work(job), "done"
+        except (catalog.CatalogError, winget.WingetError, OSError) as e:
+            job.message, job.state = str(e), "failed"
+        except Exception as e:  # noqa: BLE001 - a job must always end, and say why
+            log.exception("Job %s failed", job.label)
+            job.message, job.state = f"unexpected error: {e}", "failed"
+        job.finished = iso(self._now())
+
+    def all(self) -> list[Job]:
+        with self._lock:
+            return list(reversed(self._jobs.values()))
+
+    def wait(self) -> None:
+        """For tests: waits for every queued job."""
+        self._pool.submit(lambda: None).result()
+
+
+def routes(settings: Settings, db: Database, authenticator: Authenticator, directory: Directory | None,
+           now: Callable[[], datetime]) -> tuple[list[Route], Jobs]:
+    jobs = Jobs(now)
+
+    # --- Sessions --------------------------------------------------------------------------
+
+    def session_of(request: Request) -> WebSession | None:
+        token = request.cookies.get(COOKIE)
+        return db.web_session(_hash(token), now()) if token else None
+
+    def guard(handler: Handler, admin: bool = False, write: bool = False) -> Callable[[Request], Awaitable[Response]]:
+        async def wrapped(request: Request) -> Response:
+            if write and request.headers.get(WRITE_HEADER) != "1":
+                return error(f"changes need the {WRITE_HEADER} header", 403)
+            session = await run_in_threadpool(session_of, request)
+            if session is None:
+                return error("sign in first", 401)
+            if admin and session.role != ADMIN:
+                return error("only admins can do this", 403)
+            response = await handler(request, session)
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        return wrapped
+
+    def me(session: WebSession) -> dict[str, Any]:
+        rooms = [r.name for r, _ in db.rooms()] if session.role == ADMIN else db.teacher_rooms(session.account)
+        return {"account": session.account, "name": session.name, "role": session.role, "rooms": rooms,
+                "activity": activity_state()}
+
+    def activity_state() -> dict[str, Any]:
+        return {"on": list(settings.activity_on(db.activity_parts())), "allowed": list(settings.activity_allowed),
+                "days": settings.activity_days}
+
+    def changed(session: WebSession, action: str, detail: str) -> None:
+        db.log_change(now(), session.account, action, detail)
+
+    async def login(request: Request) -> Response:
+        # A ticket, when the browser sends one, says who is at the keyboard now: it beats the cookie.
+        if "authorization" not in request.headers and (session := await run_in_threadpool(session_of, request)):
+            return JSONResponse(await run_in_threadpool(me, session), headers={"Cache-Control": "no-store"})
+        if directory is None:
+            return error("the dashboard isn't set up: name MLAB_PCS_ADMINS or MLAB_PCS_TEACHERS", 503)
+        auth = await run_in_threadpool(authenticator.authenticate, request.headers.get("authorization"))
+        if auth.principal is None:
+            return error("sign in to Windows with your school account, on a school PC", 401,
+                         {"WWW-Authenticate": "Negotiate"})
+        mutual = {"WWW-Authenticate": f"Negotiate {auth.response_token}"} if auth.response_token else {}
+        m = _USER.match(auth.principal)
+        if not m or m.group(2).upper() != settings.realm.upper():
+            log.warning("Dashboard sign-in refused for %s: not a user of %s", auth.principal, settings.realm)
+            return error("only users of the school's domain can sign in", 403, mutual)
+        try:
+            person = await run_in_threadpool(directory.lookup, m.group(1))
+        except DirectoryError as e:
+            log.error("Dashboard sign-in for %s: %s", m.group(1), e)
+            return error("can't check your groups right now; try again in a minute", 503, mutual)
+        if person is None or person.role is None:
+            log.info("Dashboard sign-in refused for %s: not a teacher or admin", m.group(1))
+            return error("the dashboard is for teachers and admins", 403, mutual)
+
+        if old := request.cookies.get(COOKIE):
+            await run_in_threadpool(db.end_web_session, _hash(old))
+        token = secrets.token_urlsafe(32)
+        start = now()
+        await run_in_threadpool(db.add_web_session, _hash(token), person.account, person.name, person.role, start,
+                                start + SESSION_LIFETIME)
+        session = WebSession(person.account, person.name, person.role, iso(start + SESSION_LIFETIME))
+        log.info("Dashboard sign-in: %s (%s)", person.account, person.role)
+        response = JSONResponse(await run_in_threadpool(me, session), headers={**mutual, "Cache-Control": "no-store"})
+        response.set_cookie(COOKIE, token, max_age=int(SESSION_LIFETIME.total_seconds()), path="/", secure=True,
+                            httponly=True, samesite="strict")
+        return response
+
+    async def logout(request: Request) -> Response:
+        if token := request.cookies.get(COOKIE):
+            await run_in_threadpool(db.end_web_session, _hash(token))
+        response = JSONResponse({"ok": True})
+        response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="strict")
+        return response
+
+    async def whoami(request: Request, session: WebSession) -> Response:
+        return JSONResponse(await run_in_threadpool(me, session))
+
+    # --- PCs and rooms ---------------------------------------------------------------------
+
+    def visible_pcs(session: WebSession) -> list[Pc]:
+        pcs = db.pcs()
+        if session.role == ADMIN:
+            return pcs
+        rooms = set(db.teacher_rooms(session.account))
+        return [pc for pc in pcs if pc.room in rooms]
+
+    def may_see(session: WebSession, pc: str) -> Pc | None:
+        return next((p for p in visible_pcs(session) if p.name == pc), None)
+
+    async def list_pcs(request: Request, session: WebSession) -> Response:
+        pcs = await run_in_threadpool(visible_pcs, session)
+        t = now()
+        return JSONResponse({"pcs": [_pc_json(pc, settings, t) for pc in pcs], "checkInSeconds": settings.checkin_seconds})
+
+    async def update_pc(request: Request, session: WebSession) -> Response:
+        name = request.path_params["pc"].upper()
+        body = await _body(request)
+        if body is None or not _PC.match(name):
+            return error("bad request", 400)
+        if await run_in_threadpool(db.pc, name) is None:
+            return error(f"unknown PC {name}", 404)
+        done = []
+        if "room" in body:
+            room = body["room"]
+            if room is not None and (not isinstance(room, str) or not valid_room(room) or db.room(room) is None):
+                return error("no such room", 400)
+            await run_in_threadpool(db.assign, name, room)
+            done.append(f"room {room or 'none'}")
+        if "role" in body:
+            if body["role"] not in (agentconfig.TEACHER, "lab"):
+                return error("role must be lab or teacher", 400)
+            await run_in_threadpool(db.set_role, name, body["role"])
+            done.append(f"role {body['role']}")
+        if done:
+            await run_in_threadpool(changed, session, "PC changed", f"{name}: {', '.join(done)}")
+        return JSONResponse(_pc_json(await run_in_threadpool(db.pc, name), settings, now()))
+
+    async def pc_apps(request: Request, session: WebSession) -> Response:
+        name = request.path_params["pc"].upper()
+        if await run_in_threadpool(may_see, session, name) is None:
+            return error(f"unknown PC {name}", 404)
+        try:
+            found = await run_in_threadpool(catalog.matches, db, settings, name)
+        except winget.WingetError as e:
+            return error(f"winget's index isn't available: {e}", 503)
+        return JSONResponse({"apps": [{
+            "key": m.entry.key, "name": m.entry.name, "version": m.entry.version, "publisher": m.entry.publisher,
+            "packages": [{"id": p.id, "name": p.name, "latest": p.latest_version, "inCatalog": p.id in m.in_catalog}
+                         for p in m.packages]} for m in found]})
+
+    async def pc_events(request: Request, session: WebSession) -> Response:
+        name = request.path_params["pc"].upper()
+        if not _PC.match(name):
+            return error("bad PC name", 400)
+        events = await run_in_threadpool(db.events, name, 100)
+        return JSONResponse({"events": [{"id": e.id, "at": e.at, "kind": e.kind, "data": e.data} for e in events]})
+
+    async def list_rooms(request: Request, session: WebSession) -> Response:
+        def collect() -> list[dict[str, Any]]:
+            teachers = db.room_teachers()
+            mine = None if session.role == ADMIN else set(db.teacher_rooms(session.account))
+            return [{"name": room.name, "pcs": count, "teachers": teachers.get(room.name, [])}
+                    for room, count in db.rooms() if mine is None or room.name in mine]
+        return JSONResponse({"rooms": await run_in_threadpool(collect)})
+
+    async def set_teachers(request: Request, session: WebSession) -> Response:
+        room = request.path_params["room"]
+        body = await _body(request)
+        accounts = body.get("teachers") if body else None
+        if not isinstance(accounts, list) or len(accounts) > 200 or \
+                not all(isinstance(a, str) and _ACCOUNT.match(a) for a in accounts):
+            return error("teachers must be a list of account names", 400)
+        if not valid_room(room) or await run_in_threadpool(db.room, room) is None:
+            return error(f"no room {room}", 404)
+        accounts = sorted({a.casefold(): a for a in accounts}.values(), key=str.casefold)
+        await run_in_threadpool(db.set_room_teachers, room, accounts)
+        await run_in_threadpool(changed, session, "room's teachers set", f"{room}: {', '.join(accounts) or 'none'}")
+        return JSONResponse({"name": room, "teachers": accounts})
+
+    async def list_staff(request: Request, session: WebSession) -> Response:
+        if directory is None:
+            return JSONResponse({"staff": []})
+        try:
+            people = await run_in_threadpool(directory.staff)
+        except DirectoryError as e:
+            return error(str(e), 503)
+        return JSONResponse({"staff": [{"account": p.account, "name": p.name, "role": p.role} for p in people]})
+
+    # --- Apps --------------------------------------------------------------------------------
+
+    async def list_apps(request: Request, session: WebSession) -> Response:
+        entries = await run_in_threadpool(catalog.entries, db)
+        return JSONResponse({
+            "apps": [{"id": e.app.id, "name": e.app.name, "version": e.app.version, "type": e.app.type,
+                      "addedAt": e.app.added_at, "sourceUrl": e.app.source_url, "onPcs": e.on_pcs, "ofPcs": e.of_pcs}
+                     for e in entries],
+            "jobs": [j.json() for j in jobs.all()] if session.role == ADMIN else []})
+
+    async def search_apps(request: Request, session: WebSession) -> Response:
+        text = request.query_params.get("q", "").strip()
+        if not 2 <= len(text) <= 100:
+            return error("search for 2-100 characters", 400)
+        try:
+            found = await run_in_threadpool(catalog.search, settings, text, 30)
+            have = {a.id.lower() for a in await run_in_threadpool(db.apps)}
+        except winget.WingetError as e:
+            return error(f"winget's index isn't available: {e}", 503)
+        return JSONResponse({"packages": [{"id": p.id, "name": p.name, "latest": p.latest_version,
+                                           "inCatalog": p.id.lower() in have} for p in found]})
+
+    async def add_app(request: Request, session: WebSession) -> Response:
+        body = await _body(request) or {}
+        target, from_pc, version = body.get("id") or body.get("key"), body.get("pc"), body.get("version")
+        if not isinstance(target, str) or not target or len(target) > 300 \
+                or not (from_pc is None or (isinstance(from_pc, str) and _PC.match(from_pc))) \
+                or not (version is None or (isinstance(version, str) and 0 < len(version) <= 64)):
+            return error("give a winget id, or a PC and the key of one of its apps", 400)
+        pc = from_pc.upper() if from_pc else None
+        if pc and await run_in_threadpool(db.pc, pc) is None:
+            return error(f"unknown PC {pc}", 404)
+
+        def work(job: Job) -> str:
+            chosen = catalog.pick(db, settings, target, pc, version)
+            job.label = f"Add {chosen.package.name} {chosen.version}"
+            app = catalog.add(db, settings, chosen, job.lines.append)
+            changed(session, "app added", f"{app.id} {app.version}")
+            return f"Added {app.name} {app.version}. Lab PCs install it at their next check-in."
+
+        job = jobs.start(f"Add {target}" + (f" from {pc}" if pc else ""), session.account, work)
+        return JSONResponse(job.json(), 202)
+
+    async def remove_app(request: Request, session: WebSession) -> Response:
+        app_id = request.path_params["app"]
+        app = await run_in_threadpool(catalog.remove, db, settings, app_id)
+        if app is None:
+            return error(f"{app_id} isn't in the catalog", 404)
+        await run_in_threadpool(changed, session, "app removed", app.id)
+        return JSONResponse({"removed": app.id})
+
+    async def refresh_index(request: Request, session: WebSession) -> Response:
+        def work(job: Job) -> str:
+            winget.refresh_index(settings.apps_dir)
+            return "winget's catalog is up to date."
+        return JSONResponse(jobs.start("Refresh winget's catalog", session.account, work).json(), 202)
+
+    async def list_jobs(request: Request, session: WebSession) -> Response:
+        return JSONResponse({"jobs": [j.json() for j in jobs.all()]})
+
+    # --- Activity log ------------------------------------------------------------------------
+
+    async def read_activity(request: Request, session: WebSession) -> Response:
+        q = request.query_params
+        try:
+            since, until = _time(q.get("since")), _time(q.get("until"))
+            limit = min(int(q.get("limit", "500")), MAX_ACTIVITY)
+        except ValueError:
+            return error("since and until are ISO times; limit is a number", 400)
+        parts = q.getlist("kind")
+        if any(part not in ACTIVITY_KINDS for part in parts) or limit < 1:
+            return error("kind is sessions, apps or web", 400)
+        user, pc = (q.get("user") or "").strip() or None, (q.get("pc") or "").strip().upper() or None
+        if (user and not _ACCOUNT.match(user.split("\\")[-1])) or (pc and not _PC.match(pc)):
+            return error("bad user or PC", 400)
+
+        def collect() -> dict[str, Any]:
+            t = now()
+            scope, start = None, since
+            if session.role != ADMIN:
+                # Teachers: their rooms, today (in the server's time zone).
+                scope = [p.name for p in visible_pcs(session)]
+                midnight = t.astimezone().replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+                start = max(since, midnight) if since else midnight
+            entries = db.activity(user, pc, start, until, activity_kinds(parts) if parts else None, limit, scope)
+            query = " ".join(f"{k}={v}" for k, v in (("user", user), ("pc", pc), ("since", start and iso(start)),
+                                                     ("until", until and iso(until)), ("kind", ",".join(parts)),
+                                                     ("limit", limit)) if v)
+            db.log_activity_lookup(t, f"{session.account} (dashboard)", query, len(entries))
+            return {"entries": [{"id": a.id, "pc": a.pc, "user": a.account, "at": a.at, "kind": a.kind, "name": a.name,
+                                 "detail": a.detail} for a in entries],
+                    "limited": scope is not None, "since": start and iso(start), **activity_state()}
+        return JSONResponse(await run_in_threadpool(collect))
+
+    async def activity_lookups(request: Request, session: WebSession) -> Response:
+        lookups = await run_in_threadpool(db.activity_lookups, 500)
+        return JSONResponse({"lookups": [{"at": x.at, "by": x.by, "query": x.query, "rows": x.rows}
+                                         for x in reversed(lookups)]})
+
+    async def switch_activity(request: Request, session: WebSession) -> Response:
+        body = await _body(request)
+        parts = body.get("on") if body else None
+        if not isinstance(parts, list) or any(p not in ACTIVITY_KINDS for p in parts):
+            return error("on is a list of: sessions, apps, web", 400)
+        if blocked := [p for p in parts if p not in settings.activity_allowed]:
+            return error(f"the server doesn't allow {', '.join(blocked)} (MLAB_PCS_ACTIVITY_ALLOWED)", 403)
+        wanted = tuple(p for p in ACTIVITY_KINDS if p in parts)
+
+        def apply() -> dict[str, Any]:
+            t = now()
+            before = settings.activity_on(db.activity_parts())
+            db.set_activity_parts(wanted)
+            if wanted != before:
+                changed(session, "activity log switched", ", ".join(wanted) or "off")
+            # Off means gone: what a part that's now off recorded goes at once.
+            removed = db.prune_activity(t - timedelta(days=settings.activity_days), activity_kinds(wanted), t)
+            return {**activity_state(), "deleted": removed}
+        return JSONResponse(await run_in_threadpool(apply))
+
+    async def list_changes(request: Request, session: WebSession) -> Response:
+        changes = await run_in_threadpool(db.changes, 500)
+        return JSONResponse({"changes": [{"at": c.at, "by": c.by, "action": c.action, "detail": c.detail}
+                                         for c in changes]})
+
+    p = "/api/manage"
+    return [
+        Route(f"{p}/login", login, methods=["GET"]),
+        Route(f"{p}/logout", logout, methods=["POST"]),
+        Route(f"{p}/me", guard(whoami), methods=["GET"]),
+        Route(f"{p}/pcs", guard(list_pcs), methods=["GET"]),
+        Route(f"{p}/pcs/{{pc}}", guard(update_pc, admin=True, write=True), methods=["PATCH"]),
+        Route(f"{p}/pcs/{{pc}}/apps", guard(pc_apps), methods=["GET"]),
+        Route(f"{p}/pcs/{{pc}}/events", guard(pc_events, admin=True), methods=["GET"]),
+        Route(f"{p}/rooms", guard(list_rooms), methods=["GET"]),
+        Route(f"{p}/rooms/{{room}}/teachers", guard(set_teachers, admin=True, write=True), methods=["PUT"]),
+        Route(f"{p}/staff", guard(list_staff, admin=True), methods=["GET"]),
+        Route(f"{p}/apps", guard(list_apps), methods=["GET"]),
+        Route(f"{p}/apps", guard(add_app, admin=True, write=True), methods=["POST"]),
+        Route(f"{p}/apps/search", guard(search_apps), methods=["GET"]),
+        Route(f"{p}/apps/refresh", guard(refresh_index, admin=True, write=True), methods=["POST"]),
+        Route(f"{p}/apps/{{app:path}}", guard(remove_app, admin=True, write=True), methods=["DELETE"]),
+        Route(f"{p}/jobs", guard(list_jobs, admin=True), methods=["GET"]),
+        Route(f"{p}/activity", guard(read_activity), methods=["GET"]),
+        Route(f"{p}/activity/lookups", guard(activity_lookups, admin=True), methods=["GET"]),
+        Route(f"{p}/activity/switch", guard(switch_activity, admin=True, write=True), methods=["PUT"]),
+        Route(f"{p}/changes", guard(list_changes, admin=True), methods=["GET"]),
+    ], jobs
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+async def _body(request: Request) -> dict[str, Any] | None:
+    raw = await request.body()
+    if len(raw) > 64 * 1024:
+        return None
+    try:
+        body = json.loads(raw or b"{}")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return body if isinstance(body, dict) else None
+
+
+def _time(text: str | None) -> datetime | None:
+    if not text:
+        return None
+    t = datetime.fromisoformat(text.strip().replace("Z", "+00:00"))
+    return (t if t.tzinfo else t.astimezone()).astimezone(timezone.utc)
+
+
+def _pc_json(pc: Pc, settings: Settings, now: datetime) -> dict[str, Any]:
+    status = pc.status or {}
+    online = None
+    if pc.last_seen:
+        seen = datetime.strptime(pc.last_seen, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        online = (now - seen).total_seconds() <= 3 * settings.checkin_seconds + 15
+    return {
+        "name": pc.name, "room": pc.room, "role": pc.role, "lastSeen": pc.last_seen, "online": online,
+        "agentVersion": pc.agent_version, "address": pc.address,
+        "users": [s.get("user") for s in status.get("sessions", []) if s.get("user")],
+        "wifi": [{"ssid": w.get("ssid"), "connected": bool(w.get("connected")), "radioOn": w.get("radioOn") is not False,
+                  "hardwareRadioOn": w.get("hardwareRadioOn") is not False} for w in status.get("wifi", [])],
+        "wifiLocked": bool(status.get("wifiLocked")), "offlineMode": bool(status.get("offlineMode")),
+        "maintenanceUntil": status.get("maintenanceUntil"),
+    }

@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -92,7 +92,7 @@ CREATE TABLE pc_app (                        -- each PC's installed-programs lis
 ALTER TABLE pc ADD COLUMN role TEXT NOT NULL DEFAULT 'lab' CHECK (role IN ('lab', 'teacher'));
 """,
     3: """
-CREATE TABLE activity (                       -- the activity log (ADR 0008), off unless MLAB_PCS_ACTIVITY
+CREATE TABLE activity (                       -- the activity log (ADR 0008), off unless switched on
     id          TEXT PRIMARY KEY,             -- the agent's id, so a resent entry is stored once
     pc          TEXT NOT NULL,
     account     TEXT NOT NULL,                -- DOMAIN\\name, as Windows reports it
@@ -111,6 +111,34 @@ CREATE TABLE activity_lookup (                -- who looked at the activity log,
     by     TEXT NOT NULL,
     query  TEXT NOT NULL,
     rows   INTEGER NOT NULL
+);
+""",
+    4: """
+CREATE TABLE setting (                        -- what the dashboard changes (ADR 0009): the activity log's switch
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE room_teacher (                   -- which teachers see which rooms in the dashboard
+    room    TEXT NOT NULL REFERENCES room (name) ON DELETE CASCADE,
+    account TEXT NOT NULL COLLATE NOCASE,     -- the AD account name, without the domain
+    PRIMARY KEY (room, account)
+);
+
+CREATE TABLE web_session (                    -- dashboard sign-ins: the cookie holds the ID, this table its hash
+    id_hash    TEXT PRIMARY KEY,
+    account    TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    role       TEXT NOT NULL CHECK (role IN ('admin', 'teacher')),
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+
+CREATE TABLE change (                         -- every change made from the dashboard or the command line
+    at     TEXT NOT NULL,
+    by     TEXT NOT NULL,
+    action TEXT NOT NULL,
+    detail TEXT NOT NULL
 );
 """,
 }
@@ -195,7 +223,23 @@ class ActivityLookup:
     rows: int
 
 
-# Lookups of the activity log are kept for a year, as the record of who looked at what.
+@dataclass(frozen=True)
+class WebSession:
+    account: str
+    name: str
+    role: str                                # admin or teacher
+    expires_at: str
+
+
+@dataclass(frozen=True)
+class Change:
+    at: str
+    by: str
+    action: str
+    detail: str
+
+
+# Lookups of the activity log, and the record of changes, are kept for a year.
 LOOKUP_DAYS = 365
 
 
@@ -214,12 +258,26 @@ class Database:
             version = int(row[0]) if row else None
             if version is None or version > SCHEMA_VERSION:
                 raise RuntimeError(f"{path}: unexpected schema version {version}")
-            while version < SCHEMA_VERSION:
-                for statement in _MIGRATIONS[version].split(";"):
-                    if statement.strip():
-                        conn.execute(statement)
-                version += 1
-                conn.execute("UPDATE meta SET value = ? WHERE key = 'schema_version'", (str(version),))
+        while version < SCHEMA_VERSION:
+            # One transaction per migration, with its version bump: Python's sqlite3 runs CREATE
+            # TABLE outside its implicit transactions, so a failed migration would leave half its
+            # tables behind and fail again at every start.
+            conn = sqlite3.connect(path, timeout=10, isolation_level=None)
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                if int(conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0]) == version:
+                    for statement in _MIGRATIONS[version].split(";"):
+                        if statement.strip():
+                            conn.execute(statement)
+                    conn.execute("UPDATE meta SET value = ? WHERE key = 'schema_version'", (str(version + 1),))
+                conn.execute("COMMIT")
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
+            finally:
+                conn.close()
+            version += 1
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -349,8 +407,10 @@ class Database:
     # --- Activity log (ADR 0008) -------------------------------------------------------------
 
     def activity(self, account: str | None = None, pc: str | None = None, since: datetime | None = None,
-                 until: datetime | None = None, kinds: set[str] | None = None, limit: int = 500) -> list[Activity]:
-        """The newest `limit` entries that match, oldest first. `account` matches DOMAIN\\name or name."""
+                 until: datetime | None = None, kinds: set[str] | None = None, limit: int = 500,
+                 pcs: list[str] | None = None) -> list[Activity]:
+        """The newest `limit` entries that match, oldest first. `account` matches DOMAIN\\name or name;
+        `pcs`, when given, limits them to those PCs."""
         where, params = [], []
         if account:
             where.append("(lower(account) = lower(?) OR lower(account) LIKE '%\\' || lower(?))")
@@ -358,6 +418,9 @@ class Database:
         if pc:
             where.append("pc = ?")
             params.append(pc)
+        if pcs is not None:
+            where.append(f"pc IN ({', '.join('?' * len(pcs))})" if pcs else "0")
+            params += pcs
         if since:
             where.append("at >= ?")
             params.append(iso(since))
@@ -392,7 +455,68 @@ class Database:
             removed = conn.execute(f"DELETE FROM activity WHERE received_at < ? OR kind NOT IN ({kept})",
                                    (iso(before), *sorted(kinds))).rowcount
             conn.execute("DELETE FROM activity_lookup WHERE at < ?", (iso(now - timedelta(days=LOOKUP_DAYS)),))
+            conn.execute("DELETE FROM change WHERE at < ?", (iso(now - timedelta(days=LOOKUP_DAYS)),))
+            conn.execute("DELETE FROM web_session WHERE expires_at < ?", (iso(now),))
         return removed
+
+    # --- Dashboard (ADR 0009) ------------------------------------------------------------
+
+    def activity_parts(self) -> tuple[str, ...]:
+        """The activity log's parts switched on, before MLAB_PCS_ACTIVITY_ALLOWED limits them."""
+        with self.connect() as conn:
+            row = conn.execute("SELECT value FROM setting WHERE key = 'activity'").fetchone()
+        return tuple(part for part in (row[0] if row else "").split(",") if part)
+
+    def set_activity_parts(self, parts: tuple[str, ...]) -> None:
+        with self.connect() as conn:
+            conn.execute("INSERT INTO setting (key, value) VALUES ('activity', ?) "
+                         "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (",".join(parts),))
+
+    def room_teachers(self) -> dict[str, list[str]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT room, account FROM room_teacher ORDER BY room, account").fetchall()
+        teachers: dict[str, list[str]] = {}
+        for room, account in rows:
+            teachers.setdefault(room, []).append(account)
+        return teachers
+
+    def set_room_teachers(self, room: str, accounts: list[str]) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM room_teacher WHERE room = ?", (room,))
+            conn.executemany("INSERT OR IGNORE INTO room_teacher (room, account) VALUES (?, ?)",
+                             [(room, account) for account in accounts])
+
+    def teacher_rooms(self, account: str) -> list[str]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT room FROM room_teacher WHERE account = ? ORDER BY room", (account,)).fetchall()
+        return [row[0] for row in rows]
+
+    def add_web_session(self, id_hash: str, account: str, name: str, role: str, now: datetime,
+                        expires: datetime) -> None:
+        with self.connect() as conn:
+            conn.execute("INSERT INTO web_session VALUES (?, ?, ?, ?, ?, ?)",
+                         (id_hash, account, name, role, iso(now), iso(expires)))
+
+    def web_session(self, id_hash: str, now: datetime) -> WebSession | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT account, name, role, expires_at FROM web_session "
+                               "WHERE id_hash = ? AND expires_at > ?", (id_hash, iso(now))).fetchone()
+        return WebSession(*row) if row else None
+
+    def end_web_session(self, id_hash: str) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM web_session WHERE id_hash = ?", (id_hash,))
+
+    def log_change(self, at: datetime, by: str, action: str, detail: str) -> None:
+        with self.connect() as conn:
+            conn.execute("INSERT INTO change (at, by, action, detail) VALUES (?, ?, ?, ?)", (iso(at), by, action, detail))
+
+    def changes(self, limit: int = 200) -> list[Change]:
+        """The newest changes, newest first."""
+        with self.connect() as conn:
+            rows = conn.execute("SELECT at, by, action, detail FROM change ORDER BY rowid DESC LIMIT ?",
+                                (limit,)).fetchall()
+        return [Change(*row) for row in rows]
 
     def prune_events(self, before: datetime) -> int:
         with self.connect() as conn:

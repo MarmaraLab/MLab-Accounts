@@ -105,6 +105,14 @@ ACTIVITY_KINDS = {
 }
 
 
+def activity_kinds(parts: tuple[str, ...] | list[str]) -> set[str]:
+    """The entries kept for these parts of the activity log."""
+    return {kind for part in parts if part in ACTIVITY_KINDS for kind in ACTIVITY_KINDS[part]}
+
+
+_GROUP = re.compile(r'^[^"/\\\[\]:;|=,+*?<>@]{1,64}$')
+
+
 @dataclass(frozen=True)
 class Settings:
     db_path: Path = Path("data/pcs.sqlite3")
@@ -128,8 +136,17 @@ class Settings:
     apps_dir: Path = Path("data/apps")
     issuer: str = "MLab"
     event_days: int = 90
-    activity: tuple[str, ...] = ()           # the activity log's parts that are on: none by default
+    # The activity log's parts the dashboard may turn on (ADR 0009). Which are on is in the database.
+    activity_allowed: tuple[str, ...] = tuple(ACTIVITY_KINDS)
     activity_days: int = 14
+    # The dashboard (ADR 0009): who may sign in, and how the server reads their groups.
+    admin_groups: tuple[str, ...] = ()
+    teacher_groups: tuple[str, ...] = ()
+    service_account: str = "mlab-pcs-svc"
+    ldap_url: str = ""
+    ldap_ca_file: str = ""
+    ldap_tls_name: str = ""
+    dashboard_dir: str = ""
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -176,13 +193,28 @@ class Settings:
             apps_dir=Path(e("MLAB_PCS_APPS_DIR", "data/apps").strip() or "data/apps"),
             issuer=e("MLAB_PCS_ISSUER", "MLab").strip() or "MLab",
             event_days=_int("MLAB_PCS_EVENT_DAYS", 90),
-            activity=tuple(dict.fromkeys(part.lower() for part in _list("MLAB_PCS_ACTIVITY"))),
+            activity_allowed=_parts("MLAB_PCS_ACTIVITY_ALLOWED"),
             activity_days=_int("MLAB_PCS_ACTIVITY_DAYS", 14),
+            admin_groups=_list("MLAB_PCS_ADMINS"),
+            teacher_groups=_list("MLAB_PCS_TEACHERS"),
+            service_account=e("MLAB_PCS_SERVICE_ACCOUNT", "mlab-pcs-svc").strip(),
+            ldap_url=e("MLAB_PCS_LDAP_URL", "").strip(),
+            ldap_ca_file=e("MLAB_PCS_LDAP_CA_FILE", "").strip(),
+            ldap_tls_name=e("MLAB_PCS_LDAP_TLS_NAME", "").strip(),
+            dashboard_dir=e("MLAB_PCS_DASHBOARD", "").strip(),
         )
 
-    def activity_kinds(self) -> set[str]:
-        """The activity entries kept: those of the parts that are on."""
-        return {kind for part in self.activity if part in ACTIVITY_KINDS for kind in ACTIVITY_KINDS[part]}
+    def activity_on(self, stored: tuple[str, ...]) -> tuple[str, ...]:
+        """The activity log's parts that are on: those switched on, if MLAB_PCS_ACTIVITY_ALLOWED allows them."""
+        return tuple(part for part in ACTIVITY_KINDS if part in stored and part in self.activity_allowed)
+
+    @property
+    def dashboard_on(self) -> bool:
+        """Whether anyone can sign in to the dashboard: some group is named."""
+        return bool(self.admin_groups or self.teacher_groups)
+
+    def base_dn(self) -> str:
+        return ",".join(f"DC={label}" for label in self.realm.lower().split("."))
 
     def problems(self) -> list[str]:
         """Everything an agent would reject, plus settings the server itself can't use."""
@@ -233,8 +265,9 @@ class Settings:
             errors.append(f"MLAB_PCS_WALLPAPER {problem}")
         if self.event_days < 1:
             errors.append("MLAB_PCS_EVENT_DAYS must be at least 1")
-        if unknown := [part for part in self.activity if part not in ACTIVITY_KINDS]:
-            errors.append(f"MLAB_PCS_ACTIVITY: unknown {', '.join(unknown)} (use {', '.join(ACTIVITY_KINDS)})")
+        if unknown := [part for part in self.activity_allowed if part not in ACTIVITY_KINDS]:
+            errors.append(f"MLAB_PCS_ACTIVITY_ALLOWED: unknown {', '.join(unknown)} "
+                          f"(use {', '.join(ACTIVITY_KINDS)}, or none)")
         if not 1 <= self.activity_days <= 90:
             errors.append("MLAB_PCS_ACTIVITY_DAYS must be 1-90")
         return errors
@@ -255,6 +288,32 @@ class Settings:
                             ("MLAB_PCS_TLS_KEY", self.tls_key)):
             if not Path(value).is_file():
                 raise ConfigError(f"{name}: no such file: {value}")
+        if errors := self.dashboard_problems():
+            raise ConfigError("; ".join(errors) + " (see apps/lab-pcs/server/.env.example)")
+
+    def dashboard_problems(self) -> list[str]:
+        errors: list[str] = []
+        if any(not _GROUP.match(g) for g in (*self.admin_groups, *self.teacher_groups)):
+            errors.append("MLAB_PCS_ADMINS and MLAB_PCS_TEACHERS hold AD group names, separated by commas")
+        if self.dashboard_on:
+            if not self.ldap_url.startswith("ldaps://"):
+                errors.append("MLAB_PCS_LDAP_URL must be an ldaps:// address of a domain controller")
+            if not _ACCOUNT.match(self.service_account):
+                errors.append("MLAB_PCS_SERVICE_ACCOUNT must be the server's AD account name")
+            if self.ldap_ca_file and not Path(self.ldap_ca_file).is_file():
+                errors.append(f"MLAB_PCS_LDAP_CA_FILE: no such file: {self.ldap_ca_file}")
+        if self.dashboard_dir and not (Path(self.dashboard_dir) / "index.html").is_file():
+            errors.append(f"MLAB_PCS_DASHBOARD has no index.html (build it: cd apps/lab-pcs/dashboard && "
+                          f"npm ci && npm run build): {self.dashboard_dir}")
+        return errors
+
+
+def _parts(name: str) -> tuple[str, ...]:
+    """A list of activity log parts: all of them when unset, none for `none`."""
+    if name not in os.environ:
+        return tuple(ACTIVITY_KINDS)
+    parts = [part.lower() for part in _list(name)]
+    return () if parts in ([], ["none"]) else tuple(dict.fromkeys(parts))
 
 
 def _int(name: str, default: int) -> int:

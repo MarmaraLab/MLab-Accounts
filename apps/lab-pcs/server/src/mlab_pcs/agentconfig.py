@@ -37,9 +37,10 @@ _KEY_NAME = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
 
 def build(s: Settings, room: Room | None, apps: list[App] | None = None, role: str = "lab",
-          rooms: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+          rooms: list[dict[str, Any]] | None = None, activity_parts: tuple[str, ...] = ()) -> dict[str, Any]:
     """The config for a PC in `room`. Lab PCs in no room get everything except the offline unlock.
-    `rooms` is the Veyon room list (see veyon_rooms), sent to teacher PCs only."""
+    `rooms` is the Veyon room list (see veyon_rooms), sent to teacher PCs only. `activity_parts` are
+    the activity log's parts that are on (Settings.activity_on), never sent to teacher PCs."""
     teacher = role == TEACHER
     cfg: dict[str, Any] = {"checkInSeconds": s.checkin_seconds}
     if room is not None and not teacher:
@@ -59,8 +60,8 @@ def build(s: Settings, room: Room | None, apps: list[App] | None = None, role: s
                    "shared": s.wipe_shared and not teacher, "keepPaths": list(s.wipe_keep_paths)}
     if s.veyon_config:
         cfg["veyon"] = _veyon(s, teacher)
-    if s.activity and not teacher:
-        activity: dict[str, Any] = {part: part in s.activity for part in ("sessions", "apps", "web")}
+    if activity_parts and not teacher:
+        activity: dict[str, Any] = {part: part in activity_parts for part in ("sessions", "apps", "web")}
         if activity["web"]:
             activity["ignoreSites"] = sorted({*ACTIVITY_IGNORE_SITES, *([s.realm.lower()] if s.realm else [])})
         cfg["activity"] = activity

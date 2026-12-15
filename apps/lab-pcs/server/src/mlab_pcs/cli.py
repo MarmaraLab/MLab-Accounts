@@ -9,9 +9,9 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from mlab_pcs import agentconfig, codes, winget
-from mlab_pcs.config import ACTIVITY_KINDS, ConfigError, Settings, load_env_file, valid_room
-from mlab_pcs.db import App, Database, InstalledApp, Pc, iso, utc_now
+from mlab_pcs import agentconfig, catalog, codes, winget
+from mlab_pcs.config import ACTIVITY_KINDS, ConfigError, Settings, activity_kinds, load_env_file, valid_room
+from mlab_pcs.db import Database, Pc, utc_now
 
 _PC_NAME = re.compile(r"^[A-Za-z0-9-]{1,15}$")
 
@@ -79,7 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
         "activity", help="the activity log (ADR 0008): sign-ins, apps opened, sites visited",
         description="Shows the activity log, newest last, in the server's local time. Each look is itself "
                     "logged, with who looked and for what: see --lookups. Recorded only for the parts "
-                    "MLAB_PCS_ACTIVITY turns on, and only on lab PCs.")
+                    "switched on (from the dashboard, or --set), and only on lab PCs.")
     activity.add_argument("--user", help="a student's username, or DOMAIN\\name")
     activity.add_argument("--pc")
     activity.add_argument("--since", help="how far back: 90m, 2h, 3d, or a date or time (2026-12-15, 2026-12-15T10:00)")
@@ -88,6 +88,11 @@ def build_parser() -> argparse.ArgumentParser:
                           help="only this part (repeatable): sessions, apps or web")
     activity.add_argument("--limit", type=int, default=500)
     activity.add_argument("--lookups", action="store_true", help="show who looked at the log, and for what")
+    activity.add_argument("--set", metavar="PARTS",
+                          help="switch the log: the parts to record (sessions,apps,web), or off. Recorded as a change")
+
+    changes = sub.add_parser("changes", help="what was changed, by whom, from the dashboard or the command line")
+    changes.add_argument("--limit", type=int, default=100)
     return p
 
 
@@ -119,10 +124,12 @@ def cmd_serve(args: argparse.Namespace, settings: Settings, db: Database) -> int
 
     from mlab_pcs.app import create_app
     from mlab_pcs.auth import KerberosAuthenticator
+    from mlab_pcs.staff import LdapDirectory
 
     settings.require_server()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    app = create_app(settings, db, KerberosAuthenticator(settings.keytab))
+    directory = LdapDirectory(settings) if settings.dashboard_on else None
+    app = create_app(settings, db, KerberosAuthenticator(settings.keytab), directory=directory)
     uvicorn.run(app, host=settings.listen_host, port=settings.listen_port, ssl_certfile=settings.tls_cert,
                 ssl_keyfile=settings.tls_key, server_header=False, proxy_headers=False, log_level="info")
     return 0
@@ -138,16 +145,19 @@ def cmd_rooms(args: argparse.Namespace, settings: Settings, db: Database) -> int
         if db.room(name):
             raise UserError(f"room {name} already exists")
         db.add_room(name, codes.new_secret(), utc_now())
+        _changed(db, "room added", name)
         print(f"Room {name} created. Put PCs in it with `mlab-pcs assign {name} PC...` and give its")
         print(f"teachers the codes with `mlab-pcs enroll {name}`.")
     elif args.action == "rotate":
         if not db.rotate_room(name, codes.new_secret(), utc_now()):
             raise UserError(f"no room {name}")
+        _changed(db, "room's offline secret replaced", name)
         print(f"Room {name} has a new secret. PCs pick it up at their next check-in; teachers must scan")
         print(f"the new QR code (`mlab-pcs enroll {name}`). Until a PC checks in it keeps the old one.")
     elif args.action == "remove":
         if not db.remove_room(name):
             raise UserError(f"no room {name}")
+        _changed(db, "room removed", name)
         print(f"Room {name} removed. Its PCs are in no room now, so their offline unlock turns off.")
     return 0
 
@@ -156,15 +166,19 @@ def cmd_assign(args: argparse.Namespace, settings: Settings, db: Database) -> in
     room = None if args.room == "none" else _room_arg(args.room)
     if room and not db.room(room):
         raise UserError(f"no room {room} (create it with `mlab-pcs rooms add {room}`)")
-    for name in args.pcs:
-        db.assign(_pc_arg(name), room)
+    pcs = [_pc_arg(name) for name in args.pcs]
+    for pc in pcs:
+        db.assign(pc, room)
+    _changed(db, "PCs moved", f"{', '.join(pcs)} to {room or 'no room'}")
     print(f"{len(args.pcs)} PC(s) {'taken out of their room' if room is None else 'put in ' + room}.")
     return 0
 
 
 def cmd_role(args: argparse.Namespace, settings: Settings, db: Database) -> int:
-    for name in args.pcs:
-        db.set_role(_pc_arg(name), args.role)
+    pcs = [_pc_arg(name) for name in args.pcs]
+    for pc in pcs:
+        db.set_role(pc, args.role)
+    _changed(db, "PC role set", f"{', '.join(pcs)}: {args.role}")
     if args.role == agentconfig.TEACHER:
         print(f"{len(args.pcs)} PC(s) are now teacher PCs. At their next check-in they get Veyon Master's settings "
               "and the room list, and no offline account, profile wipe, shared-folder cleanup or Wi-Fi lock.")
@@ -175,6 +189,8 @@ def cmd_role(args: argparse.Namespace, settings: Settings, db: Database) -> int:
 
 def cmd_forget(args: argparse.Namespace, settings: Settings, db: Database) -> int:
     unknown = [name for name in args.pcs if not db.forget(_pc_arg(name))]
+    if forgotten := [_pc_arg(name) for name in args.pcs if name not in unknown]:
+        _changed(db, "PCs forgotten", ", ".join(forgotten))
     if unknown:
         print(f"Unknown PC(s): {', '.join(unknown)}", file=sys.stderr)
     print(f"Forgot {len(args.pcs) - len(unknown)} PC(s). One that checks in again comes back, in no room.")
@@ -234,11 +250,13 @@ def cmd_maintenance(args: argparse.Namespace, settings: Settings, db: Database) 
     now = utc_now()
     if args.end:
         db.add_command(pc, "end-maintenance", now)
+        _changed(db, "maintenance ended", pc)
         print(f"{pc} leaves maintenance at its next check-in.")
     else:
         if not 1 <= args.minutes <= 24 * 60:
             raise UserError("--minutes must be 1-1440")
         db.add_command(pc, "maintenance", now, until=now + timedelta(minutes=args.minutes))
+        _changed(db, "maintenance", f"{pc} for {args.minutes} min")
         print(f"{pc}'s Wi-Fi watchdog pauses for {args.minutes} min from its next check-in.")
     return 0
 
@@ -246,6 +264,7 @@ def cmd_maintenance(args: argparse.Namespace, settings: Settings, db: Database) 
 def cmd_wipe(args: argparse.Namespace, settings: Settings, db: Database) -> int:
     pc = _known_pc(db, args.pc)
     db.add_command(pc, "wipe", utc_now())
+    _changed(db, "profile wipe", pc)
     print(f"{pc} wipes profiles of signed-out users at its next check-in.")
     return 0
 
@@ -257,7 +276,7 @@ def cmd_config(args: argparse.Namespace, settings: Settings, db: Database) -> in
     rooms = None
     if role == agentconfig.TEACHER:
         rooms = agentconfig.veyon_rooms(settings, db.pcs(), [r.name for r, _ in db.rooms()], utc_now())
-    config = agentconfig.build(settings, room, db.apps(), role, rooms)
+    config = agentconfig.build(settings, room, db.apps(), role, rooms, settings.activity_on(db.activity_parts()))
     print(json.dumps(agentconfig.redacted(config), indent=2, ensure_ascii=False))
     return 0
 
@@ -268,6 +287,8 @@ _ACTIVITY_WORDS = {"sign-in": "signed in", "sign-out": "signed out", "app-open":
 
 def cmd_activity(args: argparse.Namespace, settings: Settings, db: Database) -> int:
     now = utc_now()
+    if args.set is not None:
+        return _activity_set(args.set, settings, db, now)
     if args.lookups:
         rows = [[_local(lookup.at), lookup.by, str(lookup.rows), lookup.query] for lookup in db.activity_lookups(args.limit)]
         if rows:
@@ -285,15 +306,49 @@ def cmd_activity(args: argparse.Namespace, settings: Settings, db: Database) -> 
         ("kind", ",".join(args.kind or [])), ("limit", args.limit if args.limit != 500 else None)) if value) or "everything"
     db.log_activity_lookup(now, _who(), query, len(entries))
 
-    if not settings.activity:
-        print("The activity log is off: MLAB_PCS_ACTIVITY is empty. Agents record nothing, and the server "
-              "deletes what it still has.\n")
+    if not settings.activity_on(db.activity_parts()):
+        print("The activity log is off: agents record nothing, and the server deletes what it still has. "
+              "Turn it on from the dashboard, or with --set.\n")
     rows = [[_local(a.at), a.pc, a.account, _ACTIVITY_WORDS.get(a.kind, a.kind), a.name, a.detail or ""]
             for a in entries]
     if rows:
         _table(["TIME", "PC", "USER", "WHAT", "NAME", "DETAIL"], rows)
     else:
         print("Nothing found.")
+    return 0
+
+
+def _activity_set(text: str, settings: Settings, db: Database, now: datetime) -> int:
+    """Switches the activity log's parts, as the dashboard does (ADR 0009)."""
+    wanted = [part.strip().lower() for part in text.split(",") if part.strip()]
+    if wanted in ([], ["off"]) or wanted == ["none"]:
+        wanted = []
+    if unknown := [part for part in wanted if part not in ACTIVITY_KINDS]:
+        raise UserError(f"unknown part(s) {', '.join(unknown)}: use {', '.join(ACTIVITY_KINDS)}, or off")
+    if blocked := [part for part in wanted if part not in settings.activity_allowed]:
+        raise UserError(f"MLAB_PCS_ACTIVITY_ALLOWED doesn't allow {', '.join(blocked)}")
+    parts = tuple(part for part in ACTIVITY_KINDS if part in wanted)
+    before = settings.activity_on(db.activity_parts())
+    db.set_activity_parts(parts)
+    if parts != before:
+        _changed(db, "activity log switched", ", ".join(parts) or "off")
+    removed = db.prune_activity(now - timedelta(days=settings.activity_days), activity_kinds(parts), now)
+    print(f"The activity log is {'on for ' + ', '.join(parts) if parts else 'off'}. Agents follow at their next "
+          f"check-in." + (f" Deleted {removed} entries of the parts now off." if removed else ""))
+    return 0
+
+
+def _changed(db: Database, action: str, detail: str) -> None:
+    """Records a change made from the command line, as the dashboard records its own."""
+    db.log_change(utc_now(), f"{_who()} (command line)", action, detail)
+
+
+def cmd_changes(args: argparse.Namespace, settings: Settings, db: Database) -> int:
+    rows = [[_local(c.at), c.by, c.action, c.detail] for c in reversed(db.changes(args.limit))]
+    if rows:
+        _table(["TIME", "WHO", "WHAT", "DETAIL"], rows)
+    else:
+        print("No changes recorded yet.")
     return 0
 
 
@@ -330,38 +385,32 @@ def _who() -> str:
 def cmd_apps(args: argparse.Namespace, settings: Settings, db: Database) -> int:
     try:
         return _APP_ACTIONS[args.action](args, settings, db)
-    except winget.WingetError as e:
+    except (winget.WingetError, catalog.CatalogError) as e:
         raise UserError(str(e)) from e
 
 
 def _apps_list(args: argparse.Namespace, settings: Settings, db: Database) -> int:
-    catalog = db.apps()
-    if not catalog:
+    entries = catalog.entries(db)
+    if not entries:
         print("No apps yet. Add one with: mlab-pcs apps add <winget ID>, or apps add <name> --from <PC>")
         return 0
-    installed = db.installed()
-    rows = []
-    for a in catalog:
-        has = sum(1 for entries in installed.values() if a.detect and _has_key(entries, a.detect))
-        rows.append([a.id, a.name, a.version, a.type, f"{has}/{len(installed)}" if a.detect else "?"])
+    rows = [[e.app.id, e.app.name, e.app.version, e.app.type, "?" if e.on_pcs is None else f"{e.on_pcs}/{e.of_pcs}"]
+            for e in entries]
     _table(["ID", "NAME", "VERSION", "TYPE", "ON PCS"], rows)
     return 0
 
 
 def _apps_installed(args: argparse.Namespace, settings: Settings, db: Database) -> int:
     pc = _known_pc(db, _need(args.target, "which PC?"))
-    entries = db.installed(pc).get(pc, [])
-    if not entries:
+    found = catalog.matches(db, settings, pc)
+    if not found:
         print(f"{pc} hasn't reported its installed programs yet (agent 0.5.0 or later does).")
         return 0
-    index = winget.index(settings.apps_dir)
-    catalog = {a.id.lower() for a in db.apps()}
     rows = []
-    for e in entries:
-        packages = index.by_product_code(e.key)
-        ids = ", ".join(p.id + (" *" if p.id.lower() in catalog else "") for p in packages)
-        latest = packages[0].latest_version if len(packages) == 1 else ""
-        rows.append([e.name, e.version or "", ids or "-", latest])
+    for m in found:
+        ids = ", ".join(p.id + (" *" if p.id in m.in_catalog else "") for p in m.packages)
+        latest = m.packages[0].latest_version if len(m.packages) == 1 else ""
+        rows.append([m.entry.name, m.entry.version or "", ids or "-", latest])
     _table(["NAME", "VERSION", "WINGET ID", "LATEST"], rows)
     print("\n* already in the catalog. Add one with: mlab-pcs apps add <name or ID> --from " + pc)
     return 0
@@ -369,7 +418,7 @@ def _apps_installed(args: argparse.Namespace, settings: Settings, db: Database) 
 
 def _apps_search(args: argparse.Namespace, settings: Settings, db: Database) -> int:
     text = _need(args.target, "search for what?")
-    found = winget.index(settings.apps_dir).search(text)
+    found = catalog.search(settings, text)
     if not found:
         print(f"Nothing in winget's catalog matches {text!r}.")
         return 0
@@ -379,43 +428,18 @@ def _apps_search(args: argparse.Namespace, settings: Settings, db: Database) -> 
 
 def _apps_add(args: argparse.Namespace, settings: Settings, db: Database) -> int:
     target = _need(args.target, "add which app?")
-    index = winget.index(settings.apps_dir)
-    same_key = None
-    if args.from_pc:
-        pc = _known_pc(db, args.from_pc)
-        entry = _pick_installed(db.installed(pc).get(pc, []), target, pc)
-        packages = index.by_product_code(entry.key)
-        if not packages:
-            raise UserError(f"{entry.name} isn't in winget's catalog, so it can't be added this way yet")
-        if len(packages) > 1:
-            raise UserError(f"{entry.name} matches several winget packages; add one by ID: "
-                            + ", ".join(p.id for p in packages))
-        package, same_key = packages[0], entry.key
-    else:
-        package = index.by_id(target) if winget.valid_id(target) else None
-        if package is None:
-            hint = ", ".join(p.id for p in index.search(target, 5))
-            raise UserError(f"no winget package {target}" + (f"; did you mean: {hint}" if hint else ""))
-    version = args.version or package.latest_version
-    installer = winget.choose_installer(winget.fetch_manifest(package.id, version), same_key)
-    print(f"{package.name} {version}: {installer.winget_type} installer ({installer.architecture})")
-    print(f"  from {installer.url}")
-    winget.download_installer(installer, settings.apps_dir)
-    print(f"  downloaded, SHA-256 matches the manifest: {installer.sha256}")
-    old = next((a for a in db.apps() if a.id.lower() == package.id.lower()), None)
-    db.put_app(App(package.id, package.name, version, installer.sha256, installer.type, installer.args,
-                   installer.detect, installer.url, iso(utc_now())))
-    if old and old.sha256 != installer.sha256:
-        _drop_unused_installer(db, settings, old.sha256)
+    from_pc = _known_pc(db, args.from_pc) if args.from_pc else None
+    app = catalog.add(db, settings, catalog.pick(db, settings, target, from_pc, args.version), print)
+    _changed(db, "app added", f"{app.id} {app.version}")
     print(f"Added. Each lab PC installs it silently at its next check-in (within {settings.checkin_seconds} s).")
     return 0
 
 
 def _apps_remove(args: argparse.Namespace, settings: Settings, db: Database) -> int:
-    app = db.remove_app(_need(args.target, "remove which app?"))
+    app = catalog.remove(db, settings, _need(args.target, "remove which app?"))
     if app is None:
         raise UserError(f"{args.target} isn't in the catalog")
-    _drop_unused_installer(db, settings, app.sha256)
+    _changed(db, "app removed", app.id)
     print(f"Removed {app.id} from the catalog. PCs that have it keep it: uninstalling isn't supported yet.")
     return 0
 
@@ -430,27 +454,6 @@ _APP_ACTIONS = {"list": _apps_list, "installed": _apps_installed, "search": _app
                 "remove": _apps_remove, "refresh": _apps_refresh}
 
 
-def _pick_installed(entries: list[InstalledApp], target: str, pc: str) -> InstalledApp:
-    """The PC's entry whose key or name is `target`; failing that, the only one whose name contains it."""
-    wanted = target.casefold()
-    exact = [e for e in entries if wanted in (e.key.casefold(), e.name.casefold())]
-    found = exact or [e for e in entries if wanted in e.name.casefold()]
-    if not found:
-        raise UserError(f"{pc} has nothing installed called {target!r} (see: mlab-pcs apps installed {pc})")
-    if len(found) > 1:
-        raise UserError(f"{target!r} matches several of {pc}'s apps: " + ", ".join(e.name for e in found))
-    return found[0]
-
-
-def _has_key(entries: list[InstalledApp], key: str) -> bool:
-    return any(e.key.casefold() == key.casefold() for e in entries)
-
-
-def _drop_unused_installer(db: Database, settings: Settings, sha256: str) -> None:
-    if db.app_by_sha256(sha256) is None:
-        (settings.apps_dir / sha256).unlink(missing_ok=True)
-
-
 def _need(value: str | None, question: str) -> str:
     if not value:
         raise UserError(question)
@@ -461,7 +464,7 @@ COMMANDS = {
     "serve": cmd_serve, "rooms": cmd_rooms, "assign": cmd_assign, "pcs": cmd_pcs, "events": cmd_events,
     "code": cmd_code, "enroll": cmd_enroll, "maintenance": cmd_maintenance, "wipe": cmd_wipe, "config": cmd_config,
     "apps": cmd_apps, "role": cmd_role, "forget": cmd_forget, "veyon-rooms": cmd_veyon_rooms,
-    "activity": cmd_activity,
+    "activity": cmd_activity, "changes": cmd_changes,
 }
 
 

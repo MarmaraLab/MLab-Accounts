@@ -24,11 +24,15 @@ from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, Response
-from starlette.routing import Route
+from starlette.datastructures import MutableHeaders
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from mlab_pcs import agentconfig
+from mlab_pcs import agentconfig, manage
 from mlab_pcs.auth import Authenticator, computer_name
-from mlab_pcs.config import Settings
+from mlab_pcs.config import Settings, activity_kinds
+from mlab_pcs.staff import Directory
 from mlab_pcs.db import Activity, Database, Event, InstalledApp, iso, utc_now
 
 log = logging.getLogger(__name__)
@@ -98,22 +102,53 @@ def handle_checkin(db: Database, settings: Settings, pc: str, principal: str, re
     me = db.pc(pc)
     role = me.role if me else "lab"
     # Only the parts of the activity log that are on, and never from a teacher's PC.
-    kinds = settings.activity_kinds() if role != agentconfig.TEACHER else set()
+    parts = settings.activity_on(db.activity_parts())
+    kinds = activity_kinds(parts) if role != agentconfig.TEACHER else set()
     activity = [a for a in report.activity if a.kind in kinds]
     room, commands = db.record_checkin(pc, principal, now, report.agent_version, report.config_version,
                                        address, report.status, report.events, report.installed, activity)
     rooms = None
     if role == agentconfig.TEACHER:
         rooms = agentconfig.veyon_rooms(settings, db.pcs(), [r.name for r, _ in db.rooms()], now)
-    config = agentconfig.build(settings, room, db.apps(), role, rooms)
+    config = agentconfig.build(settings, room, db.apps(), role, rooms, parts)
     response: dict[str, Any] = {"commands": commands}
     if report.config_version != config["version"]:
         response["config"] = config
     return response
 
 
+# For the dashboard's pages and API (ADR 0009); the agents' API needs none of them.
+_SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+                               "img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; "
+                               "base-uri 'self'; form-action 'self'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    "Strict-Transport-Security": "max-age=31536000",
+}
+
+
+class SecurityHeaders:
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["path"].startswith("/api/agent/"):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                for name, value in _SECURITY_HEADERS.items():
+                    headers.setdefault(name, value)
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
 def create_app(settings: Settings, db: Database, authenticator: Authenticator,
-               now: Callable[[], datetime] = utc_now) -> Starlette:
+               now: Callable[[], datetime] = utc_now, directory: Directory | None = None) -> Starlette:
     async def authenticate(request: Request) -> tuple[str, str, dict[str, str]] | Response:
         """(PC name, principal, mutual-auth headers) for a computer of our realm, or the refusal."""
         auth = await run_in_threadpool(authenticator.authenticate, request.headers.get("authorization"))
@@ -180,8 +215,9 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
                 if removed:
                     log.info("Pruned %d events older than %d days", removed, settings.event_days)
                 # Also the activity log of every part that's off: off means nothing is kept.
+                kinds = activity_kinds(settings.activity_on(await run_in_threadpool(db.activity_parts)))
                 removed = await run_in_threadpool(db.prune_activity, now() - timedelta(days=settings.activity_days),
-                                                  settings.activity_kinds(), now())
+                                                  kinds, now())
                 if removed:
                     log.info("Deleted %d activity log entries (older than %d days, or of parts that are off)",
                              removed, settings.activity_days)
@@ -193,11 +229,18 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
         finally:
             task.cancel()
 
-    return Starlette(routes=[Route("/api/agent/checkin", checkin, methods=["POST"]),
-                             Route("/api/agent/wallpaper", wallpaper, methods=["GET"]),
-                             Route("/api/agent/apps/{sha256}", installer, methods=["GET"]),
-                             Route("/healthz", healthz, methods=["GET"])],
-                     lifespan=lifespan)
+    dashboard_routes, jobs = manage.routes(settings, db, authenticator, directory, now)
+    routes = [Route("/api/agent/checkin", checkin, methods=["POST"]),
+              Route("/api/agent/wallpaper", wallpaper, methods=["GET"]),
+              Route("/api/agent/apps/{sha256}", installer, methods=["GET"]),
+              Route("/healthz", healthz, methods=["GET"]),
+              *dashboard_routes]
+    if settings.dashboard_dir:
+        routes.append(Mount("/", StaticFiles(directory=settings.dashboard_dir, html=True), name="dashboard"))
+    app = Starlette(routes=routes, lifespan=lifespan)
+    app.add_middleware(SecurityHeaders)
+    app.state.jobs = jobs
+    return app
 
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")

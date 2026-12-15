@@ -216,6 +216,8 @@ def test_version_1_database_is_upgraded(tmp_path: Path) -> None:
     conn.execute("ALTER TABLE pc DROP COLUMN role")
     conn.execute("DROP TABLE activity")
     conn.execute("DROP TABLE activity_lookup")
+    for table in ("setting", "room_teacher", "web_session", "change"):
+        conn.execute(f"DROP TABLE {table}")
     conn.execute("UPDATE meta SET value = '1'")
     conn.commit()
     conn.close()
@@ -226,7 +228,7 @@ def test_version_1_database_is_upgraded(tmp_path: Path) -> None:
     db.set_role("LAB1-PC01", "teacher")
     assert db.pc("LAB1-PC01").role == "teacher"
     assert db.activity() == []
-    assert sqlite3.connect(path).execute("SELECT value FROM meta").fetchone() == ("4",)
+    assert sqlite3.connect(path).execute("SELECT value FROM meta").fetchone() == ("5",)
 
 
 # --- CLI -------------------------------------------------------------------------------------
@@ -293,3 +295,27 @@ def test_add_by_id_and_search(env: Path, capsys: pytest.CaptureFixture[str]) -> 
     assert run(env, "apps", "search", "zip") == 0
     assert "Example.Zipper" in capsys.readouterr().out
     assert run(env, "apps", "remove", "Nope") == 1
+
+
+def test_a_failed_migration_leaves_nothing_behind(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from mlab_pcs import db as dbmodule
+
+    path = tmp_path / "pcs.sqlite3"
+    Database(path)
+    conn = sqlite3.connect(path)
+    conn.execute("DROP TABLE setting")
+    conn.execute("DROP TABLE room_teacher")
+    conn.execute("DROP TABLE web_session")
+    conn.execute("DROP TABLE change")
+    conn.execute("UPDATE meta SET value = '4'")
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setitem(dbmodule._MIGRATIONS, 4, "CREATE TABLE setting (key TEXT); CREATE TABLE broken (")
+    with pytest.raises(sqlite3.OperationalError):
+        Database(path)
+    tables = {row[0] for row in sqlite3.connect(path).execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert "setting" not in tables
+    monkeypatch.undo()
+    Database(path)  # the fixed migration then runs cleanly
+    assert sqlite3.connect(path).execute("SELECT value FROM meta").fetchone() == ("5",)

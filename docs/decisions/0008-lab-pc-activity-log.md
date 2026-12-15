@@ -29,27 +29,31 @@ Options for sites, the most invasive part:
 
 ## Decision
 
-Our agent records, on lab PCs only, the parts a master switch on the server turns on:
+Our agent records, on lab PCs only, the parts a master switch turns on. The switch is in the
+lab PC dashboard (ADR 0009), for admins, and in `mlab-pcs activity --set`:
 
-| Part (`MLAB_PCS_ACTIVITY`) | What's recorded | How |
+| Part | What's recorded | How |
 | --- | --- | --- |
 | `sessions` | Sign-ins and sign-outs, with the user and time | The session list the agent already reads |
 | `apps` | Each app opened and closed, by its name ("Google Chrome") and file | Programs running as the signed-in user, except Windows' own. What starts at sign-in (Run keys) isn't logged as opened, but its sites are: Edge, for one, runs from sign-in. |
 | `web` | Each site, roughly the registered domain (`eba.gov.tr`), with the app it was looked up from. The same site from the same session is logged again only after 10 minutes. | The DNS client's event channel. The agent switches it on, closes it to everyone but SYSTEM and Administrators, and sets Chrome, Edge and Firefox to use Windows' resolver instead of their own. |
 
-- **Off by default.** With the switch empty, the agents record nothing and touch nothing. Turning a
-  part off makes the agents drop what they haven't sent, and stop and clear the DNS log. The
-  server then deletes every entry of that part, at its next start or within 6 hours.
+- **Off by default.** With every part off, the agents record nothing and touch nothing. Turning a
+  part off deletes every entry of that part on the server at once, and makes the agents drop what
+  they haven't sent, and stop and clear the DNS log.
+- **Can be locked off for good:** `MLAB_PCS_ACTIVITY_ALLOWED` on the server limits which parts the
+  switch can turn on. Set to `none`, nothing can turn the log on, for when the school says no.
 - **Never recorded:** full web addresses, page contents, keystrokes, screenshots, or anything on
   teacher PCs.
 - **Kept apart from the agent's events:** entries go in their own table, not in the agent's log on
   the PC, which every admin can read. They're kept 14 days by default (`MLAB_PCS_ACTIVITY_DAYS`,
   at most 90).
-- **Every look is logged:** `mlab-pcs activity` records who ran it and with what filters, kept a
-  year, and `mlab-pcs activity --lookups` shows that record.
-- Only server admins can look, from the command line. Teachers have no accounts yet (staff
-  accounts, ADR 0001), so a teacher view, limited to their own room during their own lessons,
-  comes later.
+- **Every look is logged:** each read of the log, from the dashboard or `mlab-pcs activity`,
+  records who looked and with what filters, kept a year. Admins see that record in the dashboard
+  and with `mlab-pcs activity --lookups`. Turning parts on or off is recorded too.
+- **Who can look (ADR 0009):** admins, everything within the retention period. Teachers, only the
+  rooms an admin gave them, and only today. Limiting it to their own lessons needs a timetable,
+  which comes later.
 
 ## Consequences
 

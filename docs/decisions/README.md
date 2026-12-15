@@ -16,6 +16,7 @@ the old one `Superseded by NNNN`.
 | 0006 | Lab PCs: Veyon for room control, our agent for wipe and Wi-Fi     | Proposed |
 | 0007 | Lab PC apps: winget's catalog, installed by our agent             | Proposed |
 | 0008 | Lab PC activity log: built, off until the school approves it      | Proposed |
+| 0009 | Lab PC dashboard: a Next.js app served by the PC server           | Proposed |
 
 ## Template
 

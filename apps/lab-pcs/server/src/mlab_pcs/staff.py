@@ -1,0 +1,151 @@
+"""Who may use the dashboard (ADR 0009): a user's role from their AD groups.
+
+The server reads the directory over LDAPS as its own account (MLAB_PCS_SERVICE_ACCOUNT), with a
+Kerberos ticket from its keytab, so no password is stored. Group membership comes from the
+user's tokenGroups, which includes nested groups.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+from dataclasses import dataclass
+from typing import Protocol
+from urllib.parse import urlparse
+
+from mlab_pcs.config import Settings
+
+log = logging.getLogger(__name__)
+
+ADMIN = "admin"
+TEACHER = "teacher"
+
+# LDAP_MATCHING_RULE_IN_CHAIN: members of a group, nested ones included.
+_IN_CHAIN = "1.2.840.113556.1.4.1941"
+
+
+@dataclass(frozen=True)
+class Person:
+    account: str                 # the AD account name (sAMAccountName), without the domain
+    name: str                    # the display name, or the account name when there's none
+    role: str | None = None      # admin, teacher, or None: not allowed in
+
+
+class Directory(Protocol):
+    def lookup(self, account: str) -> Person | None:
+        """The account, with its role; None if there's no such user."""
+
+    def staff(self) -> list[Person]:
+        """Everyone in the admin and teacher groups."""
+
+
+class DirectoryError(Exception):
+    pass
+
+
+class LdapDirectory:
+    def __init__(self, settings: Settings):
+        self.s = settings
+        self._lock = threading.Lock()  # one ticket fetch at a time into the shared memory cache
+
+    def _connect(self):
+        import ssl
+
+        import gssapi
+        from ldap3 import KERBEROS, NONE, SASL, Connection, Server, Tls
+
+        s = self.s
+        name = gssapi.Name(f"{s.service_account}@{s.realm}", gssapi.NameType.kerberos_principal)
+        with self._lock:
+            creds = gssapi.Credentials(name=name, usage="initiate",
+                                       store={"client_keytab": f"FILE:{s.keytab}", "ccache": "MEMORY:mlab-pcs-ldap"})
+        tls = Tls(validate=ssl.CERT_REQUIRED, ca_certs_file=s.ldap_ca_file or None,
+                  valid_names=[s.ldap_tls_name] if s.ldap_tls_name else None)
+        server = Server(s.ldap_url, use_ssl=True, tls=tls, get_info=NONE, connect_timeout=10)
+        host = s.ldap_tls_name or urlparse(s.ldap_url).hostname  # the DC's name, for its ldap/ principal
+        conn = Connection(server, authentication=SASL, sasl_mechanism=KERBEROS, sasl_credentials=(host, None, creds),
+                          raise_exceptions=True, receive_timeout=30)
+        conn.open()
+        conn.bind()
+        return conn
+
+    def _groups(self, conn) -> dict[str, tuple[str, str]]:
+        """SID -> (role, DN) for each configured group that exists."""
+        from ldap3.protocol.formatters.formatters import format_sid
+        from ldap3.utils.conv import escape_filter_chars
+
+        wanted = {g.casefold(): ADMIN for g in self.s.admin_groups}
+        for g in self.s.teacher_groups:
+            wanted.setdefault(g.casefold(), TEACHER)
+        names = "".join(f"(sAMAccountName={escape_filter_chars(g)})" for g in (*self.s.admin_groups, *self.s.teacher_groups))
+        conn.search(self.s.base_dn(), f"(&(objectClass=group)(|{names}))",
+                    attributes=["sAMAccountName", "objectSid", "distinguishedName"])
+        found, seen = {}, set()
+        for entry in _entries(conn):
+            name = _text(entry, "sAMAccountName").casefold()
+            sid = entry.get("raw_attributes", {}).get("objectSid") or []
+            if sid and name in wanted:
+                found[format_sid(sid[0])] = (wanted[name], entry["dn"])
+                seen.add(name)
+        if missing := sorted(set(wanted) - seen):
+            log.warning("AD groups not found: %s", ", ".join(missing))
+        return found
+
+    def lookup(self, account: str) -> Person | None:
+        import ldap3
+        from ldap3.core.exceptions import LDAPException
+        from ldap3.protocol.formatters.formatters import format_sid
+        from ldap3.utils.conv import escape_filter_chars
+
+        try:
+            conn = self._connect()
+            try:
+                groups = self._groups(conn)
+                conn.search(self.s.base_dn(), f"(&(objectCategory=person)(objectClass=user)"
+                            f"(sAMAccountName={escape_filter_chars(account)}))",
+                            attributes=["sAMAccountName", "displayName"])
+                if not (users := _entries(conn)):
+                    return None
+                user = users[0]
+                conn.search(user["dn"], "(objectClass=*)", search_scope=ldap3.BASE, attributes=["tokenGroups"])
+                sids = {format_sid(raw) for entry in _entries(conn)
+                        for raw in entry.get("raw_attributes", {}).get("tokenGroups", [])}
+            finally:
+                conn.unbind()
+        except (LDAPException, OSError) as e:
+            raise DirectoryError(f"can't read the directory: {e}") from e
+        roles = {groups[sid][0] for sid in sids if sid in groups}
+        return Person(_text(user, "sAMAccountName") or account, _text(user, "displayName") or account,
+                      ADMIN if ADMIN in roles else TEACHER if TEACHER in roles else None)
+
+    def staff(self) -> list[Person]:
+        from ldap3.core.exceptions import LDAPException
+        from ldap3.utils.conv import escape_filter_chars
+
+        people: dict[str, Person] = {}
+        try:
+            conn = self._connect()
+            try:
+                # Admins first, so someone in both groups is listed as an admin.
+                for role, dn in sorted(self._groups(conn).values(), key=lambda g: g[0] != ADMIN):
+                    conn.search(self.s.base_dn(), f"(&(objectCategory=person)(objectClass=user)"
+                                f"(memberOf:{_IN_CHAIN}:={escape_filter_chars(dn)}))",
+                                attributes=["sAMAccountName", "displayName"])
+                    for user in _entries(conn):
+                        if account := _text(user, "sAMAccountName"):
+                            people.setdefault(account.casefold(), Person(account, _text(user, "displayName") or account, role))
+            finally:
+                conn.unbind()
+        except (LDAPException, OSError) as e:
+            raise DirectoryError(f"can't read the directory: {e}") from e
+        return sorted(people.values(), key=lambda p: p.name.casefold())
+
+
+def _entries(conn) -> list[dict]:
+    """The search's results, without the referrals to other partitions that AD adds."""
+    return [e for e in conn.response or [] if e.get("type") == "searchResEntry"]
+
+
+def _text(entry, attribute: str) -> str:
+    values = entry.get("raw_attributes", {}).get(attribute) or []
+    return values[0].decode("utf-8", "replace").strip() if values else ""

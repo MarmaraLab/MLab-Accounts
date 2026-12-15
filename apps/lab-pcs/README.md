@@ -30,13 +30,14 @@ screen monitoring. Our agent handles the rest:
   list, so an admin can pick an app from one PC for all of them.
 - **Activity log (ADR 0008), off unless the school approves it:** sign-ins and sign-outs, apps
   opened and closed, and sites visited (domain names, from Windows' DNS log), per user. Only
-  the parts `MLAB_PCS_ACTIVITY` turns on, only on lab PCs. See "Activity log" below.
+  the parts an admin turns on in the dashboard, only on lab PCs. See "Activity log" below.
 - **Status:** reports sessions, Wi-Fi state and events to the server every 30 s.
 
 | Path      | What                                                                            |
 | --------- | ------------------------------------------------------------------------------- |
 | `agent/`  | `mlab-agent`, a C#/.NET 10 Windows service. `MLab.Agent.Core` holds the logic and runs anywhere. `MLab.Agent` is the Windows side. |
 | `server/` | `mlab-pcs`, the Python server agents check in with: rooms and offline secrets, PC status, events, commands. |
+| `dashboard/` | The web dashboard for teachers and admins (ADR 0009): Next.js and shadcn/ui, built to static files that `mlab-pcs` serves. |
 
 ## Status
 
@@ -52,11 +53,15 @@ screen monitoring. Our agent handles the rest:
     room list and Master settings came and went in one check-in each. Results are in ADR 0006.
 - **Server:** written and tested. Its Kerberos check-in was checked against the trial DC with a
   real computer ticket (see `spikes/samba-ad-trial/README.md`).
+- **Dashboard (2026-12-15):** checked against the trial DC. Teacher and admin accounts signed in
+  with real Kerberos tickets (curl), roles came from AD groups (a nested one too), and the pages
+  were clicked through in Chrome. Signing in from Edge on a domain PC is still to be tried.
 
 ## Build and test
 
 ```sh
 (cd server && uv sync && uv run pytest)           # server, synthetic data
+(cd dashboard && npm ci && npm run lint && npm run build)   # dashboard -> dashboard/out
 cd agent
 dotnet test                                        # core logic, synthetic data, runs on Linux
 dotnet publish src/MLab.Agent -c Release -o dist   # dist/mlab-agent.exe, self-contained win-x64
@@ -99,10 +104,32 @@ and hides the teacher's PC.
 The teacher's private Veyon key isn't sent by the server: import it on each teacher PC by hand
 (`veyon-cli authkeys import <name>/private <file>`).
 
+## Dashboard (ADR 0009)
+
+Teachers and admins sign in with their Windows account (Kerberos); there's no password form.
+Admins see and change everything. Teachers see the PCs of the rooms an admin gave them, the app
+catalog, and their rooms' activity for today. Every change is recorded (`mlab-pcs changes`).
+
+To set it up:
+1. Create two AD groups, for example `MLab PC Admins` and `MLab Teachers`, and name them in
+   `MLAB_PCS_ADMINS` and `MLAB_PCS_TEACHERS`.
+2. Add the service account's own principal to the server's keytab, next to its `HTTP/` one, so
+   the server can read groups over LDAPS (exporting doesn't change the password):
+   ```sh
+   samba-tool domain exportkeytab pcs.keytab --principal=HTTP/pcs.ad.example.org
+   samba-tool domain exportkeytab pcs.keytab --principal=mlab-pcs-svc@AD.EXAMPLE.ORG
+   ```
+3. Set `MLAB_PCS_LDAP_URL` (and its CA), build the dashboard, and set `MLAB_PCS_DASHBOARD` to
+   `dashboard/out`. It's served at the server's own address, such as `https://pcs.ad.example.org:8443/`.
+4. Let school PCs' browsers sign in to it, by GPO: Edge and Chrome `AuthServerAllowlist` =
+   `pcs.ad.example.org`, Firefox `Authentication` > `SPNEGO` the same. Private (InPrivate,
+   incognito) windows don't sign in with Windows.
+
 ## Activity log (ADR 0008)
 
-Off unless `MLAB_PCS_ACTIVITY` lists parts (`sessions`, `apps`, `web`). Turning a part on
-needs the school's approval first (ADR 0008). Then, on the server:
+Off until an admin turns parts on: in the dashboard (Activity > Recording), or with
+`mlab-pcs activity --set sessions,apps,web` (`off` to stop). Turning a part on needs the school's
+approval first (ADR 0008). `MLAB_PCS_ACTIVITY_ALLOWED=none` locks it off for good. To read it:
 
 ```sh
 mlab-pcs activity --user 25-1409 --since 2h        # one student's last two hours, in local time
@@ -110,8 +137,9 @@ mlab-pcs activity --pc LAB1-PC07 --since 2026-12-15 --kind web
 mlab-pcs activity --lookups                         # who looked at the log, and for what
 ```
 
-Every `mlab-pcs activity` is itself logged. Entries go after `MLAB_PCS_ACTIVITY_DAYS` (14). A
-part taken off the list is deleted on the server, and the agents stop and clear their DNS log.
+Every read of the log, here or in the dashboard, is itself recorded. Entries go after
+`MLAB_PCS_ACTIVITY_DAYS` (14). A part switched off is deleted on the server at once, and the
+agents stop and clear their DNS log.
 
 ## Apps (ADR 0007)
 
