@@ -19,6 +19,11 @@ public static partial class ConfigRules
             errors.Add("wallpaper.sha256 must be 64 lowercase hex digits");
         ValidateApps(c.Apps, errors);
         if (c.VeyonRooms is { } rooms) ValidateRooms(rooms, errors);
+        if (c.Activity is { } activity)
+        {
+            if (activity.IgnoreSites.Count > 100) errors.Add("activity.ignoreSites may list at most 100 domains");
+            if (activity.IgnoreSites.Any(d => !Domain().IsMatch(d))) errors.Add("activity.ignoreSites has an invalid domain");
+        }
         if (c.Wipe is { } wipe)
         {
             foreach (var k in wipe.Keep)
@@ -66,6 +71,9 @@ public static partial class ConfigRules
 
     [GeneratedRegex(@"^[A-Za-z0-9.:_-]{1,255}$")]
     private static partial Regex HostAddress();
+
+    [GeneratedRegex(@"^[a-z0-9]([a-z0-9-]{0,62}\.)*[a-z0-9-]{1,63}$")]
+    private static partial Regex Domain();
 
     static void ValidateApps(IReadOnlyList<AppConfig> apps, List<string> errors)
     {

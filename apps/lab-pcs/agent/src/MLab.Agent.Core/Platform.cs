@@ -13,7 +13,8 @@ public sealed record Platform(
     IStateStore Store,
     ISharedFolders Shared,
     IWallpaper Wallpaper,
-    IApps Apps);
+    IApps Apps,
+    IActivitySource Activity);
 
 public interface IDcProbe
 {
@@ -154,6 +155,26 @@ public interface IApps
     void Delete(string file);
 }
 
+/// <summary>A program running in a signed-in user's session, as that user.</summary>
+/// <param name="AutoStart">Started by Windows at sign-in (a Run key or the Startup folder), not by the user.</param>
+public sealed record UserProcess(int Pid, int SessionId, string User, string Path, string Name, bool AutoStart = false);
+
+/// <summary>A DNS lookup, and the process that made it.</summary>
+public sealed record DnsLookup(DateTimeOffset Time, int Pid, string Name);
+
+/// <summary>What the activity log (ADR 0008) reads from Windows.</summary>
+public interface IActivitySource
+{
+    /// <summary>Programs running as the user of a non-zero session: not SYSTEM's, not services'.</summary>
+    IReadOnlyList<UserProcess> Processes();
+    /// <summary>Starts or stops recording DNS lookups, readable only by SYSTEM and Administrators,
+    /// and makes browsers use Windows' resolver so their lookups are recorded. Stopping clears
+    /// what was recorded.</summary>
+    void SetWebLog(bool on);
+    /// <summary>The lookups recorded since the last call (none the first time).</summary>
+    IReadOnlyList<DnsLookup> Lookups();
+}
+
 /// <summary>The desktop wallpaper file. The lab PC GPO's Desktop Wallpaper policy points to it,
 /// which also stops students changing it.</summary>
 public interface IWallpaper
@@ -196,4 +217,9 @@ public sealed class AgentState
     public Dictionary<string, string> ClosedFolders { get; set; } = [];
     public DateTimeOffset? MaintenanceUntil { get; set; }
     public List<AgentEvent> PendingEvents { get; set; } = [];
+    /// <summary>Activity log entries the server hasn't got yet. Saved with the rest of the state,
+    /// but adding one doesn't force a save: at worst a crash loses a check-in's worth.</summary>
+    public List<ActivityRecord> PendingActivity { get; set; } = [];
+    /// <summary>Whether the agent turned the DNS log on, so it knows to turn it off again.</summary>
+    public bool WebLogOn { get; set; }
 }

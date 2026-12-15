@@ -214,6 +214,8 @@ def test_version_1_database_is_upgraded(tmp_path: Path) -> None:
     conn.execute("DROP TABLE app")
     conn.execute("DROP TABLE pc_app")
     conn.execute("ALTER TABLE pc DROP COLUMN role")
+    conn.execute("DROP TABLE activity")
+    conn.execute("DROP TABLE activity_lookup")
     conn.execute("UPDATE meta SET value = '1'")
     conn.commit()
     conn.close()
@@ -223,7 +225,8 @@ def test_version_1_database_is_upgraded(tmp_path: Path) -> None:
     assert [a.id for a in db.apps()] == ["Example.Zipper"]
     db.set_role("LAB1-PC01", "teacher")
     assert db.pc("LAB1-PC01").role == "teacher"
-    assert sqlite3.connect(path).execute("SELECT value FROM meta").fetchone() == ("3",)
+    assert db.activity() == []
+    assert sqlite3.connect(path).execute("SELECT value FROM meta").fetchone() == ("4",)
 
 
 # --- CLI -------------------------------------------------------------------------------------

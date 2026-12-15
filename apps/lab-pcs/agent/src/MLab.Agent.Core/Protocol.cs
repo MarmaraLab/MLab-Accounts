@@ -13,6 +13,17 @@ public sealed record AgentEvent(string Id, DateTimeOffset Time, string Kind, IRe
 /// name, which winget calls the product code.</summary>
 public sealed record InstalledApp(string Key, string Name, string? Version, string? Publisher);
 
+/// <summary>
+/// An entry of the activity log (ADR 0008). <see cref="Kind"/> is <c>sign-in</c>, <c>sign-out</c>,
+/// <c>app-open</c>, <c>app-close</c> or <c>web</c>. <see cref="Name"/> is the user (sign-ins), the
+/// app or the site; <see cref="Detail"/> is the app's file, or the app a site was looked up from.
+/// </summary>
+public sealed record ActivityRecord(string Id, DateTimeOffset Time, string User, string Kind, string Name, string? Detail)
+{
+    public static ActivityRecord Create(DateTimeOffset time, string user, string kind, string name, string? detail = null) =>
+        new(Guid.NewGuid().ToString("N"), time, user, kind, name, detail);
+}
+
 public sealed record WifiStatus(string Interface, bool RadioOn, bool HardwareRadioOn, bool Connected, string? Ssid);
 
 /// <summary>Sent to the server on every check-in.</summary>
@@ -29,6 +40,8 @@ public sealed record StatusReport
     public IReadOnlyList<AgentEvent> Events { get; init; } = [];
     /// <summary>The installed-programs list, sent only when it changed since the server last got it.</summary>
     public IReadOnlyList<InstalledApp>? Apps { get; init; }
+    /// <summary>Activity log entries not yet delivered (ADR 0008): empty while the log is off.</summary>
+    public IReadOnlyList<ActivityRecord> Activity { get; init; } = [];
 }
 
 /// <summary>The server's answer: a new config when the agent's is out of date, and commands.</summary>

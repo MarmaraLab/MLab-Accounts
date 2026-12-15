@@ -14,11 +14,11 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -91,6 +91,28 @@ CREATE TABLE pc_app (                        -- each PC's installed-programs lis
     2: """
 ALTER TABLE pc ADD COLUMN role TEXT NOT NULL DEFAULT 'lab' CHECK (role IN ('lab', 'teacher'));
 """,
+    3: """
+CREATE TABLE activity (                       -- the activity log (ADR 0008), off unless MLAB_PCS_ACTIVITY
+    id          TEXT PRIMARY KEY,             -- the agent's id, so a resent entry is stored once
+    pc          TEXT NOT NULL,
+    account     TEXT NOT NULL,                -- DOMAIN\\name, as Windows reports it
+    at          TEXT NOT NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('sign-in', 'sign-out', 'app-open', 'app-close', 'web')),
+    name        TEXT NOT NULL,                -- the app or site
+    detail      TEXT,                         -- the app's file, or the app a site was opened in
+    received_at TEXT NOT NULL
+);
+CREATE INDEX activity_account_at ON activity (account, at);
+CREATE INDEX activity_pc_at ON activity (pc, at);
+CREATE INDEX activity_received ON activity (received_at);
+
+CREATE TABLE activity_lookup (                -- who looked at the activity log, and for what
+    at     TEXT NOT NULL,
+    by     TEXT NOT NULL,
+    query  TEXT NOT NULL,
+    rows   INTEGER NOT NULL
+);
+""",
 }
 
 
@@ -152,6 +174,29 @@ class Event:
     at: str
     kind: str
     data: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class Activity:
+    id: str
+    pc: str
+    account: str
+    at: str
+    kind: str
+    name: str
+    detail: str | None = None
+
+
+@dataclass(frozen=True)
+class ActivityLookup:
+    at: str
+    by: str
+    query: str
+    rows: int
+
+
+# Lookups of the activity log are kept for a year, as the record of who looked at what.
+LOOKUP_DAYS = 365
 
 
 class Database:
@@ -248,6 +293,7 @@ class Database:
     def record_checkin(self, pc: str, principal: str, now: datetime, agent_version: str,
                        config_version: str | None, address: str | None, status: dict[str, Any],
                        events: list[Event], installed: list[InstalledApp] | None = None,
+                       activity: list[Activity] | None = None,
                        ) -> tuple[Room | None, list[dict[str, Any]]]:
         """Stores a check-in and hands out queued commands, in one transaction.
 
@@ -267,6 +313,10 @@ class Database:
             conn.executemany(
                 "INSERT OR IGNORE INTO event (id, pc, at, kind, data, received_at) VALUES (?, ?, ?, ?, ?, ?)",
                 [(e.id, pc, e.at, e.kind, json.dumps(e.data, ensure_ascii=False), t) for e in events])
+            conn.executemany(
+                "INSERT OR IGNORE INTO activity (id, pc, account, at, kind, name, detail, received_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [(a.id, pc, a.account, a.at, a.kind, a.name, a.detail, t) for a in activity or []])
             if installed is not None:
                 conn.execute("DELETE FROM pc_app WHERE pc = ?", (pc,))
                 conn.executemany(
@@ -295,6 +345,54 @@ class Database:
             rows = conn.execute(
                 "SELECT * FROM event WHERE (? IS NULL OR pc = ?) ORDER BY at DESC LIMIT ?", (pc, pc, limit)).fetchall()
         return [Event(r["id"], r["pc"], r["at"], r["kind"], json.loads(r["data"] or "{}")) for r in rows]
+
+    # --- Activity log (ADR 0008) -------------------------------------------------------------
+
+    def activity(self, account: str | None = None, pc: str | None = None, since: datetime | None = None,
+                 until: datetime | None = None, kinds: set[str] | None = None, limit: int = 500) -> list[Activity]:
+        """The newest `limit` entries that match, oldest first. `account` matches DOMAIN\\name or name."""
+        where, params = [], []
+        if account:
+            where.append("(lower(account) = lower(?) OR lower(account) LIKE '%\\' || lower(?))")
+            params += [account, account]
+        if pc:
+            where.append("pc = ?")
+            params.append(pc)
+        if since:
+            where.append("at >= ?")
+            params.append(iso(since))
+        if until:
+            where.append("at < ?")
+            params.append(iso(until))
+        if kinds is not None:
+            where.append(f"kind IN ({', '.join('?' * len(kinds))})" if kinds else "0")
+            params += sorted(kinds)
+        sql = ("SELECT id, pc, account, at, kind, name, detail FROM activity"
+               + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY at DESC, rowid DESC LIMIT ?")
+        with self.connect() as conn:
+            rows = conn.execute(sql, [*params, limit]).fetchall()
+        return [Activity(*row) for row in reversed(rows)]
+
+    def log_activity_lookup(self, at: datetime, by: str, query: str, rows: int) -> None:
+        with self.connect() as conn:
+            conn.execute("INSERT INTO activity_lookup (at, by, query, rows) VALUES (?, ?, ?, ?)",
+                         (iso(at), by, query, rows))
+
+    def activity_lookups(self, limit: int = 50) -> list[ActivityLookup]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT at, by, query, rows FROM activity_lookup ORDER BY rowid DESC LIMIT ?",
+                                (limit,)).fetchall()
+        return [ActivityLookup(*row) for row in reversed(rows)]
+
+    def prune_activity(self, before: datetime, kinds: set[str], now: datetime) -> int:
+        """Deletes entries received before `before`, and every entry of a part that's off.
+        Lookups of the log go after LOOKUP_DAYS."""
+        kept = ", ".join("?" * len(kinds)) or "''"  # no part on: every entry goes
+        with self.connect() as conn:
+            removed = conn.execute(f"DELETE FROM activity WHERE received_at < ? OR kind NOT IN ({kept})",
+                                   (iso(before), *sorted(kinds))).rowcount
+            conn.execute("DELETE FROM activity_lookup WHERE at < ?", (iso(now - timedelta(days=LOOKUP_DAYS)),))
+        return removed
 
     def prune_events(self, before: datetime) -> int:
         with self.connect() as conn:

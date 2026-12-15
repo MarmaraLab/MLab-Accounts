@@ -97,6 +97,14 @@ class Wifi:
     lock: bool = True
 
 
+# The activity log's parts (ADR 0008) and the entries each one records.
+ACTIVITY_KINDS = {
+    "sessions": ("sign-in", "sign-out"),
+    "apps": ("app-open", "app-close"),
+    "web": ("web",),
+}
+
+
 @dataclass(frozen=True)
 class Settings:
     db_path: Path = Path("data/pcs.sqlite3")
@@ -120,6 +128,8 @@ class Settings:
     apps_dir: Path = Path("data/apps")
     issuer: str = "MLab"
     event_days: int = 90
+    activity: tuple[str, ...] = ()           # the activity log's parts that are on: none by default
+    activity_days: int = 14
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -166,7 +176,13 @@ class Settings:
             apps_dir=Path(e("MLAB_PCS_APPS_DIR", "data/apps").strip() or "data/apps"),
             issuer=e("MLAB_PCS_ISSUER", "MLab").strip() or "MLab",
             event_days=_int("MLAB_PCS_EVENT_DAYS", 90),
+            activity=tuple(dict.fromkeys(part.lower() for part in _list("MLAB_PCS_ACTIVITY"))),
+            activity_days=_int("MLAB_PCS_ACTIVITY_DAYS", 14),
         )
+
+    def activity_kinds(self) -> set[str]:
+        """The activity entries kept: those of the parts that are on."""
+        return {kind for part in self.activity if part in ACTIVITY_KINDS for kind in ACTIVITY_KINDS[part]}
 
     def problems(self) -> list[str]:
         """Everything an agent would reject, plus settings the server itself can't use."""
@@ -217,6 +233,10 @@ class Settings:
             errors.append(f"MLAB_PCS_WALLPAPER {problem}")
         if self.event_days < 1:
             errors.append("MLAB_PCS_EVENT_DAYS must be at least 1")
+        if unknown := [part for part in self.activity if part not in ACTIVITY_KINDS]:
+            errors.append(f"MLAB_PCS_ACTIVITY: unknown {', '.join(unknown)} (use {', '.join(ACTIVITY_KINDS)})")
+        if not 1 <= self.activity_days <= 90:
+            errors.append("MLAB_PCS_ACTIVITY_DAYS must be 1-90")
         return errors
 
     def require_valid(self) -> None:

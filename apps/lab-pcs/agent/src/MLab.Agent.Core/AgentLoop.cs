@@ -13,6 +13,10 @@ namespace MLab.Agent.Core;
 public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string version)
 {
     public const int MaxPendingEvents = 500;
+    /// <summary>Activity log entries kept while the server is unreachable; the oldest go first.</summary>
+    public const int MaxPendingActivity = 2000;
+    /// <summary>Activity log entries per check-in; the rest go with the next ones.</summary>
+    public const int ActivityPerCheckIn = 500;
     static readonly TimeSpan ReportEvery = TimeSpan.FromMinutes(10);
     static readonly TimeSpan MaxMaintenance = TimeSpan.FromHours(24);
 
@@ -56,6 +60,9 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
     private DateTimeOffset _nextReopen = DateTimeOffset.MinValue;
     private Task<CheckInResponse>? _checkIn;
     private List<AgentEvent> _checkInSent = [];
+    private List<ActivityRecord> _activitySent = [];
+    private readonly ActivityLog _activity = new();
+    private DateTimeOffset _nextWebLog = DateTimeOffset.MinValue;
     private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly Lock _wakeLock = new();
 
@@ -136,6 +143,10 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
         var now = time.GetUtcNow();
         var name = _state.Config?.Offline?.Account ?? _state.OfflineAccount;
         var outcome = name is null ? "none" : CloseOfflineAccount(name, systemShutdown, now);
+        // At shutdown every session ends. A plain service stop (an upgrade) leaves them running,
+        // and the next start picks up where this one left off.
+        if (systemShutdown && _state.Config?.Activity is { } activity && activity.Any)
+            AddActivity(_activity.Shutdown(activity, now));
         AddEvent(AgentEvent.Create("agent-stopped", now,
             ("reason", systemShutdown ? "shutdown" : "service stop"), ("offline-account", outcome)));
         Try(() => p.Store.Save(_state), "save state", now);
@@ -217,6 +228,7 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
         RunVeyon(cfg, now);
         RunWallpaper(cfg, now, ct);
         RunApps(cfg, now, ct);
+        RunActivity(cfg, sessions, now);
         if (_checkIn is null && now >= _nextCheckIn) BeginCheckIn(sessions, interfaces, now, ct);
         if (_checkIn is { IsCompleted: true }) FinishCheckIn(now, ct);
 
@@ -785,11 +797,67 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
         AddEvent(AgentEvent.Create("app-failed", now, ("id", app.Id), ("version", app.Version), ("error", error)));
     }
 
+    // --- Activity log (ADR 0008) --------------------------------------------------------------
+
+    void RunActivity(AgentConfig? cfg, IReadOnlyList<SessionInfo> sessions, DateTimeOffset now)
+    {
+        var activity = cfg?.Activity is { Any: true } on ? on : null;
+        var web = activity?.Web == true;
+        if (web != _state.WebLogOn && now >= _nextWebLog)
+        {
+            _nextWebLog = now + ApplyRetry;
+            if (Try(() => p.Activity.SetWebLog(web), web ? "start recording DNS lookups" : "stop recording DNS lookups", now, "activity"))
+            {
+                _state.WebLogOn = web;
+                _dirty = true;
+            }
+        }
+
+        if (activity is null)
+        {
+            // Off: nothing is kept, not even what the server hasn't got yet.
+            _activity.Reset();
+            if (_state.PendingActivity.Count > 0)
+            {
+                _state.PendingActivity.Clear();
+                _activitySent.Clear();
+                _dirty = true;
+            }
+            return;
+        }
+        // A part switched off takes its entries with it.
+        var kinds = Kinds(activity);
+        if (_state.PendingActivity.RemoveAll(r => !kinds.Contains(r.Kind)) > 0) _dirty = true;
+
+        // Sites only once the DNS log is really on.
+        var running = activity with { Web = web && _state.WebLogOn };
+        AddActivity(Get(() => _activity.Step(running, sessions, p.Activity, now), [], "track activity"));
+    }
+
+    static HashSet<string> Kinds(ActivityConfig a)
+    {
+        var kinds = new HashSet<string>(StringComparer.Ordinal);
+        if (a.Sessions) kinds.UnionWith(["sign-in", "sign-out"]);
+        if (a.Apps) kinds.UnionWith(["app-open", "app-close"]);
+        if (a.Web) kinds.Add("web");
+        return kinds;
+    }
+
+    /// <summary>Kept out of the agent's own log, which every admin of the PC can read.</summary>
+    void AddActivity(IReadOnlyList<ActivityRecord> records)
+    {
+        if (records.Count == 0) return;
+        _state.PendingActivity.AddRange(records);
+        if (_state.PendingActivity.Count > MaxPendingActivity)
+            _state.PendingActivity.RemoveRange(0, _state.PendingActivity.Count - MaxPendingActivity);
+    }
+
     // --- Check-in ---------------------------------------------------------------------------
 
     void BeginCheckIn(IReadOnlyList<SessionInfo> sessions, IReadOnlyList<WifiInterface> interfaces, DateTimeOffset now, CancellationToken ct)
     {
         _checkInSent = _state.PendingEvents.ToList();
+        _activitySent = _state.PendingActivity.Take(ActivityPerCheckIn).ToList();
         // The installed-programs list only when it changed since the server last got it.
         var apps = _installed is null ? null : Json.Fingerprint(_installed);
         _appsSending = apps != _appsAcked ? apps : null;
@@ -805,6 +873,7 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
             MaintenanceUntil = _state.MaintenanceUntil,
             Events = _checkInSent,
             Apps = _appsSending is null ? null : _installed,
+            Activity = _activitySent,
         };
         _checkIn = Begin(() => p.Server.CheckInAsync(report, ct));
     }
@@ -827,6 +896,8 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
         _checkInFailures = 0;
         var sentIds = _checkInSent.Select(e => e.Id).ToHashSet();
         if (_state.PendingEvents.RemoveAll(e => sentIds.Contains(e.Id)) > 0) _dirty = true;
+        var sentActivity = _activitySent.Select(r => r.Id).ToHashSet();
+        _state.PendingActivity.RemoveAll(r => sentActivity.Contains(r.Id));
         if (_appsSending is not null) _appsAcked = _appsSending;
         if (response.Config is { } config) ApplyConfig(config, now);
         foreach (var command in response.Commands) RunCommand(command, now);

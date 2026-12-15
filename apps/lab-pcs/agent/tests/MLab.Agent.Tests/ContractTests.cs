@@ -12,7 +12,7 @@ namespace MLab.Agent.Tests;
 public class ContractTests
 {
     const string ServerResponse = """
-        {"commands": [{"id": "c1", "kind": "maintenance", "until": "2026-12-13T15:00:00Z"}], "config": {"checkInSeconds": 30, "offline": {"account": "ogrenci", "prefix": "Lab", "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "stepSeconds": 600, "digits": 6, "enterAfterSeconds": 120, "leaveAfterSeconds": 30, "room": "lab-1"}, "wifi": {"ssid": "Okul", "security": "wpa2-psk", "hidden": false, "allowed": ["Okul", "Okul-5G"], "lock": true, "key": "synthetic-pass-123"}, "wipe": {"enabled": true, "keep": ["MLAB\\yonetici"], "shared": true, "keepPaths": ["C:\\ProgramData\\Vendor"]}, "wallpaper": {"sha256": "6c8e3f1b2a4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7"}, "apps": [{"id": "Example.Zipper", "name": "Zipper", "version": "2.1", "sha256": "1b3694f6f1449fb5ee98cbdae5b3dcce4a86e7f4929e8543dc28b89b55b89187", "type": "msi", "args": "ALLUSERS=1", "detect": "{11111111-2222-3333-4444-555555555555}"}, {"id": "Example.Editor", "name": "Editor", "version": "8.9", "sha256": "2b3694f6f1449fb5ee98cbdae5b3dcce4a86e7f4929e8543dc28b89b55b89187", "type": "exe", "args": "/S"}], "veyonRooms": {"version": "9f1c0a2b3c4d5e6f", "objects": [{"Type": 2, "Uid": "{11111111-2222-3333-4444-555555555555}", "Name": "lab-1"}, {"Type": 3, "Uid": "{11111111-2222-3333-4444-666666666666}", "Name": "LAB1-PC01", "HostAddress": "10.0.0.11", "ParentUid": "{11111111-2222-3333-4444-555555555555}"}]}, "version": "1c8288cdc0a27a2c"}}
+        {"commands": [{"id": "c1", "kind": "maintenance", "until": "2026-12-13T15:00:00Z"}], "config": {"checkInSeconds": 30, "offline": {"account": "ogrenci", "prefix": "Lab", "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "stepSeconds": 600, "digits": 6, "enterAfterSeconds": 120, "leaveAfterSeconds": 30, "room": "lab-1"}, "wifi": {"ssid": "Okul", "security": "wpa2-psk", "hidden": false, "allowed": ["Okul", "Okul-5G"], "lock": true, "key": "synthetic-pass-123"}, "wipe": {"enabled": true, "keep": ["MLAB\\yonetici"], "shared": true, "keepPaths": ["C:\\ProgramData\\Vendor"]}, "wallpaper": {"sha256": "6c8e3f1b2a4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7"}, "apps": [{"id": "Example.Zipper", "name": "Zipper", "version": "2.1", "sha256": "1b3694f6f1449fb5ee98cbdae5b3dcce4a86e7f4929e8543dc28b89b55b89187", "type": "msi", "args": "ALLUSERS=1", "detect": "{11111111-2222-3333-4444-555555555555}"}, {"id": "Example.Editor", "name": "Editor", "version": "8.9", "sha256": "2b3694f6f1449fb5ee98cbdae5b3dcce4a86e7f4929e8543dc28b89b55b89187", "type": "exe", "args": "/S"}], "veyonRooms": {"version": "9f1c0a2b3c4d5e6f", "objects": [{"Type": 2, "Uid": "{11111111-2222-3333-4444-555555555555}", "Name": "lab-1"}, {"Type": 3, "Uid": "{11111111-2222-3333-4444-666666666666}", "Name": "LAB1-PC01", "HostAddress": "10.0.0.11", "ParentUid": "{11111111-2222-3333-4444-555555555555}"}]}, "activity": {"sessions": true, "apps": false, "web": true, "ignoreSites": ["ad.mlab.test", "msftconnecttest.com"]}, "version": "1c8288cdc0a27a2c"}}
         """;
 
     [Fact]
@@ -47,7 +47,10 @@ public class ContractTests
         {
             Type = 3, Uid = "{11111111-2222-3333-4444-666666666666}", Name = "LAB1-PC01", HostAddress = "10.0.0.11", ParentUid = "{11111111-2222-3333-4444-555555555555}",
         }, c.VeyonRooms.Objects[1]);
+        Assert.Equal((true, false, true), (c.Activity!.Sessions, c.Activity.Apps, c.Activity.Web));
+        Assert.Equal(["ad.mlab.test", "msftconnecttest.com"], c.Activity.IgnoreSites);
         Assert.Empty(ConfigRules.Validate(c));
+        Assert.NotEmpty(ConfigRules.Validate(c with { Activity = c.Activity with { IgnoreSites = ["bad domain"] } }));
     }
 
     [Fact]
@@ -61,10 +64,11 @@ public class ContractTests
             Wifi = [new WifiStatus("Wi-Fi", true, true, true, "Okul")],
             Events = [AgentEvent.Create("wifi", DateTimeOffset.UnixEpoch, ("condition", "ok"))],
             Apps = [new InstalledApp("Zipper", "Zipper 2.0", "2.0", "Example")],
+            Activity = [ActivityRecord.Create(DateTimeOffset.UnixEpoch, @"MLAB\25-1409", "web", "youtube.com", "Google Chrome")],
         };
         var json = JsonDocument.Parse(JsonSerializer.Serialize(report, Json.Options)).RootElement;
         // The keys mlab_pcs.app.parse_report reads.
-        foreach (var key in new[] { "agentVersion", "configVersion", "time", "sessions", "wifi", "wifiLocked", "offlineMode", "events", "apps" })
+        foreach (var key in new[] { "agentVersion", "configVersion", "time", "sessions", "wifi", "wifiLocked", "offlineMode", "events", "apps", "activity" })
             Assert.True(json.TryGetProperty(key, out _), key);
         var app = json.GetProperty("apps")[0];
         Assert.Equal(("Zipper", "Zipper 2.0", "2.0", "Example"), (app.GetProperty("key").GetString(), app.GetProperty("name").GetString(),
@@ -74,6 +78,12 @@ public class ContractTests
         var e = json.GetProperty("events")[0];
         Assert.Equal("ok", e.GetProperty("data").GetProperty("condition").GetString());
         Assert.True(e.TryGetProperty("id", out _) && e.TryGetProperty("time", out _) && e.TryGetProperty("kind", out _));
+        // The keys mlab_pcs.app._activity reads.
+        var a = json.GetProperty("activity")[0];
+        Assert.Equal((@"MLAB\25-1409", "web", "youtube.com", "Google Chrome", "1970-01-01T00:00:00+00:00"),
+            (a.GetProperty("user").GetString(), a.GetProperty("kind").GetString(), a.GetProperty("name").GetString(),
+             a.GetProperty("detail").GetString(), a.GetProperty("time").GetString()));
+        Assert.Equal(32, a.GetProperty("id").GetString()!.Length);
     }
 }
 

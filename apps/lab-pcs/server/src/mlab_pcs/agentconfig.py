@@ -22,6 +22,9 @@ from mlab_pcs.config import Settings
 from mlab_pcs.db import App, Pc, Room
 
 TEACHER = "teacher"
+# Sites never logged (ADR 0008): Windows' own connectivity checks and updates. The AD realm is
+# added to them.
+ACTIVITY_IGNORE_SITES = ("msftconnecttest.com", "msftncsi.com", "windowsupdate.com", "delivery.mp.microsoft.com")
 UNASSIGNED = "Atanmamış bilgisayarlar"
 # A PC's check-in address is used while it's fresh. Wi-Fi addresses change, and a stale one may
 # belong to another PC by now, so after this the PC's DNS name is used instead.
@@ -56,6 +59,11 @@ def build(s: Settings, room: Room | None, apps: list[App] | None = None, role: s
                    "shared": s.wipe_shared and not teacher, "keepPaths": list(s.wipe_keep_paths)}
     if s.veyon_config:
         cfg["veyon"] = _veyon(s, teacher)
+    if s.activity and not teacher:
+        activity: dict[str, Any] = {part: part in s.activity for part in ("sessions", "apps", "web")}
+        if activity["web"]:
+            activity["ignoreSites"] = sorted({*ACTIVITY_IGNORE_SITES, *([s.realm.lower()] if s.realm else [])})
+        cfg["activity"] = activity
     if teacher and rooms is not None:
         # Apart from "veyon": a new room list mustn't restart Veyon's service.
         cfg["veyonRooms"] = {"version": _fingerprint(rooms)[:16], "objects": rooms}

@@ -74,6 +74,7 @@ internal static class Installer
         var state = Directory.Exists(Paths.StateDir) ? store.Load() : new AgentState();
         if (state.LockedSsids is { } locked) new WinWifi(NullLogger.Instance).ClearFilters(locked);
         if (state.OfflineAccount is { } account) new WinOfflineAccount().Disable(account);
+        if (state.WebLogOn) new WinActivity().SetWebLog(false); // stops and clears the DNS log
         var shared = new WinSharedFolders();
         var notReopened = 0;
         foreach (var (folder, before) in state.ClosedFolders)
@@ -98,7 +99,7 @@ internal static class Installer
         if (Directory.Exists(Paths.StateDir)) Directory.Delete(Paths.StateDir, recursive: true);
         if (Directory.Exists(WinWallpaper.Dir)) Directory.Delete(WinWallpaper.Dir, recursive: true);
         if (Directory.Exists(WinApps.Dir)) Directory.Delete(WinApps.Dir, recursive: true); // apps it installed stay
-        Console.WriteLine("MLabAgent removed. The Wi-Fi filter is lifted, the offline account disabled, and closed folders reopened.");
+        Console.WriteLine("MLabAgent removed. The Wi-Fi filter is lifted, the offline account disabled, closed folders reopened, and any DNS log cleared.");
         if (!string.Equals(Environment.ProcessPath, Target, StringComparison.OrdinalIgnoreCase) && File.Exists(Target))
             File.Delete(Target);
         return 0;

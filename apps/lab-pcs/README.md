@@ -28,6 +28,9 @@ screen monitoring. Our agent handles the rest:
 - **Apps (ADR 0007):** installs the server's app catalog silently as SYSTEM, from installers the
   server downloaded from winget's catalog and checked by SHA-256. It reports its installed-programs
   list, so an admin can pick an app from one PC for all of them.
+- **Activity log (ADR 0008), off unless the school approves it:** sign-ins and sign-outs, apps
+  opened and closed, and sites visited (domain names, from Windows' DNS log), per user. Only
+  the parts `MLAB_PCS_ACTIVITY` turns on, only on lab PCs. See "Activity log" below.
 - **Status:** reports sessions, Wi-Fi state and events to the server every 30 s.
 
 | Path      | What                                                                            |
@@ -95,6 +98,20 @@ and hides the teacher's PC.
 
 The teacher's private Veyon key isn't sent by the server: import it on each teacher PC by hand
 (`veyon-cli authkeys import <name>/private <file>`).
+
+## Activity log (ADR 0008)
+
+Off unless `MLAB_PCS_ACTIVITY` lists parts (`sessions`, `apps`, `web`). Turning a part on
+needs the school's approval first (ADR 0008). Then, on the server:
+
+```sh
+mlab-pcs activity --user 25-1409 --since 2h        # one student's last two hours, in local time
+mlab-pcs activity --pc LAB1-PC07 --since 2026-12-15 --kind web
+mlab-pcs activity --lookups                         # who looked at the log, and for what
+```
+
+Every `mlab-pcs activity` is itself logged. Entries go after `MLAB_PCS_ACTIVITY_DAYS` (14). A
+part taken off the list is deleted on the server, and the agents stop and clear their DNS log.
 
 ## Apps (ADR 0007)
 

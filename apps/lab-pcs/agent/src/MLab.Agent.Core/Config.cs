@@ -21,6 +21,23 @@ public sealed record AgentConfig
     public IReadOnlyList<AppConfig> Apps { get; init; } = [];
     /// <summary>Teacher PCs only: the rooms and PCs Veyon Master shows.</summary>
     public VeyonRoomsConfig? VeyonRooms { get; init; }
+    /// <summary>The activity log's parts that are on (ADR 0008). Absent: nothing is recorded.</summary>
+    public ActivityConfig? Activity { get; init; }
+}
+
+/// <summary>Which parts of the activity log (ADR 0008) the server has switched on.</summary>
+public sealed record ActivityConfig
+{
+    /// <summary>Sign-ins and sign-outs.</summary>
+    public bool Sessions { get; init; }
+    /// <summary>Apps opened and closed.</summary>
+    public bool Apps { get; init; }
+    /// <summary>Sites visited, from the PC's DNS lookups.</summary>
+    public bool Web { get; init; }
+    /// <summary>Domains never logged, with their subdomains: Windows' own checks, the AD realm.</summary>
+    public IReadOnlyList<string> IgnoreSites { get; init; } = [];
+
+    public bool Any => Sessions || Apps || Web;
 }
 
 /// <summary>ADR 0005: the shared offline account and its rotating code.</summary>

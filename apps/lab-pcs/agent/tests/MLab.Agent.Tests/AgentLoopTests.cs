@@ -34,6 +34,7 @@ public class AgentLoopTests
         public readonly FakeShared Shared = new();
         public readonly FakeWallpaper Wallpaper = new();
         public readonly FakeApps Apps = new();
+        public readonly FakeActivity Activity = new();
         public readonly AgentLoop Loop;
         public bool ShuttingDown;
 
@@ -41,7 +42,7 @@ public class AgentLoopTests
         {
             Store.State.Config = saved;
             Wifi.Account = Account;
-            Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store, Shared, Wallpaper, Apps),
+            Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store, Shared, Wallpaper, Apps, Activity),
                 NullLogger.Instance, Time, "0.1.0") { WakeSettle = TimeSpan.Zero, SystemShutdown = () => ShuttingDown };
             Loop.Start();
         }
@@ -607,6 +608,110 @@ public class AgentLoopTests
 
     // --- Fakes -------------------------------------------------------------------------------
 
+    // --- Activity log (ADR 0008) --------------------------------------------------------------
+
+    static readonly ActivityConfig AllActivity = new() { Sessions = true, Apps = true, Web = true, IgnoreSites = ["ad.mlab.test"] };
+    const string Chrome = @"C:\Program Files\Google\Chrome\Application\chrome.exe";
+
+    [Fact]
+    public async Task Off_by_default_it_records_nothing_and_never_touches_the_dns_log()
+    {
+        var f = new Fakes(Config);
+        await f.Steps(2);
+        f.Sessions.Current = [new SessionInfo(2, "MLAB", "25-1409", "active")];
+        f.Activity.Running = [new UserProcess(10, 2, @"MLAB\25-1409", Chrome, "Google Chrome")];
+        await f.Steps(10);
+        Assert.Empty(f.Activity.WebLog);
+        Assert.Empty(f.Loop.State.PendingActivity);
+        Assert.All(f.Server.Reports, r => Assert.Empty(r.Activity));
+    }
+
+    [Fact]
+    public async Task Records_a_lesson_and_sends_it_with_check_ins()
+    {
+        var f = new Fakes(Config with { Activity = AllActivity });
+        await f.Steps(1); // starts quietly
+        Assert.Equal([true], f.Activity.WebLog);
+        Assert.True(f.Store.State.WebLogOn);
+
+        f.Sessions.Current = [new SessionInfo(2, "MLAB", "25-1409", "active")];
+        await f.Steps(1);
+        f.Activity.Running = [new UserProcess(10, 2, @"MLAB\25-1409", Chrome, "Google Chrome"),
+            new UserProcess(11, 2, @"MLAB\25-1409", Chrome, "Google Chrome")];
+        await f.Steps(1);
+        f.Activity.Queued.Add(new DnsLookup(f.Time.GetUtcNow(), 11, "www.youtube.com"));
+        f.Activity.Queued.Add(new DnsLookup(f.Time.GetUtcNow(), 11, "i.ytimg.com"));
+        f.Activity.Queued.Add(new DnsLookup(f.Time.GetUtcNow(), 11, "dc1.ad.mlab.test"));
+        await f.Steps(1);
+        f.Activity.Running = [];
+        f.Sessions.Current = [];
+        await f.Steps(10);
+
+        var sent = f.Server.Reports.SelectMany(r => r.Activity).ToList();
+        Assert.Equal([("sign-in", @"MLAB\25-1409"), ("app-open", "Google Chrome"), ("web", "youtube.com"),
+            ("web", "ytimg.com"), ("app-close", "Google Chrome"), ("sign-out", @"MLAB\25-1409")],
+            sent.Select(r => (r.Kind, r.Name)));
+        Assert.All(sent, r => Assert.Equal(@"MLAB\25-1409", r.User));
+        Assert.Equal("Google Chrome", sent[2].Detail);
+        Assert.Empty(f.Loop.State.PendingActivity); // delivered
+        Assert.DoesNotContain(f.Server.Reports.SelectMany(r => r.Events), e => e.Kind is "web" or "app-open");
+    }
+
+    [Fact]
+    public async Task Switching_off_drops_what_is_pending_and_stops_the_dns_log()
+    {
+        var f = new Fakes(Config with { Activity = AllActivity });
+        f.Server.Fail = true; // nothing gets delivered
+        await f.Steps(1);
+        f.Sessions.Current = [new SessionInfo(2, "MLAB", "25-1409", "active")];
+        await f.Steps(2);
+        Assert.Single(f.Loop.State.PendingActivity);
+
+        f.Loop.State.Config = Config with { Activity = AllActivity with { Sessions = false } };
+        await f.Steps(1);
+        Assert.Empty(f.Loop.State.PendingActivity); // the sessions part is off: its entries go
+
+        f.Sessions.Current = [];
+        f.Loop.State.Config = Config;
+        f.Time.Advance(TimeSpan.FromMinutes(10));
+        await f.Steps(1);
+        Assert.Equal([true, false], f.Activity.WebLog);
+        Assert.False(f.Store.State.WebLogOn);
+        Assert.Empty(f.Loop.State.PendingActivity);
+    }
+
+    [Fact]
+    public async Task Sites_wait_until_the_dns_log_is_really_on()
+    {
+        var f = new Fakes(Config with { Activity = AllActivity });
+        f.Activity.FailWebLog = true;
+        f.Sessions.Current = [new SessionInfo(2, "MLAB", "25-1409", "active")];
+        f.Activity.Running = [new UserProcess(10, 2, @"MLAB\25-1409", Chrome, "Google Chrome")];
+        await f.Steps(2);
+        f.Activity.Queued.Add(new DnsLookup(f.Time.GetUtcNow(), 10, "youtube.com"));
+        await f.Steps(2);
+        Assert.DoesNotContain(f.Loop.State.PendingActivity.Concat(f.Server.Reports.SelectMany(r => r.Activity)), r => r.Kind == "web");
+        Assert.Contains(f.Loop.State.PendingEvents.Concat(f.Server.Reports.SelectMany(r => r.Events)),
+            e => e.Kind == "error" && e.Data["what"] == "start recording DNS lookups");
+    }
+
+    [Fact]
+    public async Task At_shutdown_sessions_sign_out_and_apps_close()
+    {
+        var f = new Fakes(Config with { Activity = AllActivity with { Web = false } });
+        f.Server.Fail = true;
+        f.Sessions.Current = [new SessionInfo(2, "MLAB", "25-1409", "active")];
+        f.Activity.Running = [new UserProcess(10, 2, @"MLAB\25-1409", Chrome, "Google Chrome")];
+        await f.Steps(2); // both were there at start: nothing logged
+        Assert.Empty(f.Loop.State.PendingActivity);
+
+        f.Loop.Stop(systemShutdown: false); // an upgrade: they carry on
+        Assert.Empty(f.Store.State.PendingActivity);
+        f.Loop.Stop(systemShutdown: true);
+        Assert.Equal([("app-close", "Google Chrome"), ("sign-out", @"MLAB\25-1409")],
+            f.Store.State.PendingActivity.Select(r => (r.Kind, r.Name)));
+    }
+
     // --- Teacher PCs: Veyon Master's room list ------------------------------------------------
 
     static VeyonRoomsConfig Rooms(string version, int pcs) => new()
@@ -947,6 +1052,26 @@ public class AgentLoopTests
             if (ExitCode is 0 or 3010 && app.Detect is { } key && !Entries.Any(e => e.Key == key))
                 Entries.Add(new InstalledApp(key, app.Name, app.Version, null));
             return Task.FromResult(ExitCode);
+        }
+    }
+
+    internal sealed class FakeActivity : IActivitySource
+    {
+        public List<UserProcess> Running = [];
+        public readonly List<DnsLookup> Queued = [];
+        public readonly List<bool> WebLog = [];
+        public bool FailWebLog;
+        public IReadOnlyList<UserProcess> Processes() => Running.ToList();
+        public void SetWebLog(bool on)
+        {
+            if (FailWebLog) throw new InvalidOperationException("no event log");
+            WebLog.Add(on);
+        }
+        public IReadOnlyList<DnsLookup> Lookups()
+        {
+            var lookups = Queued.ToList();
+            Queued.Clear();
+            return lookups;
         }
     }
 

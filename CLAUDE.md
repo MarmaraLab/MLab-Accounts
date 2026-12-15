@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0004 are accepted; 0005–0007 are proposed. The first code, the school registry (`registry/`), is in progress.
+ADRs 0001–0004 are accepted; 0005–0008 are proposed. The first code, the school registry (`registry/`), is in progress.
 
 1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
@@ -48,6 +48,8 @@ ADRs 0001–0004 are accepted; 0005–0007 are proposed. The first code, the sch
 7. **Lab PC apps**: ADR 0007 (proposed). The agent reports installed programs; the server matches
    them to winget's catalog, downloads and hash-checks installers, and every agent installs them
    silently. Tested with agent 0.5.0.
+8. **Lab PC activity log**: ADR 0008 (proposed). Sign-ins, apps opened and sites visited, per user,
+   behind a master switch (`MLAB_PCS_ACTIVITY`) that's off until the school approves it (agent 0.7.0).
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 

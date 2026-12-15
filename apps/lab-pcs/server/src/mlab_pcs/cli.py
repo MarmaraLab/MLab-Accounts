@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from mlab_pcs import agentconfig, codes, winget
-from mlab_pcs.config import ConfigError, Settings, load_env_file, valid_room
+from mlab_pcs.config import ACTIVITY_KINDS, ConfigError, Settings, load_env_file, valid_room
 from mlab_pcs.db import App, Database, InstalledApp, Pc, iso, utc_now
 
 _PC_NAME = re.compile(r"^[A-Za-z0-9-]{1,15}$")
@@ -74,6 +74,20 @@ def build_parser() -> argparse.ArgumentParser:
     apps.add_argument("target", nargs="?", help="a PC (installed), search text, winget ID, or app name (with --from)")
     apps.add_argument("--from", dest="from_pc", metavar="PC", help="add: pick the app from what this PC has installed")
     apps.add_argument("--version", help="add: a version other than the latest")
+
+    activity = sub.add_parser(
+        "activity", help="the activity log (ADR 0008): sign-ins, apps opened, sites visited",
+        description="Shows the activity log, newest last, in the server's local time. Each look is itself "
+                    "logged, with who looked and for what: see --lookups. Recorded only for the parts "
+                    "MLAB_PCS_ACTIVITY turns on, and only on lab PCs.")
+    activity.add_argument("--user", help="a student's username, or DOMAIN\\name")
+    activity.add_argument("--pc")
+    activity.add_argument("--since", help="how far back: 90m, 2h, 3d, or a date or time (2026-12-15, 2026-12-15T10:00)")
+    activity.add_argument("--until", help="up to: the same forms as --since")
+    activity.add_argument("--kind", action="append", choices=list(ACTIVITY_KINDS),
+                          help="only this part (repeatable): sessions, apps or web")
+    activity.add_argument("--limit", type=int, default=500)
+    activity.add_argument("--lookups", action="store_true", help="show who looked at the log, and for what")
     return p
 
 
@@ -248,6 +262,71 @@ def cmd_config(args: argparse.Namespace, settings: Settings, db: Database) -> in
     return 0
 
 
+_ACTIVITY_WORDS = {"sign-in": "signed in", "sign-out": "signed out", "app-open": "opened",
+                   "app-close": "closed", "web": "visited"}
+
+
+def cmd_activity(args: argparse.Namespace, settings: Settings, db: Database) -> int:
+    now = utc_now()
+    if args.lookups:
+        rows = [[_local(lookup.at), lookup.by, str(lookup.rows), lookup.query] for lookup in db.activity_lookups(args.limit)]
+        if rows:
+            _table(["TIME", "WHO", "ROWS", "LOOKED FOR"], rows)
+        else:
+            print("Nobody has looked at the activity log yet.")
+        return 0
+
+    since, until = _when(args.since, now), _when(args.until, now)
+    kinds = {kind for part in args.kind for kind in ACTIVITY_KINDS[part]} if args.kind else None
+    pc = _pc_arg(args.pc) if args.pc else None
+    entries = db.activity(args.user, pc, since, until, kinds, args.limit)
+    query = " ".join(f"--{name} {value}" for name, value in (
+        ("user", args.user), ("pc", pc), ("since", args.since), ("until", args.until),
+        ("kind", ",".join(args.kind or [])), ("limit", args.limit if args.limit != 500 else None)) if value) or "everything"
+    db.log_activity_lookup(now, _who(), query, len(entries))
+
+    if not settings.activity:
+        print("The activity log is off: MLAB_PCS_ACTIVITY is empty. Agents record nothing, and the server "
+              "deletes what it still has.\n")
+    rows = [[_local(a.at), a.pc, a.account, _ACTIVITY_WORDS.get(a.kind, a.kind), a.name, a.detail or ""]
+            for a in entries]
+    if rows:
+        _table(["TIME", "PC", "USER", "WHAT", "NAME", "DETAIL"], rows)
+    else:
+        print("Nothing found.")
+    return 0
+
+
+def _when(text: str | None, now: datetime) -> datetime | None:
+    """90m, 2h or 3d ago, or a date or time in the server's local time."""
+    if not text:
+        return None
+    if m := re.fullmatch(r"(\d+)([mhd])", text.strip()):
+        unit = {"m": "minutes", "h": "hours", "d": "days"}[m[2]]
+        return now - timedelta(**{unit: int(m[1])})
+    try:
+        t = datetime.fromisoformat(text.strip())
+    except ValueError:
+        raise UserError(f"not a time: {text} (use 90m, 2h, 3d, 2026-12-15 or 2026-12-15T10:00)") from None
+    return (t if t.tzinfo else t.astimezone()).astimezone(timezone.utc)
+
+
+def _local(at: str) -> str:
+    try:
+        return datetime.fromisoformat(at).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return at
+
+
+def _who() -> str:
+    import getpass
+
+    try:
+        return getpass.getuser()
+    except (KeyError, OSError):
+        return "unknown"
+
+
 def cmd_apps(args: argparse.Namespace, settings: Settings, db: Database) -> int:
     try:
         return _APP_ACTIONS[args.action](args, settings, db)
@@ -382,6 +461,7 @@ COMMANDS = {
     "serve": cmd_serve, "rooms": cmd_rooms, "assign": cmd_assign, "pcs": cmd_pcs, "events": cmd_events,
     "code": cmd_code, "enroll": cmd_enroll, "maintenance": cmd_maintenance, "wipe": cmd_wipe, "config": cmd_config,
     "apps": cmd_apps, "role": cmd_role, "forget": cmd_forget, "veyon-rooms": cmd_veyon_rooms,
+    "activity": cmd_activity,
 }
 
 

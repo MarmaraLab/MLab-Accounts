@@ -16,7 +16,7 @@ import json
 import logging
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -29,13 +29,14 @@ from starlette.routing import Route
 from mlab_pcs import agentconfig
 from mlab_pcs.auth import Authenticator, computer_name
 from mlab_pcs.config import Settings
-from mlab_pcs.db import Database, Event, InstalledApp, utc_now
+from mlab_pcs.db import Activity, Database, Event, InstalledApp, iso, utc_now
 
 log = logging.getLogger(__name__)
 
 MAX_BODY = 1_000_000
 MAX_EVENTS = 500
 MAX_INSTALLED = 2000
+MAX_ACTIVITY = 1000
 
 
 class BadReport(ValueError):
@@ -49,6 +50,7 @@ class Report:
     status: dict[str, Any]
     events: list[Event]
     installed: list[InstalledApp] | None = None
+    activity: list[Activity] = field(default_factory=list)
 
 
 def parse_report(body: Any, pc: str) -> Report:
@@ -84,15 +86,22 @@ def parse_report(body: Any, pc: str) -> Report:
         installed = [InstalledApp(key, name, _text(a.get("version"), 64), _text(a.get("publisher"), 256))
                      for a in raw_apps if isinstance(a, dict)
                      and (key := _text(a.get("key"), 256)) and (name := _text(a.get("name"), 256))]
-    return Report(agent_version, config_version, status, events, installed)
+    raw_activity = body.get("activity") or []
+    if not isinstance(raw_activity, list) or len(raw_activity) > MAX_ACTIVITY:
+        raise BadReport(f"activity must be a list of at most {MAX_ACTIVITY}")
+    activity = [a for a in (_activity(raw, pc) for raw in raw_activity) if a is not None]
+    return Report(agent_version, config_version, status, events, installed, activity)
 
 
 def handle_checkin(db: Database, settings: Settings, pc: str, principal: str, report: Report,
                    address: str | None, now: datetime) -> dict[str, Any]:
-    room, commands = db.record_checkin(pc, principal, now, report.agent_version, report.config_version,
-                                       address, report.status, report.events, report.installed)
     me = db.pc(pc)
     role = me.role if me else "lab"
+    # Only the parts of the activity log that are on, and never from a teacher's PC.
+    kinds = settings.activity_kinds() if role != agentconfig.TEACHER else set()
+    activity = [a for a in report.activity if a.kind in kinds]
+    room, commands = db.record_checkin(pc, principal, now, report.agent_version, report.config_version,
+                                       address, report.status, report.events, report.installed, activity)
     rooms = None
     if role == agentconfig.TEACHER:
         rooms = agentconfig.veyon_rooms(settings, db.pcs(), [r.name for r, _ in db.rooms()], now)
@@ -170,6 +179,12 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
                 removed = await run_in_threadpool(db.prune_events, now() - timedelta(days=settings.event_days))
                 if removed:
                     log.info("Pruned %d events older than %d days", removed, settings.event_days)
+                # Also the activity log of every part that's off: off means nothing is kept.
+                removed = await run_in_threadpool(db.prune_activity, now() - timedelta(days=settings.activity_days),
+                                                  settings.activity_kinds(), now())
+                if removed:
+                    log.info("Deleted %d activity log entries (older than %d days, or of parts that are off)",
+                             removed, settings.activity_days)
                 await asyncio.sleep(6 * 3600)
 
         task = asyncio.create_task(prune())
@@ -201,6 +216,20 @@ def _fields(item: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
         elif isinstance(v, str):
             out[k] = v[:64]
     return out
+
+
+def _activity(raw: Any, pc: str) -> Activity | None:
+    if not isinstance(raw, dict):
+        return None
+    entry_id, kind = _text(raw.get("id"), 64), _text(raw.get("kind"), 16)
+    account, name = _text(raw.get("user"), 128), _text(raw.get("name"), 256)
+    try:
+        at = datetime.fromisoformat(str(raw.get("time")))
+    except ValueError:
+        return None
+    if not (entry_id and kind and account and name) or at.tzinfo is None:
+        return None
+    return Activity(entry_id, pc, account, iso(at), kind, name, _text(raw.get("detail"), 512))
 
 
 def _event(raw: Any, pc: str) -> Event | None:
