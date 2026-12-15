@@ -395,6 +395,26 @@ in a third volume.
 veyon-master/sync-rooms.sh <mlab-pcs .env>   # runs until stopped
 ```
 
+### Round 8: the dashboard (ADR 0009, 2026-12-15)
+
+Made-up staff accounts: `ogretmen1` in "MLab Teachers", `ogretmen2` in "Fen Ogretmenleri" (a group
+inside "MLab Teachers"), and `bt-yonetici` in "MLab PC Admins". The server's keytab also holds
+`mlab-pcs-svc`'s own principal, for LDAPS.
+
+School PCs' browsers sign in to the dashboard with Windows only if the server is on their
+allow-list. That's [`gpo/browser-sign-in.json`](gpo/browser-sign-in.json), linked to `OU=MLab`
+so teacher PCs get it too. `gpo create` needs `-U Administrator` here:
+
+```sh
+samba-tool gpo create "MLab browser sign-in" -U Administrator
+samba-tool gpo load <GUID> -U Administrator < gpo/browser-sign-in.json
+samba-tool gpo setlink "OU=MLab,DC=ad,DC=mlab,DC=test" <GUID> -U Administrator
+```
+
+After `gpupdate /target:computer /force`, the laptop had `AuthServerAllowlist` for Edge and
+Chrome, and Firefox's SPNEGO entry. The agent's browser DNS policies (ADR 0008) remove only their
+own values, so the two don't clash.
+
 ## Per-student quotas (tested 2026-12-11)
 
 Home folders sit on their own XFS filesystem mounted with `prjquota`. `quotas.sh` makes each
