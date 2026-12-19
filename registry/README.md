@@ -7,7 +7,10 @@ The school registry (ADR 0004). It reads the school's student list and keeps Sam
 - printable password slips
 
 It also runs the yearly lifecycle: class changes, leavers, returning students and reused
-numbers.
+numbers, and makes staff accounts (ADR 0010).
+
+Day to day it's used from the dashboard's Accounts section (ADR 0010), through `mlab-registry
+serve`. The command line below does the same jobs on the server.
 
 ## Use
 
@@ -18,6 +21,7 @@ uv run mlab-registry import students.xlsx --apply    # creates/updates accounts,
 uv run mlab-registry review                          # conflicts that need a human decision
 uv run mlab-registry reset 26-1409                   # new initial password + slip
 uv run mlab-registry list --class 9-A
+uv run mlab-registry serve                           # the web service for the dashboard (below)
 ```
 
 - **Full import vs `--partial`.** A full import treats the file as the complete list of
@@ -31,6 +35,28 @@ uv run mlab-registry list --class 9-A
   name is never guessed at. It becomes a review item. Resolve it with
   `review resolve ID --same` (the same student, renamed) or `--new` (a reused number: the old
   account is disabled and a new one created).
+
+## The web service (`serve`, ADR 0010)
+
+`mlab-registry serve` answers the dashboard's `/api/accounts/...` requests, which the PC server
+(`apps/lab-pcs/server`) passes on after signing the user in. It listens on a loopback address
+(`MLAB_REGISTRY_LISTEN`, `127.0.0.1:8450` by default) and accepts only requests carrying
+`MLAB_REGISTRY_TOKEN`, the same secret as the PC server's `MLAB_PCS_REGISTRY_TOKEN`. The PC server
+says who the user is and what they may do:
+- **reset:** everyone signed in to the dashboard (teachers, PC admins, account admins) can find an
+  active student, at most 20 results, and reset their password.
+- **accounts:** account admins (`MLAB_PCS_ACCOUNT_ADMINS` on the PC server) also get the student
+  list and pages, imports, decisions, student edits, staff and the history.
+
+New passwords go back to the browser once, with a printable slip page; nothing is written to
+`MLAB_SLIPS_DIR`. The service keeps no access log, since searches carry student names. Every
+change is recorded with the dashboard user's account; changes from the command line record
+`<user> (command line)`.
+
+**Staff accounts** are `name.surname` (first given name, whole surname, ASCII), never reused, in
+`OU=Staff`, with an `H:` folder (`MLAB_QUOTA_STAFF`) and the groups their role needs:
+`MLAB_TEACHERS_GROUP`, `MLAB_ADMINS_GROUP` and `MLAB_ACCOUNT_ADMINS_GROUP`. Those groups must
+exist; they're the ones the PC server's dashboard settings name.
 
 ## Where it runs
 

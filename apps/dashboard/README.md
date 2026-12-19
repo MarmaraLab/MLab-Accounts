@@ -1,12 +1,18 @@
-# Lab PC dashboard
+# MLab dashboard
 
-The web dashboard for teachers and admins (ADR 0009): PCs and who's signed in, the app catalog
-(ADR 0007), rooms and their teachers, the activity log and its switch (ADR 0008), and the record
-of changes. It's a Next.js app (App Router, TypeScript) with Tailwind, shadcn/ui and SWR.
+The web dashboard for teachers and admins. Two sections:
+- **Lab PCs** (ADR 0009): PCs and who's signed in, the app catalog (ADR 0007), rooms and their
+  teachers, the activity log and its switch (ADR 0008), and the record of changes.
+- **Accounts** (ADR 0010): everyone signed in can find a student and reset their password;
+  account admins also import the school's student list, edit students, settle the import's
+  decisions, manage staff accounts and read the history.
+
+It's a Next.js app (App Router, TypeScript) with Tailwind, shadcn/ui and SWR.
 
 It's built to plain files with `output: "export"`, and the PC server (`mlab-pcs`) serves them:
-Node.js is needed to build, not to run. All data comes from the server's JSON API,
-`/api/manage/...`, on the same address. Sign-in is the browser's Windows sign-in (Kerberos).
+Node.js is needed to build, not to run. All data comes from the server's JSON API on the same
+address: `/api/manage/...` for lab PCs, and `/api/accounts/...`, which the PC server passes on to
+the registry's service (`mlab-registry serve`). Sign-in is the browser's Windows sign-in (Kerberos).
 
 ```sh
 npm ci
@@ -23,9 +29,9 @@ Kept movable into the later lab app, so it uses no Next.js server features.
 
 | Path | What |
 | --- | --- |
-| `src/app/` | One thin page per route: `/`, `/apps/`, `/activity/`, `/rooms/`, `/changes/` |
-| `src/features/<area>/` | Each page's components: `pcs`, `apps`, `activity`, `rooms`, `changes` |
-| `src/components/` | The app shell, sign-in gate, and small shared pieces |
+| `src/app/` | One thin page per route: `/`, `/apps/`, `/activity/`, `/rooms/`, `/changes/`, and `/accounts/` with `import/`, `decisions/`, `staff/`, `history/` |
+| `src/features/<area>/` | Each page's components: `pcs`, `apps`, `activity`, `rooms`, `changes`, `accounts` |
+| `src/components/` | The app shell (its navigation shows each user only what they may use), sign-in gate, and small shared pieces |
 | `src/components/ui/` | shadcn/ui components, added with `npx shadcn add` |
 | `src/lib/api.ts` | The API's types and fetch wrapper |
 

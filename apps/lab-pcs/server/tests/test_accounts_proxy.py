@@ -123,6 +123,13 @@ def test_registry_settings_are_checked(settings: Settings) -> None:
     assert any("MLAB_PCS_REGISTRY_TOKEN" in e for e in short.dashboard_problems())
 
 
+def test_search_terms_stay_out_of_the_log(client: TestClient, caplog: pytest.LogCaptureFixture) -> None:
+    sign_in(client, "ogretmen1")
+    with caplog.at_level(logging.INFO):
+        client.get("/api/accounts/students", params={"q": "yılmaz"})
+    assert "lmaz" not in caplog.text
+
+
 def test_access_log_lines_lose_their_query_strings() -> None:
     record = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d',
                                ("10.0.0.5:5000", "GET", "/api/accounts/students?q=yilmaz", "1.1", 200), None)

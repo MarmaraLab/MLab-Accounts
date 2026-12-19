@@ -74,7 +74,7 @@ class Worker:
         self.open_directory = open_directory
         self.ensure_homes = ensure_homes
         self.db_path = db_path or cfg.db_path
-        self.changes = 0  # writes through this service; with the event log, marks a preview stale
+        self.changes = 0  # writes here that can change students; with the event log, marks a preview stale
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="registry")
         self._db: Database | None = None
 
@@ -84,13 +84,14 @@ class Worker:
         return self._db
 
     def marker(self) -> tuple[int, int]:
-        return self.changes, self.db().last_event_id()
+        return self.changes, self.db().last_student_change()
 
-    async def run(self, caller: Caller, fn: Callable[[Database], Any], *, write: bool = False) -> Any:
+    async def run(self, caller: Caller, fn: Callable[[Database], Any], *, students: bool = False) -> Any:
+        """students: the work may change students (not just a password, or staff)."""
         def job() -> Any:
             db = self.db()
             db.actor = caller.account
-            changed = write
+            changed = students
             try:
                 return fn(db)
             except ApiError:
@@ -208,14 +209,14 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
             result["staff"] = _staff_json(out.staff)
         return result
 
-    async def with_registry(caller: Caller, fn: Callable[[Registry, Database], Any]) -> Any:
+    async def with_registry(caller: Caller, fn: Callable[[Registry, Database], Any], students: bool = True) -> Any:
         def job(db: Database) -> Any:
             registry, close = worker.registry(db)
             try:
                 return fn(registry, db)
             finally:
                 close()
-        return await worker.run(caller, job, write=True)
+        return await worker.run(caller, job, students=students)
 
     def year_of(request: Request) -> int:
         raw = request.query_params.get("year", "")
@@ -293,7 +294,7 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
     @endpoint(RESET)
     async def reset_student(request: Request, caller: Caller) -> dict[str, Any]:
         username = request.path_params["username"]
-        out = await with_registry(caller, lambda registry, db: registry.reset([username]))
+        out = await with_registry(caller, lambda registry, db: registry.reset([username]), students=False)
         log.info("Password reset: %s by %s", username, caller.account)
         return outcome_json(out)
 
@@ -401,7 +402,8 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
         data = await body(request)
         given, surname, role = (str(data.get(k, "")) for k in ("given", "surname", "role"))
         accounts = bool(data.get("accounts", False))
-        out = await with_registry(caller, lambda registry, db: registry.add_staff(given, surname, role, accounts))
+        out = await with_registry(caller, lambda registry, db: registry.add_staff(given, surname, role, accounts),
+                                  students=False)
         return outcome_json(out)
 
     @endpoint(ACCOUNTS)
@@ -415,12 +417,13 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
             registry.update_staff(username, **changes)
             return {"staff": _staff_json(db.staff_member(username))}
 
-        return await with_registry(caller, edit)
+        return await with_registry(caller, edit, students=False)
 
     @endpoint(ACCOUNTS)
     async def reset_staff(request: Request, caller: Caller) -> dict[str, Any]:
         username = request.path_params["username"]
-        return outcome_json(await with_registry(caller, lambda registry, db: registry.reset_staff(username)))
+        return outcome_json(await with_registry(caller, lambda registry, db: registry.reset_staff(username),
+                                                students=False))
 
     # --- History --------------------------------------------------------------------------
 

@@ -23,7 +23,7 @@ into the school's larger lab app.
 | Students | Search by name, number, username or class. A student's page shows their classes by year and their history; there an account admin fixes the name, changes the class, or disables and re-enables the account. |
 | Password reset | A new initial password, shown once, to read out or print. The student must change it at the next sign-in. |
 | Import | Upload the school's `.xlsx`, `.xls` or `.csv`. A preview shows who would be created, moved, brought back or disabled, and what needs a decision. Nothing changes until it's confirmed. The new accounts' slips come back as a page to print. |
-| Decisions | The reused-number cases (ADR 0004) as two buttons: the same student, or a new one. |
+| Decisions | The reused-number cases (ADR 0004) as buttons: the same student, a new one, or ignore the row. |
 | Staff | Add a teacher or admin with their name and role; disable one who leaves; reset their password. |
 | History | Every change, with who made it. |
 
@@ -41,8 +41,9 @@ Teachers can reset any active student's password, not only their own classes': t
 timetable yet. Each reset is recorded with the teacher's name.
 
 Account admins are members of a new AD group named in `MLAB_PCS_ACCOUNT_ADMINS`, for IT and
-whoever handles the student lists. They need not be teachers or PC admins. The dashboard's other
-roles (ADR 0009) are unchanged.
+whoever handles the student lists. They need not be teachers or PC admins: one who is neither
+signs in to the dashboard and sees only Accounts. The dashboard's other roles (ADR 0009) are
+unchanged.
 
 **Staff accounts:**
 - The username is `name.surname`: the first given name and the whole surname, lowercase, with
@@ -62,6 +63,9 @@ roles (ADR 0009) are unchanged.
 **Passwords** are made by the registry, set in AD, and shown once in the browser. They're never
 stored, and never written to the server's logs. The command line still writes its slip files.
 
+Searches carry student names in their URLs, so neither server logs those: the registry keeps no
+access log, and the PC server's leaves out query strings.
+
 **The registry runs as its own service.** `mlab-registry serve` listens on the server itself
 only. It holds the credentials that change AD, and it runs the home-folder commands. The PC
 server holds neither:
@@ -75,7 +79,8 @@ server holds neither:
 
 **Imports from the browser:**
 - The uploaded file is read and deleted at once. The preview is kept in memory for 30 minutes.
-- Applying a preview is refused if anything in the registry changed after it was made.
+- Applying a preview is refused if a student changed after it was made, by another import, an
+  edit or a decision. Password resets and staff changes don't count: they can't change a plan.
 - Disabling students needs their number typed in, as on the command line.
 
 **Every change is recorded** with who made it: from the dashboard, the user's account; from the
@@ -84,8 +89,8 @@ command line, `<user> (command line)`.
 ## Consequences
 
 - A teacher could reset a student's password and sign in as them. The student would find their
-  password no longer works, and the reset is recorded with the teacher's name. The school
-  accepted this so that forgotten passwords get fixed during the lesson.
+  password no longer works, and the reset is recorded with the teacher's name. This is accepted
+  so that forgotten passwords get fixed during the lesson.
 - An import of hundreds of new students runs within one request and can take minutes.
 - The server runs one more process. It's small, and the deploy bootstrap starts it with the
   others.

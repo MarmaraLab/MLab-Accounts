@@ -63,7 +63,7 @@ The web dashboard for teachers and admins (ADR 0009), which `mlab-pcs` serves, i
 
 ```sh
 (cd server && uv sync && uv run pytest)           # server, synthetic data
-(cd dashboard && npm ci && npm run lint && npm run build)   # dashboard -> dashboard/out
+(cd ../dashboard && npm ci && npm run lint && npm run build)   # dashboard -> apps/dashboard/out
 cd agent
 dotnet test                                        # core logic, synthetic data, runs on Linux
 dotnet publish src/MLab.Agent -c Release -o dist   # dist/mlab-agent.exe, self-contained win-x64
@@ -126,6 +126,11 @@ To set it up:
 4. Let school PCs' browsers sign in to it, by GPO: Edge and Chrome `AuthServerAllowlist` =
    `pcs.ad.example.org`, Firefox `Authentication` > `SPNEGO` the same. Private (InPrivate,
    incognito) windows don't sign in with Windows.
+5. For the Accounts section (ADR 0010): create a third group, for example `MLab Account Admins`,
+   and name it in `MLAB_PCS_ACCOUNT_ADMINS`; run `mlab-registry serve` on the same machine
+   (`registry/README.md`); and set `MLAB_PCS_REGISTRY_URL` and `MLAB_PCS_REGISTRY_TOKEN` to its
+   address and token. Everyone who can sign in may then reset a student's password; account
+   admins manage the rest. Account admins without a lab PC role see only Accounts.
 
 ## Activity log (ADR 0008)
 

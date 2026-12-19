@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0004 are accepted; 0005–0009 are proposed. The first code, the school registry (`registry/`), is in progress.
+ADRs 0001–0004 are accepted; 0005–0010 are proposed. The first code, the school registry (`registry/`), is in progress.
 
 1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
@@ -53,6 +53,11 @@ ADRs 0001–0004 are accepted; 0005–0009 are proposed. The first code, the sch
 9. **Lab PC dashboard**: ADR 0009 (proposed). A Next.js + shadcn/ui app in `apps/dashboard/`,
    built to static files that `mlab-pcs` serves, for teachers and admins. Sign-in is Windows
    (Kerberos); roles come from AD groups. Meant to move into a larger lab app later.
+10. **Account management**: ADR 0010 (proposed). The dashboard's Accounts section: teachers find
+   a student and reset their password; account admins (a new AD group) import student lists,
+   edit students, settle decisions and manage staff accounts (`name.surname`, never reused). The
+   PC server passes `/api/accounts/...` on to `mlab-registry serve`, which listens on loopback
+   only and holds the AD-write credentials. Tested on the trial (2026-12-19).
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 
@@ -65,7 +70,8 @@ This folder is a monorepo: the core auth service plus the systems that connect t
 | `docs/decisions/`  | ADRs, numbered, one decision per file. Format is in its README.       |
 | `spikes/`          | Throwaway experiments that inform ADRs. They're not production code; keep each one's findings in its README. |
 | `registry/`        | The school registry (ADR 0004): imports student lists and manages AD accounts, home folders, quotas and password slips. |
-| `apps/lab-pcs/`    | Lab PC management (ADR 0006): the `mlab-agent` Windows service, the `mlab-pcs` server it checks in with, and the dashboard (ADR 0009). |
+| `apps/lab-pcs/`    | Lab PC management (ADR 0006): the `mlab-agent` Windows service and the `mlab-pcs` server it checks in with. |
+| `apps/dashboard/`  | The web dashboard (ADRs 0009, 0010) that `mlab-pcs` serves: lab PCs and accounts. |
 | `apps/<name>/` (planned) | Each system that authenticates against the core. Each has its own README, plus its own `CLAUDE.md` when it has its own rules. |
 | `deploy/` (planned) | Compose files, bootstrap script, ops notes.                          |
 
@@ -76,7 +82,8 @@ Create a planned directory only when there's something to put in it.
 - Registry tests: `cd registry && uv sync && uv run pytest` (synthetic data only).
 - Registry against the local trial: create `registry/.env` from the trial block in
   `registry/.env.example`, then run `uv run mlab-registry import <file>`. It's a dry run unless
-  `--apply` is given.
+  `--apply` is given. `uv run mlab-registry serve` runs the web service for the dashboard's
+  Accounts section (ADR 0010).
 - Agent tests: `cd apps/lab-pcs/agent && dotnet test` (core logic, runs on Linux). Windows build:
   `dotnet publish src/MLab.Agent -c Release -o dist` gives a self-contained `dist/mlab-agent.exe`.
 - PC server tests: `cd apps/lab-pcs/server && uv sync && uv run pytest`. Building `gssapi` needs the MIT Kerberos headers.

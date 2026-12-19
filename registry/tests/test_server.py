@@ -90,6 +90,18 @@ def test_a_preview_is_refused_once_accounts_changed_or_it_expired(setup):
     clock.t += 31 * 60
     assert client.post(f"/api/accounts/import/{plan['id']}/apply", json={}, headers=ADMIN).status_code == 404
 
+    # A password reset or a staff change doesn't change a plan.
+    plan = preview(client).json()
+    client.post("/api/accounts/staff", json={"given": "Deneme", "surname": "Kişi", "role": "teacher"}, headers=ADMIN)
+    assert client.post(f"/api/accounts/import/{plan['id']}/apply", json={}, headers=ADMIN).status_code == 200
+    client.post("/api/accounts/students/26-1409/reset", headers=TEACHER)
+    again = preview(client, partial="1").json()
+    client.post("/api/accounts/students/26-663/reset", headers=TEACHER)
+    assert client.post(f"/api/accounts/import/{again['id']}/apply", json={}, headers=ADMIN).status_code == 200
+
+    first, second = preview(client).json(), preview(client).json()
+    client.patch("/api/accounts/students/26-100", params={"year": "2026"}, json={"class": "10-A"}, headers=ADMIN)
+    assert client.post(f"/api/accounts/import/{first['id']}/apply", json={}, headers=ADMIN).status_code == 409
     first, second = preview(client).json(), preview(client).json()
     assert client.post(f"/api/accounts/import/{first['id']}/apply", json={}, headers=ADMIN).status_code == 200
     r = client.post(f"/api/accounts/import/{second['id']}/apply", json={}, headers=ADMIN)
@@ -151,3 +163,22 @@ def test_account_admins_edit_students_and_staff(setup):
         ("staff role", "deneme.ogretmen", "bt-yonetici"), ("staff create", "deneme.ogretmen", "bt-yonetici"),
         ("class", "26-663", "bt-yonetici")]
     assert Database(cfg.db_path).staff()[0].accounts is True
+
+
+def test_a_number_with_a_different_name_waits_for_a_decision(setup):
+    client, directory, _, _ = setup
+    plan = preview(client).json()
+    client.post(f"/api/accounts/import/{plan['id']}/apply", json={}, headers=ADMIN)
+    plan = preview(client, CSV.replace("Işıl,Çelik".encode(), "Mehmet,Demir".encode()), partial="1").json()
+    assert [r["number"] for r in plan["review"]] == ["663"]
+    out = client.post(f"/api/accounts/import/{plan['id']}/apply", json={}, headers=ADMIN).json()
+    assert out["reviews"] == 1
+
+    reviews = client.get("/api/accounts/reviews", headers=ADMIN).json()["reviews"]
+    assert [(r["name"], r["existing"]["username"]) for r in reviews] == [("Mehmet Demir", "26-663")]
+    assert client.post(f"/api/accounts/reviews/{reviews[0]['id']}", json={"decision": "maybe"},
+                       headers=ADMIN).status_code == 400
+    out = client.post(f"/api/accounts/reviews/{reviews[0]['id']}", json={"decision": "new"}, headers=ADMIN).json()
+    assert out["disabled"] == ["26-663"] and out["created"] == ["26-663b"]
+    assert out["passwords"][0]["name"] == "Mehmet Demir"
+    assert client.get("/api/accounts/reviews", headers=ADMIN).json()["reviews"] == []

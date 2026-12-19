@@ -1,4 +1,5 @@
-// The PC server's dashboard API (/api/manage, ADR 0009): its types and a fetch wrapper.
+// The PC server's dashboard API (/api/manage, ADR 0009) and the Accounts section's API
+// (/api/accounts, ADR 0010, passed on to the registry): their types and a fetch wrapper.
 // Same origin as the pages, so the session cookie goes along and nothing else is needed.
 
 export type Role = "admin" | "teacher"
@@ -14,9 +15,12 @@ export interface ActivityState {
 export interface Me {
   account: string
   name: string
-  role: Role
+  /** The lab PC role; null for an account admin who has none. */
+  role: Role | null
   rooms: string[]
   activity: ActivityState
+  /** on: the Accounts section is set up. Everyone signed in may reset students' passwords; admins do the rest. */
+  accounts: { on: boolean; admin: boolean }
 }
 
 export interface WifiStatus {
@@ -133,6 +137,119 @@ export interface Change {
   detail: string
 }
 
+// --- Accounts (ADR 0010) ----------------------------------------------------------------------
+
+export type AccountStatus = "active" | "left"
+export type StaffRole = "teacher" | "admin"
+
+/** What a search shows: all a teacher gets. */
+export interface StudentRow {
+  username: string
+  name: string
+  class: string | null
+}
+
+export interface Student extends StudentRow {
+  number: string
+  given: string
+  surname: string
+  status: AccountStatus
+  leftOn: string | null
+  createdYear: number
+}
+
+export interface HistoryItem {
+  at: string
+  by: string | null
+  action: string
+  username: string | null
+  detail: string | null
+}
+
+export interface StudentPage extends Student {
+  year: number
+  classes: { year: number; class: string }[]
+  history: HistoryItem[]
+}
+
+export interface StudentList {
+  year: number
+  students: Student[]
+  /** More matched than were sent. */
+  more: boolean
+}
+
+export interface ClassInfo {
+  name: string
+  students: number
+}
+
+/** A new password, shown once: never stored anywhere. */
+export interface Issued {
+  username: string
+  name: string
+  class: string | null
+  password: string
+}
+
+export interface Outcome {
+  created: string[]
+  moved: string[]
+  reactivated: string[]
+  disabled: string[]
+  reset: string[]
+  homesDone: number
+  reviews: number
+  passwords: Issued[]
+  /** A printable page of password slips, when any were issued. */
+  slips: string | null
+  staff?: StaffMember
+}
+
+export interface PlanRow {
+  username: string | null
+  number?: string
+  name: string
+  class: string | null
+}
+
+export interface ImportPreview {
+  id: string
+  read: number
+  skipped: number
+  year: number
+  partial: boolean
+  duplicates: number
+  unchanged: number
+  create: PlanRow[]
+  move: { username: string; name: string; from: string | null; to: string }[]
+  reactivate: PlanRow[]
+  disable: PlanRow[]
+  review: { number: string; name: string; class: string; reason: string }[]
+}
+
+export interface Review {
+  id: number
+  year: number
+  number: string
+  name: string
+  class: string
+  reason: string
+  existing: { username: string; name: string; status: AccountStatus } | null
+}
+
+export interface StaffMember {
+  username: string
+  given: string
+  surname: string
+  name: string
+  role: StaffRole
+  accounts: boolean
+  status: AccountStatus
+  leftOn: string | null
+  createdAt: string
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -155,12 +272,13 @@ export async function signOut(): Promise<void> {
 }
 
 /**
- * Calls the API. A session lasts an hour: on 401 it signs in again (without asking, on a school
- * PC) and retries once.
+ * Calls the API: paths are under /api/manage unless they start with /api/. A session lasts an
+ * hour: on 401 it signs in again (without asking, on a school PC) and retries once.
  */
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const url = path.startsWith("/api/") ? path : `${BASE}${path}`
   const send = () =>
-    fetch(`${BASE}${path}`, {
+    fetch(url, {
       ...init,
       credentials: "same-origin",
       cache: "no-store",
@@ -184,8 +302,19 @@ export const fetcher = <T,>(path: string) => api<T>(path)
 export const send = <T,>(method: "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown) =>
   api<T>(path, { method, body: body === undefined ? undefined : JSON.stringify(body) })
 
+/** Sends a file as the request's body. */
+export const upload = <T,>(path: string, file: File) =>
+  api<T>(path, { method: "POST", body: file, headers: { "Content-Type": file.type || "application/octet-stream" } })
+
+/** The Accounts section's API (ADR 0010). */
+export const ACCOUNTS = "/api/accounts"
+
 async function parse<T>(res: Response): Promise<T> {
   const body = await res.json().catch(() => ({}))
-  if (!res.ok) throw new ApiError(res.status, body.error ?? `${res.status} ${res.statusText}`)
+  if (!res.ok) {
+    // A file that can't be read comes back with each problem listed.
+    const details = Array.isArray(body.errors) ? `: ${body.errors.slice(0, 5).join("; ")}` : ""
+    throw new ApiError(res.status, (body.error ?? `${res.status} ${res.statusText}`) + details)
+  }
   return body as T
 }

@@ -17,6 +17,7 @@ the old one `Superseded by NNNN`.
 | 0007 | Lab PC apps: winget's catalog, installed by our agent             | Proposed |
 | 0008 | Lab PC activity log: built, off until the school approves it      | Proposed |
 | 0009 | Lab PC dashboard: a Next.js app served by the PC server           | Proposed |
+| 0010 | Account management in the dashboard, via a registry service     | Proposed |
 
 ## Template
 

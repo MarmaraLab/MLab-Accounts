@@ -19,6 +19,8 @@ from mlab_pcs.config import Settings
 from mlab_pcs.db import WebSession
 
 log = logging.getLogger(__name__)
+# httpx2 logs each request's URL at INFO: searches would put student names in the log.
+logging.getLogger("httpx2").setLevel(logging.WARNING)
 
 MAX_BODY = 10 * 1024 * 1024 + 64 * 1024  # an import file of up to 10 MB; the registry checks it too
 TIMEOUT = 600.0                           # a whole school's import, each account made in AD

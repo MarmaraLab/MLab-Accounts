@@ -20,6 +20,7 @@ from mlab_registry.db import Database, Person, StaffMember
 from mlab_registry.names import staff_username_candidates, tidy_name
 from mlab_registry.plan import Plan
 from mlab_registry.sources import Row
+from mlab_registry.years import current_school_year
 
 
 class DirectoryAPI(Protocol):
@@ -160,7 +161,10 @@ class Registry:
             for person in people:
                 password = passwords.generate(person.username, person.full_name)
                 self.dir.reset_password(person.username, password)
-                current = self.db.person(id=person.id, year=self.latest_year(person.id))
+                # This school year's class, or the latest one if they aren't enrolled this year.
+                current = self.db.person(id=person.id, year=current_school_year())
+                if not current.klass:
+                    current = self.db.person(id=person.id, year=self.latest_year(person.id))
                 issued.append(slips.Slip(person.username, password, person.given, person.surname,
                                          current.klass or ""))
                 self.db.log("reset", person.id)
@@ -178,7 +182,7 @@ class Registry:
         try:
             if decision == "same":
                 if review.person_id is None:
-                    raise ValueError(f"review #{review_id} has no existing student; use --new or --dismiss")
+                    raise ValueError(f"review #{review_id} has no existing student: decide new or dismiss")
                 person = self.db.person(id=review.person_id)
                 self.dir.set_name(person.username, review.given, review.surname)
                 self.dir.set_class(person.username, review.klass)

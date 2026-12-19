@@ -103,3 +103,15 @@ def test_one_student_renamed_moved_disabled_and_back(cfg):
     assert out.reactivated == ["26-663"] and [j.username for j in jobs] == ["26-663"]
     assert db.person(username="26-663", year=2026).klass == "10-A"
     assert [h.action for h in db.history(3)] == ["reactivate", "disable", "class"]
+
+
+def test_a_reset_slip_shows_this_years_class(cfg, monkeypatch):
+    from mlab_registry import apply
+
+    reg, db, _, _ = registry(cfg)
+    reg.apply(make_plan([Row("1409", "Ayşe", "Yılmaz", "9-A", "t")], db.people(2026), 2026))
+    reg.apply(make_plan([Row("1409", "Ayşe", "Yılmaz", "10-A", "t")], db.people(2027), 2027))  # next year's list, early
+    monkeypatch.setattr(apply, "current_school_year", lambda: 2026)
+    assert [s.klass for s in reg.reset(["26-1409"]).issued] == ["9-A"]
+    monkeypatch.setattr(apply, "current_school_year", lambda: 2028)  # not enrolled: the latest class
+    assert [s.klass for s in reg.reset(["26-1409"]).issued] == ["10-A"]
