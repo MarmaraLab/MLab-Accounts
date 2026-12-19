@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
+import logging
 import re
 import sys
 from datetime import datetime, timedelta, timezone
@@ -118,8 +120,6 @@ class UserError(Exception):
 
 
 def cmd_serve(args: argparse.Namespace, settings: Settings, db: Database) -> int:
-    import logging
-
     import uvicorn
 
     from mlab_pcs.app import create_app
@@ -130,9 +130,23 @@ def cmd_serve(args: argparse.Namespace, settings: Settings, db: Database) -> int
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     directory = LdapDirectory(settings) if settings.dashboard_on else None
     app = create_app(settings, db, KerberosAuthenticator(settings.keytab), directory=directory)
+    log_config = copy.deepcopy(uvicorn.config.LOGGING_CONFIG)
+    log_config["filters"] = {"no_query": {"()": NoQuery}}
+    log_config["handlers"]["access"]["filters"] = ["no_query"]
     uvicorn.run(app, host=settings.listen_host, port=settings.listen_port, ssl_certfile=settings.tls_cert,
-                ssl_keyfile=settings.tls_key, server_header=False, proxy_headers=False, log_level="info")
+                ssl_keyfile=settings.tls_key, server_header=False, proxy_headers=False, log_level="info",
+                log_config=log_config)
     return 0
+
+
+class NoQuery(logging.Filter):
+    """Access log lines without their query strings: account searches carry student names (ADR 0010)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple) and len(record.args) == 5:
+            client, method, path, version, status = record.args
+            record.args = (client, method, str(path).split("?", 1)[0], version, status)
+        return True
 
 
 def cmd_rooms(args: argparse.Namespace, settings: Settings, db: Database) -> int:

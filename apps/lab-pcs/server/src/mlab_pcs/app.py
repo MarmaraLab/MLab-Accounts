@@ -148,7 +148,8 @@ class SecurityHeaders:
 
 
 def create_app(settings: Settings, db: Database, authenticator: Authenticator,
-               now: Callable[[], datetime] = utc_now, directory: Directory | None = None) -> Starlette:
+               now: Callable[[], datetime] = utc_now, directory: Directory | None = None,
+               registry_transport: Any = None) -> Starlette:
     async def authenticate(request: Request) -> tuple[str, str, dict[str, str]] | Response:
         """(PC name, principal, mutual-auth headers) for a computer of our realm, or the refusal."""
         auth = await run_in_threadpool(authenticator.authenticate, request.headers.get("authorization"))
@@ -229,7 +230,7 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
         finally:
             task.cancel()
 
-    dashboard_routes, jobs = manage.routes(settings, db, authenticator, directory, now)
+    dashboard_routes, jobs = manage.routes(settings, db, authenticator, directory, now, registry_transport)
     routes = [Route("/api/agent/checkin", checkin, methods=["POST"]),
               Route("/api/agent/wallpaper", wallpaper, methods=["GET"]),
               Route("/api/agent/apps/{sha256}", installer, methods=["GET"]),

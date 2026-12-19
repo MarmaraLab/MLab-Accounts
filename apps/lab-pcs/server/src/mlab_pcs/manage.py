@@ -30,6 +30,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from mlab_pcs import agentconfig, catalog, winget
+from mlab_pcs.accounts import Proxy
 from mlab_pcs.auth import Authenticator
 from mlab_pcs.config import ACTIVITY_KINDS, Settings, activity_kinds, valid_room
 from mlab_pcs.db import Database, Pc, WebSession, iso
@@ -111,7 +112,7 @@ class Jobs:
 
 
 def routes(settings: Settings, db: Database, authenticator: Authenticator, directory: Directory | None,
-           now: Callable[[], datetime]) -> tuple[list[Route], Jobs]:
+           now: Callable[[], datetime], registry_transport: Any = None) -> tuple[list[Route], Jobs]:
     jobs = Jobs(now)
 
     # --- Sessions --------------------------------------------------------------------------
@@ -120,13 +121,17 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         token = request.cookies.get(COOKIE)
         return db.web_session(_hash(token), now()) if token else None
 
-    def guard(handler: Handler, admin: bool = False, write: bool = False) -> Callable[[Request], Awaitable[Response]]:
+    def guard(handler: Handler, admin: bool = False, write: bool = False,
+              lab: bool = True) -> Callable[[Request], Awaitable[Response]]:
+        """lab: needs a lab PC role (teacher or admin); account admins without one get only /me and Accounts."""
         async def wrapped(request: Request) -> Response:
             if write and request.headers.get(WRITE_HEADER) != "1":
                 return error(f"changes need the {WRITE_HEADER} header", 403)
             session = await run_in_threadpool(session_of, request)
             if session is None:
                 return error("sign in first", 401)
+            if lab and session.role is None:
+                return error("this is for lab PC teachers and admins", 403)
             if admin and session.role != ADMIN:
                 return error("only admins can do this", 403)
             response = await handler(request, session)
@@ -135,9 +140,12 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         return wrapped
 
     def me(session: WebSession) -> dict[str, Any]:
-        rooms = [r.name for r, _ in db.rooms()] if session.role == ADMIN else db.teacher_rooms(session.account)
+        rooms = ([r.name for r, _ in db.rooms()] if session.role == ADMIN
+                 else db.teacher_rooms(session.account) if session.role else [])
         return {"account": session.account, "name": session.name, "role": session.role, "rooms": rooms,
-                "activity": activity_state()}
+                "activity": activity_state(),
+                # ADR 0010: everyone signed in may reset students' passwords; account admins do the rest.
+                "accounts": {"on": settings.accounts_on, "admin": session.accounts}}
 
     def activity_state() -> dict[str, Any]:
         return {"on": list(settings.activity_on(db.activity_parts())), "allowed": list(settings.activity_allowed),
@@ -151,7 +159,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         if "authorization" not in request.headers and (session := await run_in_threadpool(session_of, request)):
             return JSONResponse(await run_in_threadpool(me, session), headers={"Cache-Control": "no-store"})
         if directory is None:
-            return error("the dashboard isn't set up: name MLAB_PCS_ADMINS or MLAB_PCS_TEACHERS", 503)
+            return error("the dashboard isn't set up: name MLAB_PCS_ADMINS, MLAB_PCS_TEACHERS or "
+                         "MLAB_PCS_ACCOUNT_ADMINS", 503)
         auth = await run_in_threadpool(authenticator.authenticate, request.headers.get("authorization"))
         if auth.principal is None:
             return error("sign in to Windows with your school account, on a school PC", 401,
@@ -166,7 +175,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         except DirectoryError as e:
             log.error("Dashboard sign-in for %s: %s", m.group(1), e)
             return error("can't check your groups right now; try again in a minute", 503, mutual)
-        if person is None or person.role is None:
+        if person is None or not person.allowed:
             log.info("Dashboard sign-in refused for %s: not a teacher or admin", m.group(1))
             return error("the dashboard is for teachers and admins", 403, mutual)
 
@@ -175,9 +184,10 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         token = secrets.token_urlsafe(32)
         start = now()
         await run_in_threadpool(db.add_web_session, _hash(token), person.account, person.name, person.role, start,
-                                start + SESSION_LIFETIME)
-        session = WebSession(person.account, person.name, person.role, iso(start + SESSION_LIFETIME))
-        log.info("Dashboard sign-in: %s (%s)", person.account, person.role)
+                                start + SESSION_LIFETIME, person.accounts)
+        session = WebSession(person.account, person.name, person.role, iso(start + SESSION_LIFETIME), person.accounts)
+        log.info("Dashboard sign-in: %s (%s)", person.account,
+                 ", ".join(filter(None, (person.role, "account admin" if person.accounts else None))))
         response = JSONResponse(await run_in_threadpool(me, session), headers={**mutual, "Cache-Control": "no-store"})
         response.set_cookie(COOKIE, token, max_age=int(SESSION_LIFETIME.total_seconds()), path="/", secure=True,
                             httponly=True, samesite="strict")
@@ -412,11 +422,13 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         return JSONResponse({"changes": [{"at": c.at, "by": c.by, "action": c.action, "detail": c.detail}
                                          for c in changes]})
 
+    proxy = Proxy(settings, registry_transport)
+
     p = "/api/manage"
     return [
         Route(f"{p}/login", login, methods=["GET"]),
         Route(f"{p}/logout", logout, methods=["POST"]),
-        Route(f"{p}/me", guard(whoami), methods=["GET"]),
+        Route(f"{p}/me", guard(whoami, lab=False), methods=["GET"]),
         Route(f"{p}/pcs", guard(list_pcs), methods=["GET"]),
         Route(f"{p}/pcs/{{pc}}", guard(update_pc, admin=True, write=True), methods=["PATCH"]),
         Route(f"{p}/pcs/{{pc}}/apps", guard(pc_apps), methods=["GET"]),
@@ -434,6 +446,9 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/activity/lookups", guard(activity_lookups, admin=True), methods=["GET"]),
         Route(f"{p}/activity/switch", guard(switch_activity, admin=True, write=True), methods=["PUT"]),
         Route(f"{p}/changes", guard(list_changes, admin=True), methods=["GET"]),
+        # Accounts (ADR 0010): the registry decides what each user may do there.
+        Route("/api/accounts/{path:path}", guard(proxy, lab=False), methods=["GET"]),
+        Route("/api/accounts/{path:path}", guard(proxy, lab=False, write=True), methods=["POST", "PATCH", "PUT", "DELETE"]),
     ], jobs
 
 

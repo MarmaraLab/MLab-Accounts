@@ -143,11 +143,15 @@ class Settings:
     # The dashboard (ADR 0009): who may sign in, and how the server reads their groups.
     admin_groups: tuple[str, ...] = ()
     teacher_groups: tuple[str, ...] = ()
+    account_admin_groups: tuple[str, ...] = ()   # ADR 0010
     service_account: str = "mlab-pcs-svc"
     ldap_url: str = ""
     ldap_ca_file: str = ""
     ldap_tls_name: str = ""
     dashboard_dir: str = ""
+    # The registry's web service, which the Accounts section is passed on to (ADR 0010).
+    registry_url: str = ""
+    registry_token: str = ""
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -198,11 +202,14 @@ class Settings:
             activity_days=_int("MLAB_PCS_ACTIVITY_DAYS", 14),
             admin_groups=_list("MLAB_PCS_ADMINS"),
             teacher_groups=_list("MLAB_PCS_TEACHERS"),
+            account_admin_groups=_list("MLAB_PCS_ACCOUNT_ADMINS"),
             service_account=e("MLAB_PCS_SERVICE_ACCOUNT", "mlab-pcs-svc").strip(),
             ldap_url=e("MLAB_PCS_LDAP_URL", "").strip(),
             ldap_ca_file=e("MLAB_PCS_LDAP_CA_FILE", "").strip(),
             ldap_tls_name=e("MLAB_PCS_LDAP_TLS_NAME", "").strip(),
             dashboard_dir=e("MLAB_PCS_DASHBOARD", "").strip(),
+            registry_url=e("MLAB_PCS_REGISTRY_URL", "").strip().rstrip("/"),
+            registry_token=e("MLAB_PCS_REGISTRY_TOKEN", ""),
         )
 
     def activity_on(self, stored: tuple[str, ...]) -> tuple[str, ...]:
@@ -220,7 +227,12 @@ class Settings:
     @property
     def dashboard_on(self) -> bool:
         """Whether anyone can sign in to the dashboard: some group is named."""
-        return bool(self.admin_groups or self.teacher_groups)
+        return bool(self.admin_groups or self.teacher_groups or self.account_admin_groups)
+
+    @property
+    def accounts_on(self) -> bool:
+        """Whether the dashboard's Accounts section is set up (ADR 0010)."""
+        return bool(self.registry_url)
 
     def base_dn(self) -> str:
         return ",".join(f"DC={label}" for label in self.realm.lower().split("."))
@@ -302,8 +314,16 @@ class Settings:
 
     def dashboard_problems(self) -> list[str]:
         errors: list[str] = []
-        if any(not _GROUP.match(g) for g in (*self.admin_groups, *self.teacher_groups)):
-            errors.append("MLAB_PCS_ADMINS and MLAB_PCS_TEACHERS hold AD group names, separated by commas")
+        if any(not _GROUP.match(g) for g in (*self.admin_groups, *self.teacher_groups, *self.account_admin_groups)):
+            errors.append("MLAB_PCS_ADMINS, MLAB_PCS_TEACHERS and MLAB_PCS_ACCOUNT_ADMINS hold AD group names, "
+                          "separated by commas")
+        if self.registry_url:
+            if not re.fullmatch(r"http://(127\.0\.0\.1|localhost|\[::1\]):[0-9]{1,5}", self.registry_url):
+                errors.append("MLAB_PCS_REGISTRY_URL must be the registry service on this machine, "
+                              "such as http://127.0.0.1:8450")
+            if len(self.registry_token) < 32:
+                errors.append("MLAB_PCS_REGISTRY_TOKEN must be at least 32 characters, the same as the "
+                              "registry's MLAB_REGISTRY_TOKEN")
         if self.dashboard_on:
             if not self.ldap_url.startswith("ldaps://"):
                 errors.append("MLAB_PCS_LDAP_URL must be an ldaps:// address of a domain controller")
@@ -312,7 +332,7 @@ class Settings:
             if self.ldap_ca_file and not Path(self.ldap_ca_file).is_file():
                 errors.append(f"MLAB_PCS_LDAP_CA_FILE: no such file: {self.ldap_ca_file}")
         if self.dashboard_dir and not (Path(self.dashboard_dir) / "index.html").is_file():
-            errors.append(f"MLAB_PCS_DASHBOARD has no index.html (build it: cd apps/lab-pcs/dashboard && "
+            errors.append(f"MLAB_PCS_DASHBOARD has no index.html (build it: cd apps/dashboard && "
                           f"npm ci && npm run build): {self.dashboard_dir}")
         return errors
 

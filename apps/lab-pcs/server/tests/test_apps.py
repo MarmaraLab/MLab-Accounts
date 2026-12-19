@@ -228,7 +228,7 @@ def test_version_1_database_is_upgraded(tmp_path: Path) -> None:
     db.set_role("LAB1-PC01", "teacher")
     assert db.pc("LAB1-PC01").role == "teacher"
     assert db.activity() == []
-    assert sqlite3.connect(path).execute("SELECT value FROM meta").fetchone() == ("5",)
+    assert sqlite3.connect(path).execute("SELECT value FROM meta").fetchone() == ("6",)
 
 
 # --- CLI -------------------------------------------------------------------------------------
@@ -318,4 +318,4 @@ def test_a_failed_migration_leaves_nothing_behind(tmp_path: Path, monkeypatch: p
     assert "setting" not in tables
     monkeypatch.undo()
     Database(path)  # the fixed migration then runs cleanly
-    assert sqlite3.connect(path).execute("SELECT value FROM meta").fetchone() == ("5",)
+    assert sqlite3.connect(path).execute("SELECT value FROM meta").fetchone() == ("6",)

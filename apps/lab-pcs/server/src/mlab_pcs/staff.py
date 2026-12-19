@@ -19,6 +19,7 @@ log = logging.getLogger(__name__)
 
 ADMIN = "admin"
 TEACHER = "teacher"
+ACCOUNTS = "accounts"   # account admins (ADR 0010): not a lab PC role, a right of its own
 
 # LDAP_MATCHING_RULE_IN_CHAIN: members of a group, nested ones included.
 _IN_CHAIN = "1.2.840.113556.1.4.1941"
@@ -28,12 +29,17 @@ _IN_CHAIN = "1.2.840.113556.1.4.1941"
 class Person:
     account: str                 # the AD account name (sAMAccountName), without the domain
     name: str                    # the display name, or the account name when there's none
-    role: str | None = None      # admin, teacher, or None: not allowed in
+    role: str | None = None      # admin, teacher, or None: no lab PC role
+    accounts: bool = False       # an account admin (ADR 0010)
+
+    @property
+    def allowed(self) -> bool:
+        return self.role is not None or self.accounts
 
 
 class Directory(Protocol):
     def lookup(self, account: str) -> Person | None:
-        """The account, with its role; None if there's no such user."""
+        """The account, with its role and account rights; None if there's no such user."""
 
     def staff(self) -> list[Person]:
         """Everyone in the admin and teacher groups."""
@@ -69,15 +75,17 @@ class LdapDirectory:
         conn.bind()
         return conn
 
-    def _groups(self, conn) -> dict[str, tuple[str, str]]:
-        """SID -> (role, DN) for each configured group that exists."""
+    def _groups(self, conn) -> dict[str, tuple[frozenset[str], str]]:
+        """SID -> (what it grants, DN) for each configured group that exists."""
         from ldap3.protocol.formatters.formatters import format_sid
         from ldap3.utils.conv import escape_filter_chars
 
-        wanted = {g.casefold(): ADMIN for g in self.s.admin_groups}
-        for g in self.s.teacher_groups:
-            wanted.setdefault(g.casefold(), TEACHER)
-        names = "".join(f"(sAMAccountName={escape_filter_chars(g)})" for g in (*self.s.admin_groups, *self.s.teacher_groups))
+        wanted: dict[str, set[str]] = {}
+        for grant, groups in ((ADMIN, self.s.admin_groups), (TEACHER, self.s.teacher_groups),
+                              (ACCOUNTS, self.s.account_admin_groups)):
+            for g in groups:
+                wanted.setdefault(g.casefold(), set()).add(grant)
+        names = "".join(f"(sAMAccountName={escape_filter_chars(g)})" for g in sorted(wanted))
         conn.search(self.s.base_dn(), f"(&(objectClass=group)(|{names}))",
                     attributes=["sAMAccountName", "objectSid", "distinguishedName"])
         found, seen = {}, set()
@@ -85,7 +93,7 @@ class LdapDirectory:
             name = _text(entry, "sAMAccountName").casefold()
             sid = entry.get("raw_attributes", {}).get("objectSid") or []
             if sid and name in wanted:
-                found[format_sid(sid[0])] = (wanted[name], entry["dn"])
+                found[format_sid(sid[0])] = (frozenset(wanted[name]), entry["dn"])
                 seen.add(name)
         if missing := sorted(set(wanted) - seen):
             log.warning("AD groups not found: %s", ", ".join(missing))
@@ -114,9 +122,9 @@ class LdapDirectory:
                 conn.unbind()
         except (LDAPException, OSError) as e:
             raise DirectoryError(f"can't read the directory: {e}") from e
-        roles = {groups[sid][0] for sid in sids if sid in groups}
+        grants = set().union(*(groups[sid][0] for sid in sids if sid in groups))
         return Person(_text(user, "sAMAccountName") or account, _text(user, "displayName") or account,
-                      ADMIN if ADMIN in roles else TEACHER if TEACHER in roles else None)
+                      ADMIN if ADMIN in grants else TEACHER if TEACHER in grants else None, ACCOUNTS in grants)
 
     def staff(self) -> list[Person]:
         from ldap3.core.exceptions import LDAPException
@@ -126,8 +134,10 @@ class LdapDirectory:
         try:
             conn = self._connect()
             try:
-                # Admins first, so someone in both groups is listed as an admin.
-                for role, dn in sorted(self._groups(conn).values(), key=lambda g: g[0] != ADMIN):
+                # Lab PC roles only, admins first, so someone in both groups is listed as an admin.
+                roles = [(ADMIN if ADMIN in grants else TEACHER, dn) for grants, dn in self._groups(conn).values()
+                         if grants & {ADMIN, TEACHER}]
+                for role, dn in sorted(roles, key=lambda g: g[0] != ADMIN):
                     conn.search(self.s.base_dn(), f"(&(objectCategory=person)(objectClass=user)"
                                 f"(memberOf:{_IN_CHAIN}:={escape_filter_chars(dn)}))",
                                 attributes=["sAMAccountName", "displayName"])
