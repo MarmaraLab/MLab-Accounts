@@ -16,7 +16,6 @@ import {
   LogOutIcon,
   MonitorIcon,
   MoonIcon,
-  ScaleIcon,
   ScrollTextIcon,
   SunIcon,
   UsersIcon,
@@ -82,7 +81,6 @@ const NAV: { label: string; items: NavItem[] }[] = [
     items: [
       { href: "/accounts/", label: "Students", icon: GraduationCapIcon, show: accounts },
       { href: "/accounts/import/", label: "Import", icon: FileUpIcon, show: accountAdmin },
-      { href: "/accounts/decisions/", label: "Decisions", icon: ScaleIcon, show: accountAdmin },
       { href: "/accounts/staff/", label: "Staff", icon: UsersIcon, show: accountAdmin },
       { href: "/accounts/history/", label: "History", icon: HistoryIcon, show: accountAdmin },
     ],
@@ -100,7 +98,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const items = groups.flatMap((group) => group.items)
   const current = items.find((item) => item.href === path)
   const home = items[0]?.href ?? "/"
-  // Open decisions, for the badge: account admins only.
+  // Open import decisions, for the badge on Import: account admins only.
   const { data: reviews } = useSWR<{ reviews: Review[] }>(accountAdmin(me) ? `${ACCOUNTS}/reviews` : null, {
     refreshInterval: 60_000,
   })
@@ -146,7 +144,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                         <item.icon />
                         <span>{item.label}</span>
                       </SidebarMenuButton>
-                      {item.href === "/accounts/decisions/" && !!reviews?.reviews.length && (
+                      {item.href === "/accounts/import/" && !!reviews?.reviews.length && (
                         <SidebarMenuBadge>{reviews.reviews.length}</SidebarMenuBadge>
                       )}
                     </SidebarMenuItem>

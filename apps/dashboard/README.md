@@ -29,7 +29,7 @@ Kept movable into the later lab app, so it uses no Next.js server features.
 
 | Path | What |
 | --- | --- |
-| `src/app/` | One thin page per route: `/`, `/apps/`, `/activity/`, `/rooms/`, `/changes/`, and `/accounts/` with `import/`, `decisions/`, `staff/`, `history/` |
+| `src/app/` | One thin page per route: `/`, `/apps/`, `/activity/`, `/rooms/`, `/changes/`, and `/accounts/` with `import/` (and its Decisions tab), `staff/`, `history/` |
 | `src/features/<area>/` | Each page's components: `pcs`, `apps`, `activity`, `rooms`, `changes`, `accounts` |
 | `src/components/` | The app shell (its navigation shows each user only what they may use), sign-in gate, and small shared pieces |
 | `src/components/ui/` | shadcn/ui components, added with `npx shadcn add` |

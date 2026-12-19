@@ -1,15 +1,16 @@
 "use client"
 
 import { useState, type FormEvent, type ReactNode } from "react"
-import { useSWRConfig } from "swr"
+import useSWR, { useSWRConfig } from "swr"
 import { toast } from "sonner"
 import { FileUpIcon, TriangleAlertIcon } from "lucide-react"
 
-import { ACCOUNTS, send, upload, type ImportPreview, type Outcome } from "@/lib/api"
+import { ACCOUNTS, send, upload, type ImportPreview, type Outcome, type Review } from "@/lib/api"
 import { plural } from "@/lib/format"
 import { PageHeader } from "@/components/states"
 import { SimpleSelect } from "@/components/simple-select"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -18,6 +19,7 @@ import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Decisions } from "@/features/accounts/decisions-view"
 import {
   PasswordsDialog,
   currentSchoolYear,
@@ -27,37 +29,65 @@ import {
 } from "@/features/accounts/shared"
 
 export function ImportView() {
+  const [tab, setTab] = useState("upload")
   const [preview, setPreview] = useState<ImportPreview | null>(null)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
-  const [done, setDone] = useState<string[] | null>(null)
+  const [done, setDone] = useState<Outcome | null>(null)
+  const { data: reviews } = useSWR<{ reviews: Review[] }>(`${ACCOUNTS}/reviews`)
+  const open = reviews?.reviews.length ?? 0
 
   return (
     <>
       <PageHeader
         title="Import"
-        description="Upload the school's student list (an e-Okul export, or any .xlsx, .xls or .csv with number, name and class columns). You see what would change before anything does."
+        description="Upload the school's student list (an e-Okul export, or any .xlsx, .xls or .csv with number, name and class columns). You see what would change before anything does; rows it can't settle wait under Decisions."
       />
-      {preview ? (
-        <Preview
-          preview={preview}
-          onCancel={() => setPreview(null)}
-          onApplied={(out) => {
-            setPreview(null)
-            setDone(outcomeSummary(out))
-            setOutcome(out)
-          }}
-        />
-      ) : (
-        <>
-          {done && (
-            <Alert>
-              <AlertTitle>Imported</AlertTitle>
-              <AlertDescription>{done.join(". ") || "Nothing needed changing."}</AlertDescription>
-            </Alert>
+      <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
+        <TabsList>
+          <TabsTrigger value="upload">Upload</TabsTrigger>
+          <TabsTrigger value="decisions">
+            Decisions
+            {open > 0 && (
+              <Badge variant="destructive" className="ml-1 h-4 min-w-4 px-1 tabular-nums">
+                {open}
+              </Badge>
+            )}
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="upload" className="flex flex-col gap-4 pt-2">
+          {preview ? (
+            <Preview
+              preview={preview}
+              onCancel={() => setPreview(null)}
+              onApplied={(out) => {
+                setPreview(null)
+                setDone(out)
+                setOutcome(out)
+              }}
+            />
+          ) : (
+            <>
+              {done && (
+                <Alert className="max-w-2xl">
+                  <AlertTitle>Imported</AlertTitle>
+                  <AlertDescription>{outcomeSummary(done).join(". ") || "Nothing needed changing."}</AlertDescription>
+                  {done.reviews > 0 && (
+                    <AlertAction>
+                      <Button size="sm" variant="outline" onClick={() => setTab("decisions")}>
+                        Decide now
+                      </Button>
+                    </AlertAction>
+                  )}
+                </Alert>
+              )}
+              <Upload onPreview={setPreview} />
+            </>
           )}
-          <Upload onPreview={setPreview} />
-        </>
-      )}
+        </TabsContent>
+        <TabsContent value="decisions" className="flex flex-col gap-4 pt-2">
+          <Decisions />
+        </TabsContent>
+      </Tabs>
       <PasswordsDialog outcome={outcome} title="New accounts" onClose={() => setOutcome(null)} />
     </>
   )
@@ -246,7 +276,7 @@ function Preview({
       </Tabs>
       {preview.review.length > 0 && (
         <p className="text-muted-foreground text-sm">
-          Rows to decide aren&apos;t changed by this import: they wait under Decisions.
+          Rows to decide aren&apos;t changed by this import: they wait on the Decisions tab.
         </p>
       )}
       {disabling > 0 && (

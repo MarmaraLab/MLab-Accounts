@@ -22,8 +22,7 @@ into the school's larger lab app.
 | --- | --- |
 | Students | Search by name, number, username or class. A student's page shows their classes by year and their history; there an account admin fixes the name, changes the class, or disables and re-enables the account. |
 | Password reset | A new initial password, shown once, to read out or print. The student must change it at the next sign-in. |
-| Import | Upload the school's `.xlsx`, `.xls` or `.csv`. A preview shows who would be created, moved, brought back or disabled, and what needs a decision. Nothing changes until it's confirmed. The new accounts' slips come back as a page to print. |
-| Decisions | The reused-number cases (ADR 0004) as buttons: the same student, a new one, or ignore the row. |
+| Import | Upload the school's `.xlsx`, `.xls` or `.csv`. A preview shows who would be created, moved, brought back or disabled, and what needs a decision. Nothing changes until it's confirmed. The new accounts' slips come back as a page to print. Its Decisions tab holds the reused-number cases (ADR 0004) as buttons: the same student, a new one, or ignore the row. |
 | Staff | Add a teacher or admin with their name and role; disable one who leaves; reset their password. |
 | History | Every change, with who made it. |
 

@@ -5,7 +5,7 @@ import useSWR, { useSWRConfig } from "swr"
 import { toast } from "sonner"
 
 import { ACCOUNTS, send, type Outcome, type Review } from "@/lib/api"
-import { LoadError, PageHeader, TableSkeleton } from "@/components/states"
+import { LoadError, TableSkeleton } from "@/components/states"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -14,7 +14,8 @@ import { PasswordsDialog, errorText, outcomeSummary, schoolYear } from "@/featur
 
 type Decision = "same" | "new" | "dismiss"
 
-export function DecisionsView() {
+/** Rows an import couldn't settle alone: the Import page's Decisions tab. */
+export function Decisions() {
   const { mutate } = useSWRConfig()
   const { data, error, isLoading } = useSWR<{ reviews: Review[] }>(`${ACCOUNTS}/reviews`)
   const [busy, setBusy] = useState<number | null>(null)
@@ -36,10 +37,10 @@ export function DecisionsView() {
 
   return (
     <>
-      <PageHeader
-        title="Decisions"
-        description="Rows an import couldn't settle alone: a school number that comes back with another name, or appears twice. School numbers are reused, so only a person can tell."
-      />
+      <p className="text-muted-foreground max-w-2xl text-sm">
+        Rows an import couldn&apos;t settle alone: a school number that comes back with another name, or appears
+        twice. School numbers are reused, so only a person can tell.
+      </p>
       {error ? (
         <LoadError error={error} />
       ) : isLoading || !data ? (
@@ -60,7 +61,7 @@ export function DecisionsView() {
                   {r.name} <span className="text-muted-foreground font-normal">· {r.class}</span>
                 </CardTitle>
                 <CardDescription>
-                  Number {r.number}, {schoolYear(r.year)}: {r.reason}
+                  {schoolYear(r.year)}: {r.reason}
                 </CardDescription>
                 <CardAction>
                   <Badge variant="outline">#{r.id}</Badge>
