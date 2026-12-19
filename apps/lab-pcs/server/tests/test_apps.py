@@ -207,6 +207,29 @@ def test_catalog_goes_into_the_config_and_installers_behind_kerberos(settings, d
         assert client.get(f"/api/agent/apps/{other}", headers={"Authorization": f"Negotiate {PC}"}).status_code == 404
 
 
+def test_an_app_without_a_key_learns_it_from_a_pcs_list(client: TestClient, db: Database) -> None:
+    db.put_app(app_entry(id="Example.Editor", name="Example Code Editor", detect=None))
+    db.put_app(app_entry(id="Example.Tool", name="Tool", detect=None, sha256="d" * 64))
+    apps = [{"key": "{EDIT}_is1", "name": "Example Code Editor 1.151.1 (x64)"},
+            {"key": "{EDIT-INSIDERS}_is1", "name": "Example Code Editor Insiders"},
+            {"key": "Tool-A", "name": "Tool"}, {"key": "Tool-B", "name": "Tool (x86)"}]
+    config = checkin(client, report(apps=apps)).json()["config"]
+    detect = {a["id"]: a.get("detect") for a in config["apps"]}
+    assert detect == {"Example.Editor": "{EDIT}_is1", "Example.Tool": None}  # two Tools: no guess
+    assert {a.id: a.detect for a in db.apps()} == {"Example.Editor": "{EDIT}_is1", "Example.Tool": None}
+    # A learned key stays, whatever PCs report later.
+    checkin(client, report(apps=[{"key": "{OTHER}", "name": "Example Code Editor"}]))
+    assert next(a for a in db.apps() if a.id == "Example.Editor").detect == "{EDIT}_is1"
+
+
+def test_plain_names() -> None:
+    from mlab_pcs.catalog import plain_name
+    assert plain_name("7-Zip 26.06 (x64)") == plain_name("7-Zip") == "7-zip"
+    assert plain_name("Notepad++ (64-bit x64)") == "notepad++"
+    assert plain_name("Mozilla Firefox v148.0.2 x64") == "mozilla firefox"
+    assert plain_name("Microsoft Visual Studio Code Insiders") != plain_name("Microsoft Visual Studio Code")
+
+
 def test_version_1_database_is_upgraded(tmp_path: Path) -> None:
     path = tmp_path / "old.sqlite3"
     Database(path)

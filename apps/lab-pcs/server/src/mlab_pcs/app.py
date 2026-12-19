@@ -29,7 +29,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from mlab_pcs import agentconfig, manage
+from mlab_pcs import agentconfig, catalog, manage
 from mlab_pcs.auth import Authenticator, computer_name
 from mlab_pcs.config import Settings, activity_kinds
 from mlab_pcs.staff import Directory
@@ -110,7 +110,8 @@ def handle_checkin(db: Database, settings: Settings, pc: str, principal: str, re
     rooms = None
     if role == agentconfig.TEACHER:
         rooms = agentconfig.veyon_rooms(settings, db.pcs(), [r.name for r, _ in db.rooms()], now)
-    config = agentconfig.build(settings, room, db.apps(), role, rooms, parts)
+    apps = catalog.learn_keys(db, pc, db.apps())
+    config = agentconfig.build(settings, room, apps, role, rooms, parts)
     response: dict[str, Any] = {"commands": commands}
     if report.config_version != config["version"]:
         response["config"] = config

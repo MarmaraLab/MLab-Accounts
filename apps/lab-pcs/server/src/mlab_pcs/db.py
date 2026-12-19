@@ -576,6 +576,12 @@ class Database:
         with self.connect() as conn:
             return [App(**r) for r in conn.execute("SELECT * FROM app ORDER BY id")]
 
+    def set_app_detect(self, app_id: str, key: str) -> bool:
+        """Gives an app the installed-programs key it registers, if it has none yet."""
+        with self.connect() as conn:
+            return conn.execute("UPDATE app SET detect = ? WHERE id = ? COLLATE NOCASE AND detect IS NULL",
+                                (key, app_id)).rowcount == 1
+
     def app_by_sha256(self, sha256: str) -> App | None:
         with self.connect() as conn:
             row = conn.execute("SELECT * FROM app WHERE sha256 = ?", (sha256,)).fetchone()

@@ -46,6 +46,10 @@ Lab PCs install apps from winget's catalog, through our server, run by `mlab-age
    - downloads it from the vendor and keeps it only if its SHA-256 matches the manifest.
 4. **The config lists the catalog**: for each app its ID, version, installer hash, type, silent
    switches and the installed-programs key that shows it's installed.
+   - Some manifests name no key (VS Code's, for one). Such an app takes the key of the PC entry
+     that has its name, ignoring versions and architectures ("7-Zip 26.06 (x64)" is "7-Zip"), as
+     soon as a PC that has it checks in. It takes it only when exactly one entry matches, and
+     keeps it from then on. Until then the dashboard shows its install count as unknown.
 5. **Every agent installs it at its next check-in** (every 30 s):
    - it downloads the installer from our server, never from the internet, into a folder only
      SYSTEM and Administrators can write to;

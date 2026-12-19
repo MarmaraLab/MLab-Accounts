@@ -30,7 +30,8 @@ screen monitoring. Our agent handles the rest:
   new profiles. It's fully in effect after a restart.
 - **Apps (ADR 0007):** installs the server's app catalog silently as SYSTEM, from installers the
   server downloaded from winget's catalog and checked by SHA-256. It reports its installed-programs
-  list, so an admin can pick an app from one PC for all of them.
+  list, so an admin can pick an app from one PC for all of them. An app whose winget manifest
+  names no installed-programs key (VS Code) gets the one a PC lists under its name.
 - **Activity log (ADR 0008), off unless the school approves it:** sign-ins and sign-outs, apps
   opened and closed, and sites visited (domain names, from Windows' DNS log), per user. Only
   the parts an admin turns on in the dashboard, only on lab PCs. See "Activity log" below.

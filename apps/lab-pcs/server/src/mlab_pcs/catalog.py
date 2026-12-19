@@ -3,13 +3,18 @@ PC has, and adding or removing apps."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import logging
+import re
+from dataclasses import dataclass, replace
+from datetime import datetime
 
 from mlab_pcs import winget
 from mlab_pcs.config import Settings
-from datetime import datetime
-
 from mlab_pcs.db import App, AppProgress, Database, InstalledApp, iso, utc_now
+
+log = logging.getLogger(__name__)
+# Installed-programs lists add versions and architectures to names: "7-Zip 26.06 (x64)".
+_NAME_NOISE = re.compile(r"\([^)]*\)|\b(?:x64|x86|arm64|64-bit|32-bit)\b|\bv?\d+(?:\.\d+)+\b")
 
 
 class CatalogError(Exception):
@@ -63,16 +68,44 @@ def entries(db: Database, settings: Settings, now: datetime) -> list[CatalogEntr
     return out
 
 
+def plain_name(name: str) -> str:
+    """A program's name without versions, architectures or case, to compare it with winget's."""
+    return " ".join(_NAME_NOISE.sub(" ", name.casefold()).split())
+
+
+def learn_keys(db: Database, pc: str, apps: list[App]) -> list[App]:
+    """Some winget manifests name no installed-programs key (VS Code's), so the PCs can't tell
+    whether those apps are installed. Such an app takes the key `pc` lists under the app's name,
+    if exactly one entry has it; from then on every PC detects it. Returns `apps`, updated."""
+    missing = [a for a in apps if not a.detect]
+    if not missing:
+        return apps
+    found = db.installed(pc).get(pc, [])
+    learned: dict[str, str] = {}
+    for a in missing:
+        name = plain_name(a.name)
+        keys = {e.key for e in found if name and plain_name(e.name) == name}
+        if len(keys) == 1 and db.set_app_detect(a.id, key := keys.pop()):
+            log.info("%s is detected by the installed-programs key %s, learned from %s", a.id, key, pc)
+            learned[a.id] = key
+    return [replace(a, detect=learned[a.id]) if a.id in learned else a for a in apps]
+
+
 def matches(db: Database, settings: Settings, pc: str) -> list[Match]:
     """What `pc` has installed, matched to winget's catalog; empty before it reports."""
     found = db.installed(pc).get(pc, [])
     if not found:
         return []
     index = winget.index(settings.apps_dir)
-    catalog = {a.id.lower() for a in db.apps()}
+    apps = db.apps()
+    catalog = {a.id.lower() for a in apps}
+    # Keys winget's index doesn't know, but an app of the catalog was given (see learn_keys).
+    learned = {a.detect.casefold(): a.id for a in apps if a.detect}
     result = []
     for e in found:
         packages = index.by_product_code(e.key)
+        if not packages and (app_id := learned.get(e.key.casefold())) and (package := index.by_id(app_id)):
+            packages = [package]
         result.append(Match(e, packages, {p.id for p in packages if p.id.lower() in catalog}))
     return result
 
