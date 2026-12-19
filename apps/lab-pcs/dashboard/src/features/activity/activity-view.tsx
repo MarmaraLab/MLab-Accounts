@@ -11,7 +11,7 @@ import { SimpleSelect } from "@/components/simple-select"
 import { LoadError, PageHeader, TableSkeleton } from "@/components/states"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -35,7 +35,8 @@ const RANGES = [
 export function ActivityView() {
   const me = useMe()
   const admin = me.role === "admin"
-  const page = <ActivityLog />
+  const [tab, setTab] = useState("log")
+  const page = <ActivityLog onSwitch={admin ? () => setTab("switch") : undefined} />
   return (
     <>
       <PageHeader
@@ -47,10 +48,10 @@ export function ActivityView() {
         }
       />
       {admin ? (
-        <Tabs defaultValue="log">
+        <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
           <TabsList>
             <TabsTrigger value="log">Log</TabsTrigger>
-            <TabsTrigger value="switch">Recording</TabsTrigger>
+            <TabsTrigger value="switch">On / off</TabsTrigger>
             <TabsTrigger value="lookups">Who looked</TabsTrigger>
           </TabsList>
           <TabsContent value="log" className="flex flex-col gap-4 pt-2">
@@ -70,9 +71,11 @@ export function ActivityView() {
   )
 }
 
-function ActivityLog() {
+/** The log and its filters. onSwitch, for admins, opens the on/off switches. */
+function ActivityLog({ onSwitch }: { onSwitch?: () => void }) {
   const me = useMe()
   const admin = me.role === "admin"
+  const recording = PARTS.filter((p) => me.activity.on.includes(p.part)).map((p) => p.title.toLowerCase())
   const { data: pcs } = useSWR<{ pcs: Pc[] }>("/pcs")
   const [userText, setUserText] = useState("")
   const [user, setUser] = useState("")
@@ -100,7 +103,7 @@ function ActivityLog() {
     revalidateOnReconnect: false,
   })
 
-  if (me.activity.on.length === 0 && data && data.entries.length === 0)
+  if (recording.length === 0 && data && data.entries.length === 0)
     return (
       <Empty className="border">
         <EmptyHeader>
@@ -110,21 +113,32 @@ function ActivityLog() {
           <EmptyTitle>The activity log is off</EmptyTitle>
           <EmptyDescription>
             Nothing is recorded on the lab PCs.
-            {admin ? " An admin can turn parts of it on under Recording, once the school approves." : ""}
+            {onSwitch ? " Turn it on only once the school approves (ADR 0008)." : ""}
           </EmptyDescription>
         </EmptyHeader>
+        {onSwitch && (
+          <EmptyContent>
+            <Button variant="outline" onClick={onSwitch}>
+              Turn recording on
+            </Button>
+          </EmptyContent>
+        )}
       </Empty>
     )
 
   return (
     <>
-      {me.activity.on.length > 0 && me.activity.on.length < 3 && (
-        <Alert>
-          <AlertDescription>
-            Recording: {PARTS.filter((p) => me.activity.on.includes(p.part)).map((p) => p.title.toLowerCase()).join(", ")}.
-          </AlertDescription>
-        </Alert>
-      )}
+      <Alert className="flex flex-wrap items-center justify-between gap-2">
+        <AlertDescription className="flex items-center gap-2">
+          <span className={`size-2 shrink-0 rounded-full ${recording.length ? "bg-red-500" : "bg-muted-foreground/40"}`} />
+          {recording.length ? `Recording on lab PCs: ${recording.join(", ")}.` : "Recording is off."}
+        </AlertDescription>
+        {onSwitch && (
+          <Button size="sm" variant="outline" onClick={onSwitch}>
+            Turn on or off
+          </Button>
+        )}
+      </Alert>
       <div className="flex flex-wrap items-center gap-2">
         <Input
           placeholder="Student username"

@@ -127,7 +127,7 @@ To set it up:
 
 ## Activity log (ADR 0008)
 
-Off until an admin turns parts on: in the dashboard (Activity > Recording), or with
+Off until an admin turns parts on: in the dashboard (Activity > On / off), or with
 `mlab-pcs activity --set sessions,apps,web` (`off` to stop). Turning a part on needs the school's
 approval first (ADR 0008). `MLAB_PCS_ACTIVITY_ALLOWED=none` locks it off for good. To read it:
 
