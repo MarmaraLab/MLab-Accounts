@@ -8,47 +8,7 @@ from mlab_registry.db import Database
 from mlab_registry.plan import make_plan
 from mlab_registry.sources import Row
 
-
-class FakeDirectory:
-    def __init__(self):
-        self.users: dict[str, dict] = {}
-        self.groups: dict[str, set[str]] = {}
-        self.rid = 1100
-
-    def user_dn(self, username):
-        return f"CN={username},OU=Students"
-
-    def ensure_structure(self):
-        pass
-
-    def ensure_group(self, klass):
-        dn = f"CN=class-{klass},OU=Classes"
-        self.groups.setdefault(dn, set())
-        return dn
-
-    def class_groups(self):
-        return {dn[3:].split(",")[0]: dn for dn in self.groups}
-
-    def set_group_members(self, group_dn, member_dns):
-        self.groups[group_dn] = set(member_dns)
-
-    def create_student(self, username, number, given, surname, klass, password):
-        self.rid += 1
-        self.users[username] = dict(number=number, name=f"{given} {surname}", klass=klass,
-                                    password=password, enabled=True, must_change=True)
-        return f"guid-{self.rid}", f"S-1-5-21-1-2-3-{self.rid}"
-
-    def set_class(self, username, klass):
-        self.users[username]["klass"] = klass
-
-    def set_name(self, username, given, surname):
-        self.users[username]["name"] = f"{given} {surname}"
-
-    def set_enabled(self, username, enabled):
-        self.users[username]["enabled"] = enabled
-
-    def reset_password(self, username, password):
-        self.users[username].update(password=password, must_change=True)
+from conftest import FakeDirectory
 
 
 def members(directory, klass):

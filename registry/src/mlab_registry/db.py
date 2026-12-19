@@ -1,4 +1,5 @@
-"""The registry's own state (ADR 0004): people, yearly enrollments, review items, an event log.
+"""The registry's own state (ADR 0004): people, yearly enrollments, review items, staff
+(ADR 0010) and an event log of who changed what.
 
 No passwords are stored here. The file holds minors' names, so it is created mode 0600.
 """
@@ -13,7 +14,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from string import ascii_lowercase
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _SCHEMA = """
 CREATE TABLE person (
@@ -61,6 +62,26 @@ CREATE TABLE event (
 );
 """
 
+# Each later version's statements, in order. Version 2: staff accounts and who made each change.
+_MIGRATIONS = {
+    2: """
+ALTER TABLE event ADD COLUMN by TEXT;                -- the account that made the change
+CREATE TABLE staff (
+    id          TEXT PRIMARY KEY,                    -- registry UUID, never changes
+    username    TEXT NOT NULL UNIQUE COLLATE NOCASE, -- name.surname[n], never reused (ADR 0010)
+    given_name  TEXT NOT NULL,
+    surname     TEXT NOT NULL,
+    role        TEXT NOT NULL CHECK (role IN ('teacher', 'admin')),
+    accounts    INTEGER NOT NULL DEFAULT 0,          -- 1: also an account admin
+    status      TEXT NOT NULL CHECK (status IN ('active', 'left')),
+    left_on     TEXT,
+    ad_guid     TEXT UNIQUE,
+    ad_sid      TEXT UNIQUE,
+    created_at  TEXT NOT NULL
+);
+""",
+}
+
 
 @dataclass(frozen=True)
 class Person:
@@ -83,6 +104,33 @@ class Person:
     @property
     def rid(self) -> int | None:
         return int(self.ad_sid.rsplit("-", 1)[1]) if self.ad_sid else None
+
+
+@dataclass(frozen=True)
+class StaffMember:
+    id: str
+    username: str
+    given: str
+    surname: str
+    role: str          # teacher or admin
+    accounts: bool     # also an account admin
+    status: str
+    left_on: str | None
+    ad_sid: str | None
+    created_at: str
+
+    @property
+    def full_name(self) -> str:
+        return f"{self.given} {self.surname}"
+
+
+@dataclass(frozen=True)
+class HistoryItem:
+    at: str
+    by: str | None
+    action: str
+    username: str | None
+    detail: str | None
 
 
 @dataclass(frozen=True)
@@ -110,13 +158,20 @@ class Database:
         self.conn = sqlite3.connect(path)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
+        # Who changes are recorded under: an account from the dashboard, "<user> (command line)".
+        self.actor: str | None = None
         version = self.conn.execute("PRAGMA user_version").fetchone()[0]
-        if version == 0:
-            with self.conn:
-                self.conn.executescript(_SCHEMA)
-                self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        elif version != SCHEMA_VERSION:
+        if version > SCHEMA_VERSION:
             raise RuntimeError(f"{path}: schema version {version}, this registry expects {SCHEMA_VERSION}")
+        for target in range(version + 1, SCHEMA_VERSION + 1):
+            # executescript commits first, so each step runs in its own explicit transaction.
+            script = _SCHEMA if target == 1 else _MIGRATIONS[target]
+            try:
+                self.conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {target};\nCOMMIT;")
+            except sqlite3.Error:
+                if self.conn.in_transaction:
+                    self.conn.rollback()
+                raise
 
     def close(self) -> None:
         self.conn.close()
@@ -230,9 +285,76 @@ class Database:
     # Events -----------------------------------------------------------------------------
 
     def _log(self, action: str, person_id: str | None, detail: str | None) -> None:
-        self.conn.execute("INSERT INTO event (at, action, person_id, detail) VALUES (?, ?, ?, ?)",
-                          (_now(), action, person_id, detail))
+        self.conn.execute("INSERT INTO event (at, action, person_id, detail, by) VALUES (?, ?, ?, ?, ?)",
+                          (_now(), action, person_id, detail, self.actor))
 
     def log(self, action: str, person_id: str | None = None, detail: str | None = None) -> None:
         with self.conn:
             self._log(action, person_id, detail)
+
+    def history(self, limit: int = 200, person_id: str | None = None) -> list[HistoryItem]:
+        """The newest changes first, with the student's or staff member's username."""
+        rows = self.conn.execute(
+            "SELECT e.at, e.by, e.action, e.detail, coalesce(p.username, s.username) AS username "
+            "FROM event e LEFT JOIN person p ON p.id = e.person_id LEFT JOIN staff s ON s.id = e.person_id "
+            "WHERE (? IS NULL OR e.person_id = ?) ORDER BY e.id DESC LIMIT ?", (person_id, person_id, limit))
+        return [HistoryItem(r["at"], r["by"], r["action"], r["username"], r["detail"]) for r in rows]
+
+    def last_event_id(self) -> int:
+        return self.conn.execute("SELECT coalesce(max(id), 0) FROM event").fetchone()[0]
+
+    def enrollments(self, person_id: str) -> list[tuple[int, str]]:
+        """(year, class), newest year first."""
+        return [(r["year"], r["class"]) for r in self.conn.execute(
+            "SELECT year, class FROM enrollment WHERE person_id = ? ORDER BY year DESC", (person_id,))]
+
+    # Staff (ADR 0010) -------------------------------------------------------------------
+
+    def _staff(self, row: sqlite3.Row) -> StaffMember:
+        return StaffMember(row["id"], row["username"], row["given_name"], row["surname"], row["role"],
+                           bool(row["accounts"]), row["status"], row["left_on"], row["ad_sid"],
+                           row["created_at"])
+
+    def staff(self) -> list[StaffMember]:
+        return [self._staff(r) for r in self.conn.execute("SELECT * FROM staff ORDER BY username")]
+
+    def staff_member(self, username: str) -> StaffMember | None:
+        row = self.conn.execute("SELECT * FROM staff WHERE username = ?", (username,)).fetchone()
+        return self._staff(row) if row else None
+
+    def staff_username_taken(self, username: str) -> bool:
+        """Taken by staff or a student, now or ever: usernames are never reused."""
+        return bool(self.conn.execute(
+            "SELECT 1 FROM staff WHERE username = ? UNION SELECT 1 FROM person WHERE username = ?",
+            (username, username)).fetchone())
+
+    def add_staff(self, *, username: str, given: str, surname: str, role: str, accounts: bool,
+                  ad_guid: str, ad_sid: str) -> StaffMember:
+        sid = str(uuid.uuid4())
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO staff (id, username, given_name, surname, role, accounts, status, ad_guid,"
+                " ad_sid, created_at) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)",
+                (sid, username, given, surname, role, int(accounts), ad_guid, ad_sid, _now()))
+            self._log("staff create", sid, f"{role}{', account admin' if accounts else ''}")
+        return self.staff_member(username)
+
+    def update_staff(self, staff_id: str, *, role: str | None = None, accounts: bool | None = None,
+                     status: str | None = None, given: str | None = None, surname: str | None = None) -> None:
+        with self.conn:
+            if role is not None or accounts is not None:
+                row = self.conn.execute("SELECT role, accounts FROM staff WHERE id = ?", (staff_id,)).fetchone()
+                role = role or row["role"]
+                accounts = bool(row["accounts"]) if accounts is None else accounts
+                self.conn.execute("UPDATE staff SET role = ?, accounts = ? WHERE id = ?",
+                                  (role, int(accounts), staff_id))
+                self._log("staff role", staff_id, f"{role}{', account admin' if accounts else ''}")
+            if status is not None:
+                left_on = date.today().isoformat() if status == "left" else None
+                self.conn.execute("UPDATE staff SET status = ?, left_on = ? WHERE id = ?",
+                                  (status, left_on, staff_id))
+                self._log("staff disable" if status == "left" else "staff reactivate", staff_id, None)
+            if given is not None and surname is not None:
+                self.conn.execute("UPDATE staff SET given_name = ?, surname = ? WHERE id = ?",
+                                  (given, surname, staff_id))
+                self._log("staff rename", staff_id, f"{given} {surname}")

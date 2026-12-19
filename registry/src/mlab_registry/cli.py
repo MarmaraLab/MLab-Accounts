@@ -3,22 +3,18 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import sys
-from datetime import date
 from pathlib import Path
 
 from mlab_registry import passwords
+from mlab_registry.classes import class_order
 from mlab_registry.config import Config, ConfigError, load_env_file
 from mlab_registry.db import Database
 from mlab_registry.names import sort_key
 from mlab_registry.plan import Plan, make_plan
 from mlab_registry.sources import read_students
-
-
-def current_school_year(today: date | None = None) -> int:
-    """School years start in July or later; 2026-27 is 2026."""
-    today = today or date.today()
-    return today.year if today.month >= 7 else today.year - 1
+from mlab_registry.years import current_school_year
 
 
 def _print_plan(plan: Plan, db: Database, verbose: bool) -> None:
@@ -148,11 +144,27 @@ def cmd_list(args, cfg: Config, db: Database) -> int:
         from mlab_registry.classes import normalize_class
 
         people = [p for p in people if p.klass == normalize_class(args.klass)]
-    people.sort(key=lambda p: (sort_key(p.klass or ""), sort_key(p.surname), sort_key(p.given)))
+    people.sort(key=lambda p: (class_order(p.klass), sort_key(p.surname), sort_key(p.given)))
     for p in people:
         status = "" if p.status == "active" else f"  (left {p.left_on})"
         print(f"{p.username:<10} {p.number:>6}  {p.klass or '-':<6} {p.full_name}{status}")
     print(f"{len(people)} students")
+    return 0
+
+
+def cmd_serve(args, cfg: Config, db: Database) -> int:
+    """The web service the PC server passes the dashboard's Accounts section to (ADR 0010)."""
+    import uvicorn
+
+    from mlab_registry.ad import Directory
+    from mlab_registry.server import create_app
+
+    cfg.require_server()
+    db.close()  # the service opens its own connection, on its worker thread
+    print(f"Registry service on {cfg.listen}, for the PC server only (ADR 0010)")
+    # No access log: request lines can carry student names (searches).
+    uvicorn.run(create_app(cfg, lambda: Directory(cfg)), host=cfg.listen_host, port=cfg.listen_port,
+                access_log=False, log_level="info")
     return 0
 
 
@@ -193,6 +205,9 @@ def build_parser() -> argparse.ArgumentParser:
     lst.add_argument("--all", action="store_true", help="include former students")
     lst.set_defaults(func=cmd_list)
 
+    sub.add_parser("serve", help="run the web service for the dashboard's Accounts section").set_defaults(
+        func=cmd_serve)
+
     sub.add_parser("words", help="show the password word list size and strength").set_defaults(
         func=lambda a, c, d: print(f"{len(passwords.words())} words, "
                                    f"{passwords.entropy_bits():.1f} bits per password") or 0)
@@ -210,6 +225,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     cfg = Config.from_env()
     db = Database(cfg.db_path)
+    db.actor = f"{getpass.getuser()} (command line)"
     try:
         return args.func(args, cfg, db)
     except (ConfigError, ValueError) as e:

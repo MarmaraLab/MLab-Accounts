@@ -6,8 +6,9 @@ import ssl
 import struct
 import uuid
 
-from ldap3 import BASE, LEVEL, MODIFY_REPLACE, NONE, SIMPLE, Connection, Server, Tls
+from ldap3 import BASE, LEVEL, MODIFY_ADD, MODIFY_DELETE, MODIFY_REPLACE, NONE, SIMPLE, SUBTREE, Connection, Server, Tls
 from ldap3.core.exceptions import LDAPEntryAlreadyExistsResult, LDAPNoSuchObjectResult
+from ldap3.utils.conv import escape_filter_chars
 from ldap3.utils.dn import escape_rdn
 
 from mlab_registry.classes import group_name
@@ -49,6 +50,11 @@ class Directory:
     def user_dn(self, username: str) -> str:
         return f"CN={escape_rdn(username)},{self.cfg.students_dn}"
 
+    def account_dn(self, username: str) -> str:
+        """A student's or a staff member's DN: staff usernames have a dot (ADR 0010), students' don't."""
+        ou = self.cfg.staff_dn if "." in username else self.cfg.students_dn
+        return f"CN={escape_rdn(username)},{ou}"
+
     def _exists(self, dn: str) -> bool:
         try:
             return self.conn.search(dn, "(objectClass=*)", BASE, attributes=["1.1"])
@@ -71,7 +77,7 @@ class Directory:
     # Structure --------------------------------------------------------------------------
 
     def ensure_structure(self) -> None:
-        for dn in (self.cfg.base_dn, self.cfg.students_dn, self.cfg.classes_dn):
+        for dn in (self.cfg.base_dn, self.cfg.students_dn, self.cfg.classes_dn, self.cfg.staff_dn):
             if not self._exists(dn):
                 self.conn.add(dn, ["top", "organizationalUnit"])
 
@@ -121,15 +127,69 @@ class Directory:
             self.set_enabled(username, True)
         return self._ids(dn)
 
+    # Staff (ADR 0010) -------------------------------------------------------------------
+
+    def account_exists(self, username: str) -> bool:
+        """Whether any account in the domain has this sAMAccountName, made by us or not."""
+        self.conn.search(self.cfg.domain_dn, f"(sAMAccountName={escape_filter_chars(username)})",
+                         SUBTREE, attributes=["1.1"])
+        return any(e.get("type") == "searchResEntry" for e in self.conn.response)
+
+    def group_dn(self, name: str) -> str:
+        """A group by its name (sAMAccountName or CN), anywhere in the domain."""
+        value = escape_filter_chars(name)
+        self.conn.search(self.cfg.domain_dn, f"(&(objectClass=group)(|(sAMAccountName={value})(cn={value})))",
+                         SUBTREE, attributes=["1.1"])
+        found = [e["dn"] for e in self.conn.response if e.get("type") == "searchResEntry"]
+        if len(found) != 1:
+            raise ValueError(f"AD group {name!r}: {'not found' if not found else 'more than one'}")
+        return found[0]
+
+    def create_staff(self, username: str, given: str, surname: str, password: str) -> tuple[str, str]:
+        """Create (or, after an interrupted run, take over) a staff account. Returns (GUID, SID)."""
+        dn = self.account_dn(username)
+        attrs = {
+            "sAMAccountName": username,
+            "userPrincipalName": f"{username}@{self.cfg.realm}",
+            "givenName": given,
+            "sn": surname,
+            "displayName": f"{given} {surname}",
+            "homeDirectory": f"{self.cfg.home_share}\\{username}",
+            "homeDrive": self.cfg.home_drive,
+        }
+        try:
+            self.conn.add(dn, STUDENT_CLASSES, {**attrs, "unicodePwd": _password(password),
+                                                "userAccountControl": UAC_NORMAL_ACCOUNT,
+                                                "pwdLastSet": 0})
+        except LDAPEntryAlreadyExistsResult:
+            self._replace(dn, **attrs)
+            self.reset_password(username, password)
+            self.set_enabled(username, True)
+        return self._ids(dn)
+
+    def set_member_of(self, username: str, wanted: list[str], managed: list[str]) -> None:
+        """Put the account in the `wanted` groups and take it out of the other `managed` ones."""
+        dn = self.account_dn(username)
+        for group in managed:
+            group_dn = self.group_dn(group)
+            self.conn.search(group_dn, f"(member={escape_filter_chars(dn)})", BASE, attributes=["1.1"])
+            member = any(e.get("type") == "searchResEntry" for e in self.conn.response)
+            if group in wanted and not member:
+                self.conn.modify(group_dn, {"member": [(MODIFY_ADD, [dn])]})
+            elif group not in wanted and member:
+                self.conn.modify(group_dn, {"member": [(MODIFY_DELETE, [dn])]})
+
+    # Students and staff -----------------------------------------------------------------
+
     def set_class(self, username: str, klass: str) -> None:
         self._replace(self.user_dn(username), department=klass)
 
     def set_name(self, username: str, given: str, surname: str) -> None:
-        self._replace(self.user_dn(username), givenName=given, sn=surname,
+        self._replace(self.account_dn(username), givenName=given, sn=surname,
                       displayName=f"{given} {surname}")
 
     def set_enabled(self, username: str, enabled: bool) -> None:
-        dn = self.user_dn(username)
+        dn = self.account_dn(username)
         self.conn.search(dn, "(objectClass=user)", BASE, attributes=["userAccountControl"])
         uac = int(self._first(self.conn.response[0], "userAccountControl"))
         uac = uac & ~UAC_ACCOUNTDISABLE if enabled else uac | UAC_ACCOUNTDISABLE
@@ -137,5 +197,5 @@ class Directory:
 
     def reset_password(self, username: str, password: str) -> None:
         """New initial password: must be changed at next logon; also clears a lockout."""
-        self._replace(self.user_dn(username), unicodePwd=_password(password), pwdLastSet=0,
+        self._replace(self.account_dn(username), unicodePwd=_password(password), pwdLastSet=0,
                       lockoutTime=0)

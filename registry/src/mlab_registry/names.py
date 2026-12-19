@@ -76,3 +76,30 @@ def split_full_name(full: str) -> tuple[str, str]:
 def sort_key(s: str) -> tuple:
     """Sort in Turkish alphabetical order (ç after c, ı before i, ...)."""
     return tuple(_ORDER.get(ch, 100 + ord(ch)) for ch in tr_lower(s))
+
+
+STAFF_USERNAME_MAX = 20  # sAMAccountName
+
+
+def staff_username_base(given: str, surname: str) -> str:
+    """`name.surname` (ADR 0010): the first given name and the whole surname, lowercase ASCII,
+    with spaces, hyphens and apostrophes dropped. "Ayşe Nur", "Kaya-Öztürk" -> "ayse.kayaozturk"."""
+    first = ascii_fold(tr_lower(clean(given))).split(" ")[0]
+    last = ascii_fold(tr_lower(clean(surname)))
+    first, last = re.sub(r"[^a-z]", "", first), re.sub(r"[^a-z]", "", last)
+    if not first or not last:
+        raise ValueError(f"can't make a username from {clean(given)!r} {clean(surname)!r}")
+    return f"{first}.{last}"
+
+
+def staff_username_candidates(given: str, surname: str):
+    """`ahmet.yilmaz`, then `ahmet.yilmaz2`, `ahmet.yilmaz3`, ...: each cut to 20 characters by
+    shortening the surname, so the number is kept."""
+    base = staff_username_base(given, surname)
+    for n in range(1, 1000):
+        suffix = "" if n == 1 else str(n)
+        name = base[:STAFF_USERNAME_MAX - len(suffix)] + suffix
+        first, _, last = name.partition(".")
+        if not last or not last.rstrip("0123456789"):  # nothing of the surname left
+            raise ValueError(f"the name {base!r} is too long for a username")
+        yield name

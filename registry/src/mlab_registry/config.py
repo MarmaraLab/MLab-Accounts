@@ -41,6 +41,12 @@ class Config:
     homes_path: str
     homes_exec: tuple[str, ...]
     quota_default: str
+    quota_staff: str
+    teachers_group: str
+    admins_group: str
+    account_admins_group: str
+    listen: str
+    token: str
     db_path: Path
     slips_dir: Path
     school_name: str
@@ -50,6 +56,7 @@ class Config:
     def from_env(cls) -> Config:
         e = os.environ.get
         quota = e("MLAB_QUOTA_DEFAULT", "1g").strip()
+        staff_quota = e("MLAB_QUOTA_STAFF", "5g").strip()
         return cls(
             realm=e("MLAB_REALM", "").strip().lower(),
             ldap_url=e("MLAB_LDAP_URL", "").strip(),
@@ -63,6 +70,12 @@ class Config:
             homes_path=e("MLAB_HOMES_PATH", "/srv/users").strip().rstrip("/"),
             homes_exec=tuple(shlex.split(e("MLAB_HOMES_EXEC", ""))),
             quota_default="" if quota.lower() in ("", "none", "off") else quota,
+            quota_staff="" if staff_quota.lower() in ("", "none", "off") else staff_quota,
+            teachers_group=e("MLAB_TEACHERS_GROUP", "MLab Teachers").strip(),
+            admins_group=e("MLAB_ADMINS_GROUP", "MLab PC Admins").strip(),
+            account_admins_group=e("MLAB_ACCOUNT_ADMINS_GROUP", "MLab Account Admins").strip(),
+            listen=e("MLAB_REGISTRY_LISTEN", "127.0.0.1:8450").strip(),
+            token=e("MLAB_REGISTRY_TOKEN", ""),
             db_path=Path(e("MLAB_DB", "data/registry.sqlite3")),
             slips_dir=Path(e("MLAB_SLIPS_DIR", "data/slips")),
             school_name=e("MLAB_SCHOOL_NAME", "").strip(),
@@ -80,6 +93,29 @@ class Config:
         if not self.ldap_url.lower().startswith("ldaps://"):
             raise ConfigError("MLAB_LDAP_URL must be ldaps:// (passwords are sent to AD)")
 
+    def require_server(self) -> None:
+        """Check the settings `mlab-registry serve` needs, on top of require_directory."""
+        self.require_directory()
+        if len(self.token) < 32:
+            raise ConfigError("MLAB_REGISTRY_TOKEN must be at least 32 characters "
+                              "(the same value as the PC server's MLAB_PCS_REGISTRY_TOKEN)")
+        host, _, port = self.listen.rpartition(":")
+        if host.strip("[]") not in ("127.0.0.1", "::1", "localhost") or not port.isdigit():
+            raise ConfigError("MLAB_REGISTRY_LISTEN must be a loopback address and port, "
+                              "such as 127.0.0.1:8450: only the PC server talks to the registry")
+        for name, group in (("MLAB_TEACHERS_GROUP", self.teachers_group), ("MLAB_ADMINS_GROUP", self.admins_group),
+                            ("MLAB_ACCOUNT_ADMINS_GROUP", self.account_admins_group)):
+            if not group or any(ch in group for ch in "*()\\\0"):
+                raise ConfigError(f"{name}: give a group name")
+
+    @property
+    def listen_host(self) -> str:
+        return self.listen.rpartition(":")[0].strip("[]")
+
+    @property
+    def listen_port(self) -> int:
+        return int(self.listen.rpartition(":")[2])
+
     @property
     def domain_dn(self) -> str:
         return ",".join(f"DC={part}" for part in self.realm.split("."))
@@ -95,6 +131,10 @@ class Config:
     @property
     def classes_dn(self) -> str:
         return f"OU=Classes,{self.base_dn}"
+
+    @property
+    def staff_dn(self) -> str:
+        return f"OU=Staff,{self.base_dn}"
 
     @property
     def share_name(self) -> str:

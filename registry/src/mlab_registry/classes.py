@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from mlab_registry.names import clean, tr_upper
+from mlab_registry.names import clean, sort_key, tr_upper
 
 _LETTER = "A-ZÇĞİÖŞÜ"
 _WORDS = re.compile(r"\b(ŞUBESİ|ŞUBE|SINIFI|SINIF|LİSTESİ|LİSTE)\b")
@@ -38,3 +38,12 @@ def find_class_in_title(text: object) -> str | None:
 def group_name(klass: str) -> str:
     """AD group for a class. Unicode branch letters are kept so "12-C" and "12-Ç" don't collide."""
     return f"class-{klass}"
+
+
+def class_order(klass: str | None) -> tuple:
+    """Sort key: preparatory (HAZ) first, then by grade number, then branch in Turkish order;
+    no class last. "9-A" < "10-B", which plain text order gets wrong."""
+    if not klass:
+        return (99, ())
+    grade, _, branch = klass.partition("-")
+    return (0 if grade == "HAZ" else int(grade) if grade.isdigit() else 98, sort_key(branch))

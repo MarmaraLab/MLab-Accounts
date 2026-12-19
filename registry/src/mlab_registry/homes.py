@@ -39,7 +39,8 @@ def script(cfg: Config, jobs: list[HomeJob]) -> str:
     lines = ["set -eu"]
     for job in jobs:
         # Defence in depth: these values end up in a shell script run as root.
-        if not re.fullmatch(r"[0-9]{2}-[0-9]+[a-z]?", job.username):
+        # Students: 26-1409[b]. Staff: ayse.kaya[2] (ADR 0010).
+        if not re.fullmatch(r"[0-9]{2}-[0-9]+[a-z]?|[a-z]+\.[a-z]+[0-9]*", job.username):
             raise HomesError(f"unexpected username {job.username!r}")
         if not re.fullmatch(r"S-1-5-21(-[0-9]+){4}", job.sid):
             raise HomesError(f"unexpected SID {job.sid!r}")

@@ -8,6 +8,8 @@ requires-python = ">=3.12"
 dependencies = [
     "ldap3>=2.9.1,<3",
     "openpyxl>=3.1,<4",
+    "starlette>=0.40,<2",
+    "uvicorn>=0.30,<1",
     "xlrd>=2.0,<3",
 ]
 
@@ -15,7 +17,10 @@ dependencies = [
 mlab-registry = "mlab_registry.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = [
+    "httpx2>=2",
+    "pytest>=8",
+]
 
 [build-system]
 requires = ["hatchling>=1.27"]

@@ -13,6 +13,7 @@ from html import escape
 from itertools import groupby
 from pathlib import Path
 
+from mlab_registry.classes import class_order
 from mlab_registry.names import sort_key
 
 
@@ -45,7 +46,7 @@ td { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 13pt; font
 
 
 def render(slips: list[Slip], school: str = "", web_url: str = "") -> str:
-    ordered = sorted(slips, key=lambda s: (sort_key(s.klass), sort_key(s.surname), sort_key(s.given)))
+    ordered = sorted(slips, key=lambda s: (class_order(s.klass), s.klass, sort_key(s.surname), sort_key(s.given)))
     meta_school = f"{escape(school)} · " if school else ""
     web = (f'<p class="note">Okul web uygulamaları: <b>{escape(web_url)}</b></p>' if web_url else "")
     parts = [

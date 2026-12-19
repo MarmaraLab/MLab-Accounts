@@ -1,7 +1,9 @@
-"""Carry out plans, password resets and review decisions against AD, home folders and the DB.
+"""Carry out plans, password resets, review decisions, single-account edits and staff accounts
+(ADR 0010) against AD, home folders and the DB.
 
 Order matters for recovery: each person is written to AD, then to the DB, one at a time. Slips
-are written in a `finally`, so passwords already set in AD are never lost to a later error.
+are written (or, for the web service, handed back) in a `finally`, so passwords already set in AD
+are never lost to a later error.
 """
 
 from __future__ import annotations
@@ -12,9 +14,10 @@ from pathlib import Path
 from typing import Protocol
 
 from mlab_registry import homes, passwords, slips
-from mlab_registry.classes import group_name
+from mlab_registry.classes import group_name, normalize_class
 from mlab_registry.config import Config
-from mlab_registry.db import Database, Person
+from mlab_registry.db import Database, Person, StaffMember
+from mlab_registry.names import staff_username_candidates, tidy_name
 from mlab_registry.plan import Plan
 from mlab_registry.sources import Row
 
@@ -31,6 +34,10 @@ class DirectoryAPI(Protocol):
     def set_name(self, username: str, given: str, surname: str) -> None: ...
     def set_enabled(self, username: str, enabled: bool) -> None: ...
     def reset_password(self, username: str, password: str) -> None: ...
+    def account_exists(self, username: str) -> bool: ...
+    def group_dn(self, name: str) -> str: ...
+    def create_staff(self, username: str, given: str, surname: str, password: str) -> tuple[str, str]: ...
+    def set_member_of(self, username: str, wanted: list[str], managed: list[str]) -> None: ...
 
 
 @dataclass
@@ -43,15 +50,23 @@ class Outcome:
     homes_done: int = 0
     reviews: int = 0
     slips: Path | None = None
+    issued: list[slips.Slip] = field(default_factory=list)  # handed back instead of a file
+    staff: StaffMember | None = None
+
+ROLE_LABELS = {"teacher": "Öğretmenler", "admin": "Yöneticiler"}  # slip page titles for staff
 
 
 class Registry:
     def __init__(self, cfg: Config, db: Database, directory: DirectoryAPI,
-                 ensure_homes: Callable[[list[homes.HomeJob]], list[str]] | None = None):
+                 ensure_homes: Callable[[list[homes.HomeJob]], list[str]] | None = None,
+                 write_slips: bool = True):
+        """write_slips=False (the web service): new passwords come back in Outcome.issued, and
+        no slip file is written."""
         self.cfg = cfg
         self.db = db
         self.dir = directory
         self.ensure_homes = ensure_homes or (lambda jobs: homes.ensure(cfg, jobs))
+        self.write_slips = write_slips
 
     # Building blocks --------------------------------------------------------------------
 
@@ -78,7 +93,8 @@ class Registry:
         out.disabled.append(person.username)
 
     def _write_slips(self, issued: list[slips.Slip], label: str, out: Outcome) -> None:
-        if issued:
+        out.issued = list(issued)
+        if issued and self.write_slips:
             out.slips = slips.write(issued, self.cfg.slips_dir, label, self.cfg.school_name,
                                     self.cfg.web_url)
 
@@ -183,6 +199,128 @@ class Registry:
                 self._finish(review.year, jobs, out)
         finally:
             self._write_slips(issued, f"review-{review_id}", out)
+        return out
+
+    # Single students (ADR 0010) ---------------------------------------------------------
+
+    def _student(self, username: str, year: int | None = None) -> Person:
+        person = self.db.person(username=username, year=year)
+        if person is None:
+            raise ValueError(f"{username}: no such student in the registry")
+        return person
+
+    def rename(self, username: str, given: str, surname: str) -> None:
+        person = self._student(username)
+        given, surname = tidy_name(given), tidy_name(surname)
+        if not given or not surname:
+            raise ValueError("give both a given name and a surname")
+        self.dir.set_name(person.username, given, surname)
+        self.db.set_name(person.id, given, surname)
+
+    def move(self, username: str, klass: str, year: int) -> None:
+        person = self._student(username, year)
+        if person.status != "active":
+            raise ValueError(f"{username} is disabled: enable the account with its class instead")
+        klass = normalize_class(klass)
+        self.dir.set_class(person.username, klass)
+        self.db.enroll(person.id, year, klass)
+        self.db.log("class", person.id, f"{year} {klass}")
+        self.sync_groups(year)
+
+    def set_active(self, username: str, active: bool, year: int, klass: str | None = None) -> Outcome:
+        """Disable, or enable again in `klass` (or the class they're already in this year)."""
+        person = self._student(username, year)
+        out = Outcome()
+        if not active:
+            if person.status == "active":
+                self._disable(person, out)
+                self.sync_groups(year)
+            return out
+        klass = normalize_class(klass) if klass else person.klass
+        if not klass:
+            raise ValueError(f"{username} has no class in {year}: give one to enable the account")
+        self.dir.set_enabled(person.username, True)
+        self.dir.set_class(person.username, klass)
+        if person.status != "active":
+            self.db.set_status(person.id, "active")
+        self.db.enroll(person.id, year, klass)
+        out.reactivated.append(person.username)
+        self._finish(year, [self._home_job(person.username, person.ad_sid)], out)
+        return out
+
+    # Staff (ADR 0010) -------------------------------------------------------------------
+
+    @property
+    def _managed_groups(self) -> list[str]:
+        return [self.cfg.teachers_group, self.cfg.admins_group, self.cfg.account_admins_group]
+
+    def _staff_groups(self, role: str, accounts: bool) -> list[str]:
+        if role not in ROLE_LABELS:
+            raise ValueError(f"unknown role {role!r}: teacher or admin")
+        return [self.cfg.teachers_group if role == "teacher" else self.cfg.admins_group,
+                *([self.cfg.account_admins_group] if accounts else [])]
+
+    def _staff_member(self, username: str) -> StaffMember:
+        member = self.db.staff_member(username)
+        if member is None:
+            raise ValueError(f"{username}: no such staff member in the registry")
+        return member
+
+    def add_staff(self, given: str, surname: str, role: str, accounts: bool = False) -> Outcome:
+        given, surname = tidy_name(given), tidy_name(surname)
+        if not given or not surname:
+            raise ValueError("give both a given name and a surname")
+        groups = self._staff_groups(role, accounts)
+        for group in self._managed_groups:
+            self.dir.group_dn(group)  # a missing group stops us before anything is made
+        username = next(name for name in staff_username_candidates(given, surname)
+                        if not self.db.staff_username_taken(name) and not self.dir.account_exists(name))
+        out, issued = Outcome(), []
+        try:
+            self.dir.ensure_structure()
+            password = passwords.generate(username, f"{given} {surname}")
+            guid, sid = self.dir.create_staff(username, given, surname, password)
+            issued.append(slips.Slip(username, password, given, surname, ROLE_LABELS[role]))
+            out.staff = self.db.add_staff(username=username, given=given, surname=surname, role=role,
+                                          accounts=accounts, ad_guid=guid, ad_sid=sid)
+            self.dir.set_member_of(username, groups, self._managed_groups)
+            out.created.append(username)
+            out.homes_done = len(self.ensure_homes([homes.HomeJob(username, sid, self.cfg.quota_staff)]))
+        finally:
+            self._write_slips(issued, "staff", out)
+        return out
+
+    def update_staff(self, username: str, *, role: str | None = None, accounts: bool | None = None,
+                     active: bool | None = None, given: str | None = None, surname: str | None = None) -> None:
+        member = self._staff_member(username)
+        if role is not None or accounts is not None:
+            role = role or member.role
+            accounts = member.accounts if accounts is None else accounts
+            self.dir.set_member_of(member.username, self._staff_groups(role, accounts), self._managed_groups)
+            self.db.update_staff(member.id, role=role, accounts=accounts)
+        if active is not None and active != (member.status == "active"):
+            # Groups stay as they are: a disabled account can't sign in, and enabling it restores the role.
+            self.dir.set_enabled(member.username, active)
+            self.db.update_staff(member.id, status="active" if active else "left")
+        if given is not None or surname is not None:
+            given, surname = tidy_name(given or member.given), tidy_name(surname or member.surname)
+            self.dir.set_name(member.username, given, surname)
+            self.db.update_staff(member.id, given=given, surname=surname)
+
+    def reset_staff(self, username: str) -> Outcome:
+        member = self._staff_member(username)
+        if member.status != "active":
+            raise ValueError(f"{username} is disabled")
+        out, issued = Outcome(), []
+        try:
+            password = passwords.generate(member.username, member.full_name)
+            self.dir.reset_password(member.username, password)
+            issued.append(slips.Slip(member.username, password, member.given, member.surname,
+                                     ROLE_LABELS[member.role]))
+            self.db.log("staff reset", member.id)
+            out.reset.append(member.username)
+        finally:
+            self._write_slips(issued, "staff-reset", out)
         return out
 
     def latest_year(self, person_id: str) -> int | None:
