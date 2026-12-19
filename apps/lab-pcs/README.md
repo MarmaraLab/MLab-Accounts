@@ -37,7 +37,9 @@ screen monitoring. Our agent handles the rest:
 | --------- | ------------------------------------------------------------------------------- |
 | `agent/`  | `mlab-agent`, a C#/.NET 10 Windows service. `MLab.Agent.Core` holds the logic and runs anywhere. `MLab.Agent` is the Windows side. |
 | `server/` | `mlab-pcs`, the Python server agents check in with: rooms and offline secrets, PC status, events, commands. |
-| `dashboard/` | The web dashboard for teachers and admins (ADR 0009): Next.js and shadcn/ui, built to static files that `mlab-pcs` serves. |
+
+The web dashboard for teachers and admins (ADR 0009), which `mlab-pcs` serves, is in
+[`apps/dashboard/`](../dashboard/): it also holds the Accounts section (ADR 0010).
 
 ## Status
 
@@ -120,7 +122,7 @@ To set it up:
    samba-tool domain exportkeytab pcs.keytab --principal=mlab-pcs-svc@AD.EXAMPLE.ORG
    ```
 3. Set `MLAB_PCS_LDAP_URL` (and its CA), build the dashboard, and set `MLAB_PCS_DASHBOARD` to
-   `dashboard/out`. It's served at the server's own address, such as `https://pcs.ad.example.org:8443/`.
+   `apps/dashboard/out`. It's served at the server's own address, such as `https://pcs.ad.example.org:8443/`.
 4. Let school PCs' browsers sign in to it, by GPO: Edge and Chrome `AuthServerAllowlist` =
    `pcs.ad.example.org`, Firefox `Authentication` > `SPNEGO` the same. Private (InPrivate,
    incognito) windows don't sign in with Windows.

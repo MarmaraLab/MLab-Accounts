@@ -24,7 +24,7 @@ Options considered:
 
 ## Decision
 
-**The app.** `apps/lab-pcs/dashboard/` is a Next.js app (App Router, TypeScript) with Tailwind,
+**The app.** `apps/dashboard/` (moved from `apps/lab-pcs/dashboard/` by ADR 0010) is a Next.js app (App Router, TypeScript) with Tailwind,
 shadcn/ui and SWR. It's built with `output: "export"` into plain files that `mlab-pcs` serves:
 Node is needed to build it, not to run it.
 

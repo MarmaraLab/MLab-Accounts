@@ -50,7 +50,7 @@ ADRs 0001–0004 are accepted; 0005–0009 are proposed. The first code, the sch
    silently. Tested with agent 0.5.0.
 8. **Lab PC activity log**: ADR 0008 (proposed). Sign-ins, apps opened and sites visited, per user,
    behind a master switch in the dashboard that's off until the school approves it (agent 0.7.0).
-9. **Lab PC dashboard**: ADR 0009 (proposed). A Next.js + shadcn/ui app in `apps/lab-pcs/dashboard/`,
+9. **Lab PC dashboard**: ADR 0009 (proposed). A Next.js + shadcn/ui app in `apps/dashboard/`,
    built to static files that `mlab-pcs` serves, for teachers and admins. Sign-in is Windows
    (Kerberos); roles come from AD groups. Meant to move into a larger lab app later.
 
@@ -80,7 +80,7 @@ Create a planned directory only when there's something to put in it.
 - Agent tests: `cd apps/lab-pcs/agent && dotnet test` (core logic, runs on Linux). Windows build:
   `dotnet publish src/MLab.Agent -c Release -o dist` gives a self-contained `dist/mlab-agent.exe`.
 - PC server tests: `cd apps/lab-pcs/server && uv sync && uv run pytest`. Building `gssapi` needs the MIT Kerberos headers.
-- Dashboard: `cd apps/lab-pcs/dashboard && npm ci && npm run lint && npm run build` gives static files in `out/`.
+- Dashboard: `cd apps/dashboard && npm ci && npm run lint && npm run build` gives static files in `out/`.
 
 ## Hard constraints
 
