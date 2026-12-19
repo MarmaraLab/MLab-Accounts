@@ -62,7 +62,7 @@ def test_staff_from_creation_to_leaving(cfg):
 
     reg.update_staff("ayse.kaya2", active=False)
     assert directory.users["ayse.kaya2"]["enabled"] is False
-    with pytest.raises(ValueError, match="disabled"):
+    with pytest.raises(ValueError, match="devre dışı"):
         reg.reset_staff("ayse.kaya2")
     reg.update_staff("ayse.kaya2", active=True)
     out = reg.reset_staff("ayse.kaya2")
@@ -96,7 +96,7 @@ def test_one_student_renamed_moved_disabled_and_back(cfg):
     reg.set_active("26-663", False, 2026)
     assert directory.users["26-663"]["enabled"] is False
     assert directory.groups["CN=class-9-A,OU=Classes"] == set()
-    with pytest.raises(ValueError, match="disabled"):
+    with pytest.raises(ValueError, match="devre dışı"):
         reg.move("26-663", "10-A", 2026)
     jobs.clear()
     out = reg.set_active("26-663", True, 2026, "10-a")

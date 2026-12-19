@@ -106,6 +106,16 @@ ACTIVITY_KINDS = {
 }
 
 
+# The change log's details are shown in the dashboard, which is in Turkish.
+_PART_NAMES = {"sessions": "oturumlar", "apps": "uygulamalar", "web": "siteler"}
+ROLE_NAMES = {"lab": "lab bilgisayarı", "teacher": "öğretmen bilgisayarı"}
+
+
+def activity_text(parts: tuple[str, ...] | list[str]) -> str:
+    """How a switch of the activity log reads in the change log."""
+    return ", ".join(_PART_NAMES.get(p, p) for p in parts) or "kapalı"
+
+
 def activity_kinds(parts: tuple[str, ...] | list[str]) -> set[str]:
     """The entries kept for these parts of the activity log."""
     return {kind for part in parts if part in ACTIVITY_KINDS for kind in ACTIVITY_KINDS[part]}

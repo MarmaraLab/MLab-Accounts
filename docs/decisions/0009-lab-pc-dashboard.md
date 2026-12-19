@@ -79,7 +79,7 @@ year. Reads of the activity log were already recorded (ADR 0008).
   server itself stays free of Node.
 - School PCs need the sign-in allow-list GPO. Without it, the dashboard says to sign in from a
   school PC.
-- The interface starts in English. It must be translated to Turkish before teachers use it.
+- The interface is in Turkish, with no language switch. Code and docs stay in English.
 - Adding apps stays admin-only (ADR 0007). Teacher requests that an admin approves can come
   later.
 - Screen viewing stays in Veyon. A later step could show Veyon's live view through its WebAPI.

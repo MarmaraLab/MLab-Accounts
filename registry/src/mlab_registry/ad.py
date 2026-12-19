@@ -142,7 +142,7 @@ class Directory:
                          SUBTREE, attributes=["1.1"])
         found = [e["dn"] for e in self.conn.response if e.get("type") == "searchResEntry"]
         if len(found) != 1:
-            raise ValueError(f"AD group {name!r}: {'not found' if not found else 'more than one'}")
+            raise ValueError(f"AD grubu {name!r}: {'bulunamadı' if not found else 'birden fazla'}")
         return found[0]
 
     def create_staff(self, username: str, given: str, surname: str, password: str) -> tuple[str, str]:

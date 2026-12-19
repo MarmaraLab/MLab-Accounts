@@ -11,7 +11,7 @@ export function LoadError({ error }: { error: unknown }) {
   return (
     <Alert variant="destructive">
       <CircleAlertIcon />
-      <AlertTitle>Couldn&apos;t load this</AlertTitle>
+      <AlertTitle>Yüklenemedi</AlertTitle>
       <AlertDescription>{error instanceof Error ? error.message : String(error)}</AlertDescription>
     </Alert>
   )
@@ -38,7 +38,7 @@ export function StatusDot({ online, className }: { online: boolean | null; class
         online === null && "border-muted-foreground/40 border",
         className,
       )}
-      aria-label={online ? "online" : online === false ? "offline" : "never seen"}
+      aria-label={online ? "çevrimiçi" : online === false ? "çevrimdışı" : "hiç görülmedi"}
     />
   )
 }

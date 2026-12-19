@@ -69,7 +69,7 @@ def split_full_name(full: str) -> tuple[str, str]:
     """Split "Ayşe Nur Yılmaz" into ("Ayşe Nur", "Yılmaz"). The last word is the surname."""
     parts = clean(full).split(" ")
     if len(parts) < 2:
-        raise ValueError(f"cannot split {full!r} into given name and surname")
+        raise ValueError(f"{full!r} ad ve soyada ayrılamadı")
     return " ".join(parts[:-1]), parts[-1]
 
 
@@ -88,7 +88,7 @@ def staff_username_base(given: str, surname: str) -> str:
     last = ascii_fold(tr_lower(clean(surname)))
     first, last = re.sub(r"[^a-z]", "", first), re.sub(r"[^a-z]", "", last)
     if not first or not last:
-        raise ValueError(f"can't make a username from {clean(given)!r} {clean(surname)!r}")
+        raise ValueError(f"bu addan kullanıcı adı yapılamıyor: {clean(given)!r} {clean(surname)!r}")
     return f"{first}.{last}"
 
 
@@ -101,5 +101,5 @@ def staff_username_candidates(given: str, surname: str):
         name = base[:STAFF_USERNAME_MAX - len(suffix)] + suffix
         first, _, last = name.partition(".")
         if not last or not last.rstrip("0123456789"):  # nothing of the surname left
-            raise ValueError(f"the name {base!r} is too long for a username")
+            raise ValueError(f"{base!r} kullanıcı adı için çok uzun")
         yield name

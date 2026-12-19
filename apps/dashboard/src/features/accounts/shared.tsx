@@ -6,7 +6,7 @@ import { CopyIcon, PrinterIcon, TriangleAlertIcon } from "lucide-react"
 
 import type { Issued, Outcome } from "@/lib/api"
 import { plural } from "@/lib/format"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Alert, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -47,7 +47,7 @@ export function printSlips(html: string) {
   const tab = window.open(url)
   if (!tab) {
     URL.revokeObjectURL(url)
-    toast.error("The browser blocked the new tab", { description: "Allow pop-ups for this page, then try again." })
+    toast.error("Tarayıcı yeni sekmeyi engelledi", { description: "Bu sayfa için açılır pencerelere izin verin." })
     return
   }
   tab.addEventListener("load", () => {
@@ -59,12 +59,12 @@ export function printSlips(html: string) {
 /** One line per thing an import, edit or decision did. */
 export function outcomeSummary(out: Outcome): string[] {
   const lines: string[] = []
-  if (out.created.length) lines.push(`${plural(out.created.length, "account")} created`)
-  if (out.moved.length) lines.push(`${plural(out.moved.length, "student")} moved to a new class or renamed`)
-  if (out.reactivated.length) lines.push(`${plural(out.reactivated.length, "account")} enabled again`)
-  if (out.disabled.length) lines.push(`${plural(out.disabled.length, "account")} disabled`)
-  if (out.reset.length) lines.push(`${plural(out.reset.length, "password")} reset`)
-  if (out.reviews) lines.push(`${plural(out.reviews, "row")} waiting for a decision`)
+  if (out.created.length) lines.push(`${plural(out.created.length, "hesap")} açıldı`)
+  if (out.moved.length) lines.push(`${plural(out.moved.length, "öğrencinin")} sınıfı veya adı değişti`)
+  if (out.reactivated.length) lines.push(`${plural(out.reactivated.length, "hesap")} yeniden etkin`)
+  if (out.disabled.length) lines.push(`${plural(out.disabled.length, "hesap")} devre dışı`)
+  if (out.reset.length) lines.push(`${plural(out.reset.length, "şifre")} sıfırlandı`)
+  if (out.reviews) lines.push(`${plural(out.reviews, "satır")} karar bekliyor`)
   return lines
 }
 
@@ -97,10 +97,8 @@ export function PasswordsDialog({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
             {issued.length === 0
-              ? outcomeSummary(outcome ?? emptyOutcome).join(". ") || "Nothing changed."
-              : issued.length === 1
-                ? "It must be changed at the next sign-in. It's shown only now: print the slip or note it before closing."
-                : "Each must be changed at the next sign-in. They're shown only now: print the slips or note them before closing."}
+              ? outcomeSummary(outcome ?? emptyOutcome).join(". ") || "Değişiklik yok."
+              : "İlk girişte değiştirilmesi gerekir."}
           </DialogDescription>
         </DialogHeader>
         {one ? (
@@ -110,10 +108,10 @@ export function PasswordsDialog({
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Username</TableHead>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Class</TableHead>
-                  <TableHead>Password</TableHead>
+                  <TableHead>Kullanıcı adı</TableHead>
+                  <TableHead>Ad Soyad</TableHead>
+                  <TableHead>Sınıf</TableHead>
+                  <TableHead>Şifre</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -132,8 +130,7 @@ export function PasswordsDialog({
         {issued.length > 0 && !printed && (
           <Alert>
             <TriangleAlertIcon />
-            <AlertTitle>Not saved anywhere</AlertTitle>
-            <AlertDescription>Once this closes, the only way to a password is a new reset.</AlertDescription>
+            <AlertTitle>Hiçbir yerde saklanmaz: kapatınca yeniden görülemez.</AlertTitle>
           </Alert>
         )}
         <DialogFooter>
@@ -145,11 +142,11 @@ export function PasswordsDialog({
                 setPrinted(true)
               }}
             >
-              <PrinterIcon /> Print {issued.length === 1 ? "the slip" : plural(issued.length, "slip")}
+              <PrinterIcon /> {issued.length === 1 ? "Kartı yazdır" : "Kartları yazdır"}
             </Button>
           )}
           <Button variant={issued.length && !printed ? "outline" : "default"} onClick={close}>
-            Close
+            Kapat
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -183,11 +180,11 @@ function OnePassword({ issued }: { issued: Issued }) {
         onClick={() =>
           void navigator.clipboard
             ?.writeText(issued.password)
-            .then(() => toast.success("Copied"))
-            .catch(() => toast.error("Couldn't copy: select it instead"))
+            .then(() => toast.success("Kopyalandı"))
+            .catch(() => toast.error("Kopyalanamadı"))
         }
       >
-        <CopyIcon /> Copy
+        <CopyIcon /> Kopyala
       </Button>
     </div>
   )
@@ -226,7 +223,7 @@ export function Confirm(props: {
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={() => props.onOpenChange(false)}>
-            Cancel
+            Vazgeç
           </Button>
           <Button variant={props.destructive ? "destructive" : "default"} disabled={busy} onClick={() => void run()}>
             {busy && <Spinner />} {props.action}

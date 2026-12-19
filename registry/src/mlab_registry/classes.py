@@ -19,11 +19,11 @@ def normalize_class(raw: object) -> str:
     text = clean(text).strip(" ./-")
     m = _CLASS.match(text)
     if not m:
-        raise ValueError(f"not a class name: {clean(raw)!r}")
+        raise ValueError(f"sınıf adı değil: {clean(raw)!r}")
     grade, branch = m.groups()
     grade = "HAZ" if grade.startswith("HAZ") else str(int(grade))
     if grade != "HAZ" and not 1 <= int(grade) <= 12:
-        raise ValueError(f"grade out of range: {clean(raw)!r}")
+        raise ValueError(f"geçersiz sınıf düzeyi: {clean(raw)!r}")
     return f"{grade}-{branch}"
 
 

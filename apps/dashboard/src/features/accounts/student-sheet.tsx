@@ -7,6 +7,7 @@ import { KeyRoundIcon, UserCheckIcon, UserXIcon } from "lucide-react"
 
 import { ACCOUNTS, send, type ClassInfo, type Outcome, type StudentPage, type StudentRow } from "@/lib/api"
 import { formatTime } from "@/lib/format"
+import { actionLabel } from "@/lib/labels"
 import { LoadError, TableSkeleton } from "@/components/states"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -31,7 +32,7 @@ export function StudentSheet(props: {
           <SheetTitle>{data?.name ?? props.username}</SheetTitle>
           <SheetDescription>
             {data
-              ? `${data.username} · ${data.class ?? "no class"} in ${schoolYear(data.year)} · ${data.status === "active" ? "active" : "disabled"}`
+              ? `${data.username} · ${data.class ?? "sınıfsız"} (${schoolYear(data.year)}) · ${data.status === "active" ? "aktif" : "devre dışı"}`
               : " "}
           </SheetDescription>
         </SheetHeader>
@@ -77,7 +78,7 @@ function Editor({
       if (out.passwords.length) setOutcome(out)
       else toast.success(done)
     } catch (e) {
-      toast.error("Couldn't change it", { description: errorText(e) })
+      toast.error("Değiştirilemedi", { description: errorText(e) })
     } finally {
       setBusy(false)
     }
@@ -85,18 +86,18 @@ function Editor({
 
   function saveName(e: FormEvent) {
     e.preventDefault()
-    void change({ given, surname }, "Renamed")
+    void change({ given, surname }, "Ad değiştirildi")
   }
 
   function saveClass(e: FormEvent) {
     e.preventDefault()
-    void change({ class: klass }, `Moved to ${klass}`)
+    void change({ class: klass }, `Yeni sınıfı: ${klass}`)
   }
 
   const details: [string, string][] = [
-    ["School number", student.number],
-    ["Account since", schoolYear(student.createdYear)],
-    ...(student.leftOn ? ([["Disabled on", student.leftOn]] as [string, string][]) : []),
+    ["Okul no", student.number],
+    ["Hesap açılışı", schoolYear(student.createdYear)],
+    ...(student.leftOn ? ([["Devre dışı", student.leftOn]] as [string, string][]) : []),
   ]
 
   return (
@@ -114,19 +115,19 @@ function Editor({
         {active ? (
           <>
             <Button variant="outline" onClick={() => onReset(student)}>
-              <KeyRoundIcon /> Reset password
+              <KeyRoundIcon /> Şifre sıfırla
             </Button>
             <Button variant="outline" disabled={busy} onClick={() => setDisabling(true)}>
-              <UserXIcon /> Disable account
+              <UserXIcon /> Devre dışı bırak
             </Button>
           </>
         ) : (
           <Button
             variant="outline"
             disabled={busy || !klass.trim()}
-            onClick={() => void change({ active: true, class: klass }, "Enabled again")}
+            onClick={() => void change({ active: true, class: klass }, "Yeniden etkinleştirildi")}
           >
-            <UserCheckIcon /> Enable again{klass.trim() ? ` in ${klass.trim()}` : ""}
+            <UserCheckIcon /> Yeniden etkinleştir{klass.trim() ? ` (${klass.trim()})` : ""}
           </Button>
         )}
       </div>
@@ -134,14 +135,14 @@ function Editor({
       <Separator />
 
       <form onSubmit={saveName} className="grid gap-3">
-        <div className="text-sm font-medium">Name</div>
+        <div className="text-sm font-medium">Ad Soyad</div>
         <div className="grid grid-cols-2 gap-2">
           <div className="grid gap-1.5">
-            <Label htmlFor="given">Given names</Label>
+            <Label htmlFor="given">Ad</Label>
             <Input id="given" value={given} onChange={(e) => setGiven(e.target.value)} />
           </div>
           <div className="grid gap-1.5">
-            <Label htmlFor="surname">Surname</Label>
+            <Label htmlFor="surname">Soyad</Label>
             <Input id="surname" value={surname} onChange={(e) => setSurname(e.target.value)} />
           </div>
         </div>
@@ -151,16 +152,16 @@ function Editor({
             size="sm"
             disabled={busy || (given === student.given && surname === student.surname) || !given.trim() || !surname.trim()}
           >
-            Rename
+            Adı değiştir
           </Button>
         </div>
       </form>
 
       <form onSubmit={saveClass} className="grid gap-3">
-        <div className="text-sm font-medium">Class in {schoolYear(student.year)}</div>
+        <div className="text-sm font-medium">Sınıf ({schoolYear(student.year)})</div>
         <div className="flex items-end gap-2">
           <div className="grid flex-1 gap-1.5">
-            <Label htmlFor="class">{active ? "Move to" : "Class when enabled again"}</Label>
+            <Label htmlFor="class">{active ? "Yeni sınıf" : "Etkinleşince sınıfı"}</Label>
             <Input
               id="class"
               list="known-classes"
@@ -176,7 +177,7 @@ function Editor({
           </div>
           {active && (
             <Button type="submit" size="sm" disabled={busy || !klass.trim() || klass === student.class}>
-              Move
+              Taşı
             </Button>
           )}
         </div>
@@ -185,7 +186,7 @@ function Editor({
       <Separator />
 
       <div className="grid gap-2">
-        <div className="text-sm font-medium">Classes</div>
+        <div className="text-sm font-medium">Sınıflar</div>
         <ul className="text-sm">
           {student.classes.map((c) => (
             <li key={c.year} className="flex justify-between py-0.5">
@@ -197,16 +198,16 @@ function Editor({
       </div>
 
       <div className="grid gap-2">
-        <div className="text-sm font-medium">History</div>
+        <div className="text-sm font-medium">Geçmiş</div>
         <ul className="divide-y text-sm">
           {student.history.map((h, i) => (
             <li key={i} className="flex flex-col py-1.5">
               <span>
-                {h.action}
+                {actionLabel(h.action)}
                 {h.detail && <span className="text-muted-foreground"> · {h.detail}</span>}
               </span>
               <span className="text-muted-foreground text-xs">
-                {formatTime(h.at)} · {h.by ?? "before changes were signed"}
+                {formatTime(h.at)}{h.by ? ` · ${h.by}` : ""}
               </span>
             </li>
           ))}
@@ -216,13 +217,13 @@ function Editor({
       <Confirm
         open={disabling}
         onOpenChange={setDisabling}
-        title={`Disable ${student.name}'s account?`}
-        description="They can't sign in any more, and leave their class group. Their files are kept; you can enable the account again."
-        action="Disable"
+        title={`${student.name} devre dışı bırakılsın mı?`}
+        description="Giriş yapamaz. Dosyaları saklanır."
+        action="Devre dışı bırak"
         destructive
-        onConfirm={() => change({ active: false }, "Disabled")}
+        onConfirm={() => change({ active: false }, "Devre dışı bırakıldı")}
       />
-      <PasswordsDialog outcome={outcome} title="Enabled again" onClose={() => setOutcome(null)} />
+      <PasswordsDialog outcome={outcome} title="Yeniden etkinleştirildi" onClose={() => setOutcome(null)} />
     </>
   )
 }

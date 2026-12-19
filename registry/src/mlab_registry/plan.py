@@ -53,7 +53,7 @@ def make_plan(rows: list[Row], people: list[Person], year: int, partial: bool = 
             plan.duplicates += len(group) - 1
         else:
             for r in group:
-                plan.review.append(ReviewItem(r, f"number {number} appears {len(group)} times with different data"))
+                plan.review.append(ReviewItem(r, f"{number} numarası farklı bilgilerle {len(group)} kez geçiyor"))
 
     active = {p.number: p for p in people if p.status == "active"}
     former: dict[str, list[Person]] = defaultdict(list)
@@ -67,8 +67,8 @@ def make_plan(rows: list[Row], people: list[Person], year: int, partial: bool = 
         if current is not None:
             if name_key(current.given, current.surname) != key:
                 plan.review.append(ReviewItem(
-                    row, f"number {row.number} belongs to active student {current.username}"
-                         f" ({current.full_name}): a name change or a reused number?", current))
+                    row, f"{row.number} numarası aktif öğrenci {current.username} ({current.full_name})"
+                         f" ile aynı: ad değişikliği mi, yeniden kullanılan numara mı?", current))
             elif current.klass == row.klass:
                 plan.keep.append((current, row))
             else:

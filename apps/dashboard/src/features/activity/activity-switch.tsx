@@ -21,9 +21,9 @@ import {
 import { Switch } from "@/components/ui/switch"
 
 export const PARTS: { part: ActivityPart; title: string; records: string }[] = [
-  { part: "sessions", title: "Sign-ins", records: "who signed in to which PC, and when they signed out" },
-  { part: "apps", title: "Apps", records: "each app opened and closed, by name and file" },
-  { part: "web", title: "Sites", records: "the sites visited, as domain names (eba.gov.tr), with the app used" },
+  { part: "sessions", title: "Oturumlar", records: "kim hangi bilgisayarda ne zaman oturum açıp kapattı" },
+  { part: "apps", title: "Uygulamalar", records: "açılan ve kapanan uygulamalar" },
+  { part: "web", title: "Siteler", records: "ziyaret edilen siteler, alan adı olarak (eba.gov.tr)" },
 ]
 
 /** The master switch of the activity log (ADR 0008), for admins. */
@@ -42,11 +42,11 @@ export function ActivitySwitch({ state }: { state: ActivityState }) {
       await mutate("/me")
       toast.success(pending.on ? `${info?.title} are recorded from now on` : `${info?.title} are no longer recorded`, {
         description: pending.on
-          ? "Lab PCs start at their next check-in."
-          : `${result.deleted} recorded ${result.deleted === 1 ? "entry was" : "entries were"} deleted.`,
+          ? undefined
+          : `${result.deleted} kayıt silindi.`,
       })
     } catch (e) {
-      toast.error("Couldn't switch it", { description: e instanceof Error ? e.message : undefined })
+      toast.error("Değiştirilemedi", { description: e instanceof Error ? e.message : undefined })
     } finally {
       setBusy(false)
       setPending(null)
@@ -57,11 +57,10 @@ export function ActivitySwitch({ state }: { state: ActivityState }) {
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          Recording <Badge variant={state.on.length ? "default" : "secondary"}>{state.on.length ? "on" : "off"}</Badge>
+          Kayıt <Badge variant={state.on.length ? "default" : "secondary"}>{state.on.length ? "açık" : "kapalı"}</Badge>
         </CardTitle>
         <CardDescription>
-          Lab PCs only, never teacher PCs. Entries are kept {state.days} days. Turning a part off deletes what it
-          recorded, at once.
+          Kayıtlar {state.days} gün tutulur. Kapatınca o kayıtlar silinir.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col divide-y">
@@ -72,7 +71,7 @@ export function ActivitySwitch({ state }: { state: ActivityState }) {
               <div className="flex-1">
                 <div className="text-sm font-medium">{title}</div>
                 <div className="text-muted-foreground text-sm">
-                  {allowed ? records : "Locked off on the server (MLAB_PCS_ACTIVITY_ALLOWED)."}
+                  {allowed ? records : "Sunucuda kapatılmış."}
                 </div>
               </div>
               <Switch
@@ -90,18 +89,18 @@ export function ActivitySwitch({ state }: { state: ActivityState }) {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               {pending?.on && <ShieldAlertIcon className="size-5 text-amber-600" />}
-              {pending?.on ? `Start recording ${info?.title.toLowerCase()}?` : `Stop recording ${info?.title.toLowerCase()}?`}
+              {pending?.on ? `${info?.title} kaydı açılsın mı?` : `${info?.title} kaydı kapatılsın mı?`}
             </DialogTitle>
             <DialogDescription>
               {pending?.on
-                ? `Every lab PC will record ${info?.records}, per student. Students are minors: turn this on only with the school's written approval, after students have been told (ADR 0008).`
-                : `Every ${info?.title.toLowerCase().replace(/s$/, "")} entry recorded so far is deleted now, and lab PCs stop recording.`}
+                ? "Öğrenciler reşit değil: yalnızca okulun yazılı onayıyla ve öğrenciler bilgilendirildikten sonra açın."
+                : "Şimdiye kadarki kayıtlar silinir."}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
+            <DialogClose render={<Button variant="outline" />}>Vazgeç</DialogClose>
             <Button variant={pending?.on ? "default" : "destructive"} onClick={apply} disabled={busy}>
-              {pending?.on ? "Start recording" : "Stop and delete"}
+              {pending?.on ? "Kaydı aç" : "Kapat ve sil"}
             </Button>
           </DialogFooter>
         </DialogContent>

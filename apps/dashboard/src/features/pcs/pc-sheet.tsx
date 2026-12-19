@@ -31,8 +31,8 @@ export function PcSheet({ pc, onClose }: { pc: Pc | null; onClose: () => void })
                 <StatusDot online={pc.online} /> {pc.name}
               </SheetTitle>
               <SheetDescription>
-                {pc.online ? "Online" : `Last seen ${ago(pc.lastSeen)}`} · {pc.room ?? "no room"} ·{" "}
-                {pc.role === "teacher" ? "teacher PC" : "lab PC"} · agent {pc.agentVersion ?? "—"}
+                {pc.online ? "Çevrimiçi" : `Son görülme ${ago(pc.lastSeen)}`} · {pc.room ?? "dersliksiz"} ·{" "}
+                {pc.role === "teacher" ? "öğretmen bilgisayarı" : "lab bilgisayarı"} · ajan {pc.agentVersion ?? "—"}
               </SheetDescription>
             </SheetHeader>
             <ScrollArea className="min-h-0 flex-1">
@@ -42,8 +42,8 @@ export function PcSheet({ pc, onClose }: { pc: Pc | null; onClose: () => void })
                 <Separator />
                 <Tabs defaultValue="apps">
                   <TabsList>
-                    <TabsTrigger value="apps">Installed apps</TabsTrigger>
-                    {me.role === "admin" && <TabsTrigger value="events">Events</TabsTrigger>}
+                    <TabsTrigger value="apps">Yüklü uygulamalar</TabsTrigger>
+                    {me.role === "admin" && <TabsTrigger value="events">Olaylar</TabsTrigger>}
                   </TabsList>
                   <TabsContent value="apps" className="pt-3">
                     <Installed pc={pc} />
@@ -65,17 +65,17 @@ export function PcSheet({ pc, onClose }: { pc: Pc | null; onClose: () => void })
 
 function Details({ pc }: { pc: Pc }) {
   const rows: [string, string][] = [
-    ["Signed in", pc.online && pc.users.length ? pc.users.join(", ") : "nobody"],
+    ["Oturum", pc.online && pc.users.length ? pc.users.join(", ") : "kimse"],
     [
       "Wi-Fi",
-      pc.wifi.map((w) => (!w.hardwareRadioOn ? "radio switched off" : !w.radioOn ? "radio off" : w.connected ? w.ssid ?? "connected" : "disconnected")).join(", ") ||
+      pc.wifi.map((w) => (!w.hardwareRadioOn ? "anahtar kapalı" : !w.radioOn ? "kapalı" : w.connected ? w.ssid ?? "bağlı" : "bağlı değil")).join(", ") ||
         "—",
     ],
-    ["Wi-Fi lock", pc.wifiLocked ? "on: only the school network" : "off"],
-    ["Offline unlock", pc.offlineMode ? "open with the room's code" : "off"],
-    ["Address", pc.address ?? "—"],
+    ["Wi-Fi kilidi", pc.wifiLocked ? "açık: yalnızca okul ağı" : "kapalı"],
+    ["Çevrimdışı açma", pc.offlineMode ? "derslik koduyla açık" : "kapalı"],
+    ["Adres", pc.address ?? "—"],
   ]
-  if (pc.maintenanceUntil) rows.push(["Maintenance", `until ${formatTime(pc.maintenanceUntil)}`])
+  if (pc.maintenanceUntil) rows.push(["Bakım", `${formatTime(pc.maintenanceUntil)} kadar`])
   return (
     <dl className="grid grid-cols-[8rem_1fr] gap-x-4 gap-y-2 pt-2 text-sm">
       {rows.map(([k, v]) => (
@@ -98,9 +98,9 @@ function Placement({ pc }: { pc: Pc }) {
     try {
       await send("PATCH", `/pcs/${encodeURIComponent(pc.name)}`, change)
       await mutate("/pcs")
-      toast.success(done, { description: "The PC picks it up at its next check-in." })
+      toast.success(done)
     } catch (e) {
-      toast.error("Couldn't change the PC", { description: e instanceof Error ? e.message : undefined })
+      toast.error("Değiştirilemedi", { description: e instanceof Error ? e.message : undefined })
     } finally {
       setBusy(false)
     }
@@ -109,25 +109,25 @@ function Placement({ pc }: { pc: Pc }) {
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       <label className="grid gap-1.5 text-sm">
-        <span className="text-muted-foreground">Room</span>
+        <span className="text-muted-foreground">Derslik</span>
         <SimpleSelect
           value={pc.room ?? NO_ROOM}
           disabled={busy}
-          label="Room"
-          onChange={(room) => update({ room: room === NO_ROOM ? null : room }, `${pc.name} moved`)}
-          options={[...me.rooms.map((r) => ({ value: r, label: r })), { value: NO_ROOM, label: "No room" }]}
+          label="Derslik"
+          onChange={(room) => update({ room: room === NO_ROOM ? null : room }, `${pc.name} taşındı`)}
+          options={[...me.rooms.map((r) => ({ value: r, label: r })), { value: NO_ROOM, label: "Dersliksiz" }]}
         />
       </label>
       <label className="grid gap-1.5 text-sm">
-        <span className="text-muted-foreground">Role</span>
+        <span className="text-muted-foreground">Görev</span>
         <SimpleSelect
           value={pc.role}
           disabled={busy}
-          label="Role"
-          onChange={(role) => update({ role }, role === "teacher" ? `${pc.name} is a teacher PC` : `${pc.name} is a lab PC`)}
+          label="Görev"
+          onChange={(role) => update({ role }, role === "teacher" ? `${pc.name} artık öğretmen bilgisayarı` : `${pc.name} artık lab bilgisayarı`)}
           options={[
-            { value: "lab", label: "Lab PC" },
-            { value: "teacher", label: "Teacher PC (Veyon Master)" },
+            { value: "lab", label: "Lab bilgisayarı" },
+            { value: "teacher", label: "Öğretmen bilgisayarı (Veyon Master)" },
           ]}
         />
       </label>
@@ -144,16 +144,16 @@ function Installed({ pc }: { pc: Pc }) {
     try {
       const job = await send<Job>("POST", "/apps", { pc: pc.name, key: app.key })
       await mutate("/apps")
-      toast.info(job.label, { description: "Downloading the installer. Follow it on the Apps page." })
+      toast.info(job.label, { description: "Kurulum dosyası indiriliyor." })
     } catch (e) {
-      toast.error("Couldn't add the app", { description: e instanceof Error ? e.message : undefined })
+      toast.error("Uygulama eklenemedi", { description: e instanceof Error ? e.message : undefined })
     }
   }
 
   if (error) return <LoadError error={error} />
   if (isLoading || !data) return <TableSkeleton rows={4} />
   if (data.apps.length === 0)
-    return <p className="text-muted-foreground text-sm">This PC hasn&apos;t reported its programs yet.</p>
+    return <p className="text-muted-foreground text-sm">Henüz bildirilmedi.</p>
   return (
     <ul className="divide-y text-sm">
       {data.apps.map((app) => {
@@ -164,21 +164,21 @@ function Installed({ pc }: { pc: Pc }) {
               <div className="truncate font-medium">{app.name}</div>
               <div className="text-muted-foreground truncate text-xs">
                 {[app.version, app.publisher].filter(Boolean).join(" · ") || "—"}
-                {match && match.latest !== app.version && ` · latest ${match.latest}`}
+                {match && match.latest !== app.version && ` · son sürüm ${match.latest}`}
               </div>
             </div>
             {app.packages.some((p) => p.inCatalog) ? (
-              <Badge variant="secondary">in catalog</Badge>
+              <Badge variant="secondary">katalogda</Badge>
             ) : match ? (
               me.role === "admin" ? (
                 <Button size="sm" variant="outline" onClick={() => add(app)}>
-                  <PlusIcon /> Add to all PCs
+                  <PlusIcon /> Tüm bilgisayarlara ekle
                 </Button>
               ) : (
-                <Badge variant="outline">in winget</Badge>
+                <Badge variant="outline">winget&apos;te var</Badge>
               )
             ) : app.packages.length > 1 ? (
-              <Badge variant="outline">{app.packages.length} winget matches</Badge>
+              <Badge variant="outline">{app.packages.length} winget eşleşmesi</Badge>
             ) : null}
           </li>
         )
@@ -191,7 +191,7 @@ function Events({ pc }: { pc: string }) {
   const { data, error, isLoading } = useSWR<{ events: AgentEvent[] }>(`/pcs/${encodeURIComponent(pc)}/events`)
   if (error) return <LoadError error={error} />
   if (isLoading || !data) return <TableSkeleton rows={4} />
-  if (data.events.length === 0) return <p className="text-muted-foreground text-sm">No events.</p>
+  if (data.events.length === 0) return <p className="text-muted-foreground text-sm">Olay yok.</p>
   return (
     <ul className="divide-y text-sm">
       {data.events.map((e) => (

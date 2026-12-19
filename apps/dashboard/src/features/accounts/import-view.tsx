@@ -39,14 +39,14 @@ export function ImportView() {
   return (
     <>
       <PageHeader
-        title="Import"
-        description="Upload the school's student list (an e-Okul export, or any .xlsx, .xls or .csv with number, name and class columns). You see what would change before anything does; rows it can't settle wait under Decisions."
+        title="İçe aktar"
+        description="e-Okul listesi ya da no, ad ve sınıf sütunları olan .xlsx, .xls, .csv dosyası."
       />
       <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
         <TabsList>
-          <TabsTrigger value="upload">Upload</TabsTrigger>
+          <TabsTrigger value="upload">Yükle</TabsTrigger>
           <TabsTrigger value="decisions">
-            Decisions
+            Kararlar
             {open > 0 && (
               <Badge variant="destructive" className="ml-1 h-4 min-w-4 px-1 tabular-nums">
                 {open}
@@ -69,12 +69,12 @@ export function ImportView() {
             <>
               {done && (
                 <Alert className="max-w-2xl">
-                  <AlertTitle>Imported</AlertTitle>
-                  <AlertDescription>{outcomeSummary(done).join(". ") || "Nothing needed changing."}</AlertDescription>
+                  <AlertTitle>İçe aktarıldı</AlertTitle>
+                  <AlertDescription>{outcomeSummary(done).join(". ") || "Değişiklik gerekmedi."}</AlertDescription>
                   {done.reviews > 0 && (
                     <AlertAction>
                       <Button size="sm" variant="outline" onClick={() => setTab("decisions")}>
-                        Decide now
+                        Karar ver
                       </Button>
                     </AlertAction>
                   )}
@@ -88,7 +88,7 @@ export function ImportView() {
           <Decisions />
         </TabsContent>
       </Tabs>
-      <PasswordsDialog outcome={outcome} title="New accounts" onClose={() => setOutcome(null)} />
+      <PasswordsDialog outcome={outcome} title="Yeni hesaplar" onClose={() => setOutcome(null)} />
     </>
   )
 }
@@ -110,7 +110,7 @@ function Upload({ onPreview }: { onPreview: (preview: ImportPreview) => void }) 
       if (klass.trim()) params.set("class", klass.trim())
       onPreview(await upload<ImportPreview>(`${ACCOUNTS}/import/preview?${params}`, file))
     } catch (err) {
-      toast.error("Couldn't read the file", { description: errorText(err) })
+      toast.error("Dosya okunamadı", { description: errorText(err) })
     } finally {
       setBusy(false)
     }
@@ -120,14 +120,12 @@ function Upload({ onPreview }: { onPreview: (preview: ImportPreview) => void }) 
     <Card className="max-w-2xl">
       <form onSubmit={submit} className="contents">
         <CardHeader>
-          <CardTitle>Student list</CardTitle>
-          <CardDescription>
-            The file is read and deleted at once; nothing changes until you confirm on the next step.
-          </CardDescription>
+          <CardTitle>Öğrenci listesi</CardTitle>
+          <CardDescription>Onaylayana kadar hiçbir şey değişmez.</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-4">
           <div className="grid gap-1.5">
-            <Label htmlFor="file">File</Label>
+            <Label htmlFor="file">Dosya</Label>
             <Input
               id="file"
               type="file"
@@ -137,30 +135,27 @@ function Upload({ onPreview }: { onPreview: (preview: ImportPreview) => void }) 
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="grid gap-1.5">
-              <Label>School year</Label>
+              <Label>Öğretim yılı</Label>
               <SimpleSelect
                 value={year}
                 onChange={setYear}
                 options={[now, now + 1].map((y) => ({ value: String(y), label: schoolYear(y) }))}
-                label="School year"
+                label="Öğretim yılı"
               />
             </div>
             <div className="grid gap-1.5">
-              <Label htmlFor="class">Class, if the file has none</Label>
+              <Label htmlFor="class">Dosyada sınıf yoksa</Label>
               <Input id="class" placeholder="9-A" value={klass} onChange={(e) => setKlass(e.target.value)} />
             </div>
           </div>
           <Label className="flex items-start gap-2 font-normal">
             <Checkbox checked={partial} onCheckedChange={(on) => setPartial(on === true)} className="mt-0.5" />
-            <span>
-              Only part of the school (one class, new students): don&apos;t disable students who aren&apos;t in this
-              file.
-            </span>
+            <span>Okulun yalnızca bir kısmı: listede olmayanları devre dışı bırakma</span>
           </Label>
         </CardContent>
         <CardFooter>
           <Button type="submit" disabled={!file || busy}>
-            {busy ? <Spinner /> : <FileUpIcon />} Preview
+            {busy ? <Spinner /> : <FileUpIcon />} Önizle
           </Button>
         </CardFooter>
       </form>
@@ -193,7 +188,7 @@ function Preview({
       await mutate((key) => typeof key === "string" && key.startsWith(ACCOUNTS))
       onApplied(out)
     } catch (e) {
-      toast.error("Couldn't apply it", { description: errorText(e) })
+      toast.error("Uygulanamadı", { description: errorText(e) })
     } finally {
       setBusy(false)
     }
@@ -202,49 +197,49 @@ function Preview({
   const tabs: { value: string; label: string; count: number; body: ReactNode }[] = [
     {
       value: "create",
-      label: "New",
+      label: "Yeni",
       count: preview.create.length,
       body: (
         <Rows
-          head={["Username", "Number", "Name", "Class"]}
+          head={["Kullanıcı adı", "No", "Ad Soyad", "Sınıf"]}
           rows={preview.create.map((r) => [r.username ?? "—", r.number ?? "", r.name, r.class ?? "—"])}
         />
       ),
     },
     {
       value: "move",
-      label: "Class changes",
+      label: "Sınıfı değişen",
       count: preview.move.length,
       body: (
         <Rows
-          head={["Username", "Name", "From", "To"]}
+          head={["Kullanıcı adı", "Ad Soyad", "Eski", "Yeni"]}
           rows={preview.move.map((r) => [r.username, r.name, r.from ?? "—", r.to])}
         />
       ),
     },
     {
       value: "reactivate",
-      label: "Back",
+      label: "Geri dönen",
       count: preview.reactivate.length,
       body: (
-        <Rows head={["Username", "Name", "Class"]} rows={preview.reactivate.map((r) => [r.username ?? "", r.name, r.class ?? "—"])} />
+        <Rows head={["Kullanıcı adı", "Ad Soyad", "Sınıf"]} rows={preview.reactivate.map((r) => [r.username ?? "", r.name, r.class ?? "—"])} />
       ),
     },
     {
       value: "disable",
-      label: "Leaving",
+      label: "Ayrılan",
       count: disabling,
       body: (
-        <Rows head={["Username", "Name", "Class"]} rows={preview.disable.map((r) => [r.username ?? "", r.name, r.class ?? "—"])} />
+        <Rows head={["Kullanıcı adı", "Ad Soyad", "Sınıf"]} rows={preview.disable.map((r) => [r.username ?? "", r.name, r.class ?? "—"])} />
       ),
     },
     {
       value: "review",
-      label: "To decide",
+      label: "Karar bekleyen",
       count: preview.review.length,
       body: (
         <Rows
-          head={["Number", "Name", "Class", "Why"]}
+          head={["No", "Ad Soyad", "Sınıf", "Neden"]}
           rows={preview.review.map((r) => [r.number, r.name, r.class, r.reason])}
         />
       ),
@@ -255,10 +250,10 @@ function Preview({
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm">
-        {plural(preview.read, "student")} read for {schoolYear(preview.year)}
-        {preview.partial ? " (part of the school)" : ""}: {plural(preview.unchanged, "student")} unchanged
-        {preview.duplicates ? `, ${plural(preview.duplicates, "repeated row")} ignored` : ""}
-        {preview.skipped ? `, ${plural(preview.skipped, "line")} skipped (titles, totals, blanks)` : ""}.
+        {schoolYear(preview.year)}
+        {preview.partial ? ", okulun bir kısmı" : ""}: {plural(preview.read, "öğrenci")} okundu,{" "}
+        {plural(preview.unchanged, "öğrenci")} değişmedi
+        {preview.duplicates ? `, ${plural(preview.duplicates, "tekrar")} atlandı` : ""}.
       </p>
       <Tabs defaultValue={first}>
         <TabsList className="flex-wrap">
@@ -276,38 +271,35 @@ function Preview({
       </Tabs>
       {preview.review.length > 0 && (
         <p className="text-muted-foreground text-sm">
-          Rows to decide aren&apos;t changed by this import: they wait on the Decisions tab.
+          Karar bekleyen satırlar Kararlar sekmesine düşer.
         </p>
       )}
       {disabling > 0 && (
         <Alert variant="destructive">
           <TriangleAlertIcon />
-          <AlertTitle>{plural(disabling, "student")} would be disabled</AlertTitle>
+          <AlertTitle>{plural(disabling, "öğrenci")} devre dışı bırakılacak</AlertTitle>
           <AlertDescription className="grid gap-2">
-            <span>
-              They aren&apos;t in this file. If it&apos;s only part of the school, start over and tick &ldquo;Only part of
-              the school&rdquo;. To go ahead, type {disabling}.
-            </span>
+            <span>Listede yoklar. Onaylamak için {disabling} yazın.</span>
             <Input
               className="max-w-32"
               inputMode="numeric"
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
-              aria-label={`Type ${disabling} to confirm`}
+              aria-label={`Onaylamak için ${disabling} yazın`}
             />
           </AlertDescription>
         </Alert>
       )}
       <div className="flex flex-wrap items-center gap-2">
         <Button disabled={busy || changes === 0 || !confirmed} onClick={() => void apply()}>
-          {busy && <Spinner />} {changes === 0 ? "Nothing to change" : `Apply ${plural(changes, "change")}`}
+          {busy && <Spinner />} {changes === 0 ? "Değişiklik yok" : `${plural(changes, "değişikliği")} uygula`}
         </Button>
         <Button variant="outline" disabled={busy} onClick={onCancel}>
-          Start over
+          Baştan başla
         </Button>
         {busy && (
           <span className="text-muted-foreground text-sm">
-            Making accounts and home folders: a whole school takes a few minutes. Keep this page open.
+            Birkaç dakika sürebilir; sayfayı kapatmayın.
           </span>
         )}
       </div>

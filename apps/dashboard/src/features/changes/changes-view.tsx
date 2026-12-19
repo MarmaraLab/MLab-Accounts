@@ -4,6 +4,7 @@ import useSWR from "swr"
 
 import type { Change } from "@/lib/api"
 import { formatTime } from "@/lib/format"
+import { actionLabel } from "@/lib/labels"
 import { useMe } from "@/components/session"
 import { LoadError, PageHeader, TableSkeleton } from "@/components/states"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -11,12 +12,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 export function ChangesView() {
   const me = useMe()
   const { data, error, isLoading } = useSWR<{ changes: Change[] }>(me.role === "admin" ? "/changes" : null)
-  if (me.role !== "admin") return <PageHeader title="Changes" description="Only admins see the change record." />
+  if (me.role !== "admin") return <PageHeader title="Değişiklikler" />
   return (
     <>
       <PageHeader
-        title="Changes"
-        description="Everything changed from this dashboard or the server's command line, with who did it. Kept a year."
+        title="Değişiklikler"
       />
       {error ? (
         <LoadError error={error} />
@@ -27,17 +27,17 @@ export function ChangesView() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="w-36">Time</TableHead>
-                <TableHead>Who</TableHead>
-                <TableHead>What</TableHead>
-                <TableHead>Detail</TableHead>
+                <TableHead className="w-36">Zaman</TableHead>
+                <TableHead>Kim</TableHead>
+                <TableHead>Ne</TableHead>
+                <TableHead>Ayrıntı</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {data.changes.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={4} className="text-muted-foreground h-24 text-center">
-                    Nothing changed yet.
+                    Henüz değişiklik yok.
                   </TableCell>
                 </TableRow>
               )}
@@ -45,7 +45,7 @@ export function ChangesView() {
                 <TableRow key={i}>
                   <TableCell className="text-muted-foreground tabular-nums">{formatTime(c.at)}</TableCell>
                   <TableCell className="font-medium">{c.by}</TableCell>
-                  <TableCell>{c.action}</TableCell>
+                  <TableCell>{actionLabel(c.action)}</TableCell>
                   <TableCell className="text-muted-foreground">{c.detail}</TableCell>
                 </TableRow>
               ))}

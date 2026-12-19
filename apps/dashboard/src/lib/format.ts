@@ -1,14 +1,14 @@
-// Times come from the server in UTC (ISO 8601) and are shown in the browser's time zone.
+// Times come from the server in UTC (ISO 8601) and are shown in the browser's time zone, in Turkish.
 
-const dateTime = new Intl.DateTimeFormat(undefined, {
+const dateTime = new Intl.DateTimeFormat("tr-TR", {
   day: "2-digit",
   month: "short",
   hour: "2-digit",
   minute: "2-digit",
   hourCycle: "h23",
 })
-const timeOnly = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
-const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" })
+const timeOnly = new Intl.DateTimeFormat("tr-TR", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
+const relative = new Intl.RelativeTimeFormat("tr", { numeric: "auto" })
 
 export function formatTime(iso: string | null | undefined): string {
   return iso ? dateTime.format(new Date(iso)) : "—"
@@ -23,14 +23,15 @@ export function isToday(iso: string): boolean {
 }
 
 export function ago(iso: string | null | undefined): string {
-  if (!iso) return "never"
+  if (!iso) return "hiç"
   const seconds = Math.round((new Date(iso).getTime() - Date.now()) / 1000)
   for (const [unit, size] of [["day", 86400], ["hour", 3600], ["minute", 60]] as const) {
     if (Math.abs(seconds) >= size) return relative.format(Math.round(seconds / size), unit)
   }
-  return "just now"
+  return "az önce"
 }
 
-export function plural(n: number, one: string, many = `${one}s`): string {
-  return `${n} ${n === 1 ? one : many}`
+/** "3 öğrenci": Turkish nouns stay singular after a number. */
+export function plural(n: number, noun: string): string {
+  return `${n} ${noun}`
 }

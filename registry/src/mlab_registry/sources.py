@@ -125,7 +125,7 @@ def read_students(path: str | Path, default_class: str | None = None) -> ReadRes
         found = _find_header(rows)
         if found is None:
             if any(any(c for c in r) for r in rows):
-                result.errors.append(f"{path.name}, {sheet}: no header row with a number and a name column")
+                result.errors.append(f"{path.name}, {sheet}: numara ve ad sütunu olan başlık satırı yok")
             continue
         header_at, cols = found
         sheet_class = None
@@ -136,7 +136,7 @@ def read_students(path: str | Path, default_class: str | None = None) -> ReadRes
                     break
             sheet_class = sheet_class or fallback
             if sheet_class is None:
-                result.errors.append(f"{path.name}, {sheet}: no class column, no class in the title; use --class")
+                result.errors.append(f"{path.name}, {sheet}: sınıf sütunu yok, başlıkta da sınıf yok; sınıfı ayrıca girin (--class)")
                 continue
 
         def get(row: list[str], name: str) -> str:
@@ -144,7 +144,7 @@ def read_students(path: str | Path, default_class: str | None = None) -> ReadRes
             return row[j] if j is not None and j < len(row) else ""
 
         for i, row in enumerate(rows[header_at + 1:], start=header_at + 2):
-            where = f"{path.name}, {sheet}, row {i}"
+            where = f"{path.name}, {sheet}, satır {i}"
             number = get(row, "number")
             if "full" in cols:
                 full = get(row, "full")
@@ -154,7 +154,7 @@ def read_students(path: str | Path, default_class: str | None = None) -> ReadRes
                 if number or full:
                     # Footers like "Toplam: 30" have no name; a name without a number is an error.
                     if full and not re.search(r"\d", full):
-                        result.errors.append(f"{where}: invalid school number {number!r} for {full!r}")
+                        result.errors.append(f"{where}: {full!r} için geçersiz okul numarası {number!r}")
                     else:
                         result.skipped += 1
                 else:

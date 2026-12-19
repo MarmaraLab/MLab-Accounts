@@ -11,13 +11,13 @@ import { SessionGate } from "@/components/session"
 const geist = Geist({ subsets: ["latin", "latin-ext"], variable: "--font-sans" })
 
 export const metadata: Metadata = {
-  title: "MLab · Lab PCs",
-  description: "Lab PC dashboard",
+  title: "MLab",
+  description: "MLab yönetim paneli",
 }
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={cn("font-sans", geist.variable)} suppressHydrationWarning>
+    <html lang="tr" className={cn("font-sans", geist.variable)} suppressHydrationWarning>
       <body>
         <Providers>
           <SessionGate>

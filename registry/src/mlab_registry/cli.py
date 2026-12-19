@@ -225,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     cfg = Config.from_env()
     db = Database(cfg.db_path)
-    db.actor = f"{getpass.getuser()} (command line)"
+    db.actor = f"{getpass.getuser()} (komut satırı)"
     try:
         return args.func(args, cfg, db)
     except (ConfigError, ValueError) as e:

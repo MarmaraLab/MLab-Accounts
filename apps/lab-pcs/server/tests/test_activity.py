@@ -193,8 +193,8 @@ def test_cli_switches_the_log_and_records_who(env: Path, tmp_path: Path, capsys:
     assert db.activity_parts() == () and db.activity() == []
 
     changes = db.changes()
-    assert [c.detail for c in changes] == ["off", "sessions", "sessions, web"]
-    assert all(c.by.endswith("(command line)") and c.action == "activity log switched" for c in changes)
+    assert [c.detail for c in changes] == ["kapalı", "oturumlar", "oturumlar, siteler"]
+    assert all(c.by.endswith("(komut satırı)") and c.action == "activity log switched" for c in changes)
     assert main(["--env", str(env), "changes"]) == 0
     assert "activity log switched" in capsys.readouterr().out
 

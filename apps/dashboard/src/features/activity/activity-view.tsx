@@ -5,7 +5,7 @@ import useSWR from "swr"
 import { AppWindowIcon, EyeIcon, GlobeIcon, LogInIcon, LogOutIcon, RefreshCwIcon, XIcon } from "lucide-react"
 
 import type { ActivityEntry, ActivityKind, ActivityPage, ActivityPart, Lookup, Pc } from "@/lib/api"
-import { formatClock, formatTime, isToday } from "@/lib/format"
+import { formatClock, formatTime, isToday, plural } from "@/lib/format"
 import { useMe } from "@/components/session"
 import { SimpleSelect } from "@/components/simple-select"
 import { LoadError, PageHeader, TableSkeleton } from "@/components/states"
@@ -19,17 +19,17 @@ import { ActivitySwitch, PARTS } from "./activity-switch"
 
 const ANY = "__any"
 const WHAT: Record<ActivityKind, { verb: string; icon: typeof GlobeIcon }> = {
-  "sign-in": { verb: "signed in", icon: LogInIcon },
-  "sign-out": { verb: "signed out", icon: LogOutIcon },
-  "app-open": { verb: "opened", icon: AppWindowIcon },
-  "app-close": { verb: "closed", icon: XIcon },
-  web: { verb: "visited", icon: GlobeIcon },
+  "sign-in": { verb: "oturum açtı", icon: LogInIcon },
+  "sign-out": { verb: "oturum kapattı", icon: LogOutIcon },
+  "app-open": { verb: "açtı", icon: AppWindowIcon },
+  "app-close": { verb: "kapattı", icon: XIcon },
+  web: { verb: "ziyaret etti", icon: GlobeIcon },
 }
 const RANGES = [
-  { value: "1", label: "Last hour" },
-  { value: "today", label: "Today" },
-  { value: "168", label: "Last 7 days" },
-  { value: "all", label: "Everything kept" },
+  { value: "1", label: "Son bir saat" },
+  { value: "today", label: "Bugün" },
+  { value: "168", label: "Son 7 gün" },
+  { value: "all", label: "Tümü" },
 ]
 
 export function ActivityView() {
@@ -40,19 +40,15 @@ export function ActivityView() {
   return (
     <>
       <PageHeader
-        title="Activity"
-        description={
-          admin
-            ? "Sign-ins, apps and sites on lab PCs, per student (ADR 0008). Every look at the log is recorded, with your name."
-            : "Sign-ins, apps and sites in your rooms, today only. Every look at the log is recorded, with your name."
-        }
+        title="Etkinlik"
+        description="Kayda her bakış adınızla kaydedilir."
       />
       {admin ? (
         <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
           <TabsList>
-            <TabsTrigger value="log">Log</TabsTrigger>
-            <TabsTrigger value="switch">On / off</TabsTrigger>
-            <TabsTrigger value="lookups">Who looked</TabsTrigger>
+            <TabsTrigger value="log">Kayıt</TabsTrigger>
+            <TabsTrigger value="switch">Aç / kapat</TabsTrigger>
+            <TabsTrigger value="lookups">Kim baktı</TabsTrigger>
           </TabsList>
           <TabsContent value="log" className="flex flex-col gap-4 pt-2">
             {page}
@@ -75,7 +71,7 @@ export function ActivityView() {
 function ActivityLog({ onSwitch }: { onSwitch?: () => void }) {
   const me = useMe()
   const admin = me.role === "admin"
-  const recording = PARTS.filter((p) => me.activity.on.includes(p.part)).map((p) => p.title.toLowerCase())
+  const recording = PARTS.filter((p) => me.activity.on.includes(p.part)).map((p) => p.title.toLocaleLowerCase("tr"))
   const { data: pcs } = useSWR<{ pcs: Pc[] }>("/pcs")
   const [userText, setUserText] = useState("")
   const [user, setUser] = useState("")
@@ -110,16 +106,13 @@ function ActivityLog({ onSwitch }: { onSwitch?: () => void }) {
           <EmptyMedia variant="icon">
             <EyeIcon />
           </EmptyMedia>
-          <EmptyTitle>The activity log is off</EmptyTitle>
-          <EmptyDescription>
-            Nothing is recorded on the lab PCs.
-            {onSwitch ? " Turn it on only once the school approves (ADR 0008)." : ""}
-          </EmptyDescription>
+          <EmptyTitle>Etkinlik kaydı kapalı</EmptyTitle>
+          <EmptyDescription>Lab bilgisayarlarında hiçbir şey kaydedilmiyor.</EmptyDescription>
         </EmptyHeader>
         {onSwitch && (
           <EmptyContent>
             <Button variant="outline" onClick={onSwitch}>
-              Turn recording on
+              Kaydı aç
             </Button>
           </EmptyContent>
         )}
@@ -131,35 +124,35 @@ function ActivityLog({ onSwitch }: { onSwitch?: () => void }) {
       <Alert className="flex flex-wrap items-center justify-between gap-2">
         <AlertDescription className="flex items-center gap-2">
           <span className={`size-2 shrink-0 rounded-full ${recording.length ? "bg-red-500" : "bg-muted-foreground/40"}`} />
-          {recording.length ? `Recording on lab PCs: ${recording.join(", ")}.` : "Recording is off."}
+          {recording.length ? `Kaydediliyor: ${recording.join(", ")}` : "Kayıt kapalı"}
         </AlertDescription>
         {onSwitch && (
           <Button size="sm" variant="outline" onClick={onSwitch}>
-            Turn on or off
+            Aç / kapat
           </Button>
         )}
       </Alert>
       <div className="flex flex-wrap items-center gap-2">
         <Input
-          placeholder="Student username"
+          placeholder="Öğrenci kullanıcı adı"
           value={userText}
           onChange={(e) => setUserText(e.target.value)}
-          className="w-44"
-          aria-label="Student username"
+          className="w-48"
+          aria-label="Öğrenci kullanıcı adı"
         />
         <SimpleSelect
           value={pc}
           onChange={setPc}
-          label="PC"
-          className="w-40"
-          options={[{ value: ANY, label: "All PCs" }, ...(pcs?.pcs ?? []).filter((p) => p.role === "lab").map((p) => ({ value: p.name, label: p.name }))]}
+          label="Bilgisayar"
+          className="w-44"
+          options={[{ value: ANY, label: "Tüm bilgisayarlar" }, ...(pcs?.pcs ?? []).filter((p) => p.role === "lab").map((p) => ({ value: p.name, label: p.name }))]}
         />
         <SimpleSelect
           value={part}
           onChange={(value) => setPart(value as ActivityPart | typeof ANY)}
-          label="What"
+          label="Tür"
           className="w-36"
-          options={[{ value: ANY, label: "Everything" }, ...PARTS.map((p) => ({ value: p.part, label: p.title }))]}
+          options={[{ value: ANY, label: "Tümü" }, ...PARTS.map((p) => ({ value: p.part, label: p.title }))]}
         />
         {admin && (
           <SimpleSelect
@@ -169,17 +162,17 @@ function ActivityLog({ onSwitch }: { onSwitch?: () => void }) {
               setAnchor(Date.now())
             }}
             options={RANGES}
-            label="When"
+            label="Zaman"
             className="w-40"
           />
         )}
         <Button variant="outline" onClick={() => mutate()} disabled={isValidating}>
-          <RefreshCwIcon className={isValidating ? "animate-spin" : undefined} /> Refresh
+          <RefreshCwIcon className={isValidating ? "animate-spin" : undefined} /> Yenile
         </Button>
         {data && (
           <span className="text-muted-foreground ml-auto text-sm">
-            {data.entries.length} {data.entries.length === 1 ? "entry" : "entries"}
-            {data.limited && " · your rooms, today"}
+            {plural(data.entries.length, "kayıt")}
+            {data.limited && " · dersliklerim, bugün"}
           </span>
         )}
       </div>
@@ -192,18 +185,18 @@ function ActivityLog({ onSwitch }: { onSwitch?: () => void }) {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="w-28">Time</TableHead>
-                <TableHead>PC</TableHead>
-                <TableHead>Student</TableHead>
-                <TableHead>What</TableHead>
-                <TableHead>Detail</TableHead>
+                <TableHead className="w-28">Saat</TableHead>
+                <TableHead>Bilgisayar</TableHead>
+                <TableHead>Öğrenci</TableHead>
+                <TableHead>Ne</TableHead>
+                <TableHead>Ayrıntı</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {data.entries.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={5} className="text-muted-foreground h-24 text-center">
-                    Nothing recorded for this search.
+                    Kayıt yok.
                   </TableCell>
                 </TableRow>
               )}
@@ -234,7 +227,7 @@ function Row({ entry }: { entry: ActivityEntry }) {
         </span>
       </TableCell>
       <TableCell className="text-muted-foreground max-w-xs truncate" title={entry.detail ?? undefined}>
-        {entry.kind === "web" ? (entry.detail ? `in ${entry.detail}` : "") : entry.kind.startsWith("app") ? entry.detail : ""}
+        {entry.kind === "web" ? (entry.detail ? `${entry.detail} ile` : "") : entry.kind.startsWith("app") ? entry.detail : ""}
       </TableCell>
     </TableRow>
   )
@@ -249,17 +242,17 @@ function Lookups() {
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead className="w-36">Time</TableHead>
-            <TableHead>Who</TableHead>
-            <TableHead>Looked for</TableHead>
-            <TableHead className="text-right">Entries</TableHead>
+            <TableHead className="w-36">Zaman</TableHead>
+            <TableHead>Kim</TableHead>
+            <TableHead>Arama</TableHead>
+            <TableHead className="text-right">Kayıt</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {data.lookups.length === 0 && (
             <TableRow>
               <TableCell colSpan={4} className="text-muted-foreground h-24 text-center">
-                Nobody has looked at the log yet.
+                Henüz kimse bakmadı.
               </TableCell>
             </TableRow>
           )}
@@ -267,7 +260,7 @@ function Lookups() {
             <TableRow key={i}>
               <TableCell className="text-muted-foreground tabular-nums">{formatTime(x.at)}</TableCell>
               <TableCell className="font-medium">{x.by}</TableCell>
-              <TableCell className="text-muted-foreground font-mono text-xs">{x.query || "everything"}</TableCell>
+              <TableCell className="text-muted-foreground font-mono text-xs">{x.query || "tümü"}</TableCell>
               <TableCell className="text-right tabular-nums">{x.rows}</TableCell>
             </TableRow>
           ))}

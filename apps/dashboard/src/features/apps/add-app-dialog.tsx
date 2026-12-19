@@ -31,10 +31,10 @@ export function AddAppDialog({ open, onOpenChange }: { open: boolean; onOpenChan
     try {
       const job = await send<Job>("POST", "/apps", { id: pkg.id })
       await mutate("/apps")
-      toast.info(job.label, { description: "Downloading and checking the installer." })
+      toast.info(job.label, { description: "Kurulum dosyası indiriliyor." })
       onOpenChange(false)
     } catch (e) {
-      toast.error("Couldn't add it", { description: e instanceof Error ? e.message : undefined })
+      toast.error("Eklenemedi", { description: e instanceof Error ? e.message : undefined })
     }
   }
 
@@ -42,11 +42,8 @@ export function AddAppDialog({ open, onOpenChange }: { open: boolean; onOpenChan
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Add an app</DialogTitle>
-          <DialogDescription>
-            Search winget&apos;s catalog. Every lab PC installs the app silently, as SYSTEM, at its next check-in: add
-            big ones outside lessons. To copy an app from a PC, open that PC on the PCs page.
-          </DialogDescription>
+          <DialogTitle>Uygulama ekle</DialogTitle>
+          <DialogDescription>Büyük uygulamaları ders saatleri dışında ekleyin.</DialogDescription>
         </DialogHeader>
         <div className="relative">
           <SearchIcon className="text-muted-foreground absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
@@ -56,18 +53,18 @@ export function AddAppDialog({ open, onOpenChange }: { open: boolean; onOpenChan
             value={text}
             onChange={(e) => setText(e.target.value)}
             className="pl-8"
-            aria-label="Search winget's catalog"
+            aria-label="winget kataloğunda ara"
           />
         </div>
         <ScrollArea className="h-80">
           {query.length < 2 ? (
-            <p className="text-muted-foreground p-2 text-sm">Type at least two letters.</p>
+            <p className="text-muted-foreground p-2 text-sm">En az iki harf yazın.</p>
           ) : error ? (
             <LoadError error={error} />
           ) : isLoading || !data ? (
             <TableSkeleton rows={6} />
           ) : data.packages.length === 0 ? (
-            <p className="text-muted-foreground p-2 text-sm">Nothing in winget&apos;s catalog matches.</p>
+            <p className="text-muted-foreground p-2 text-sm">Sonuç yok.</p>
           ) : (
             <ul className="divide-y pr-3 text-sm">
               {data.packages.map((pkg) => (
@@ -79,10 +76,10 @@ export function AddAppDialog({ open, onOpenChange }: { open: boolean; onOpenChan
                     </div>
                   </div>
                   {pkg.inCatalog ? (
-                    <Badge variant="secondary">in catalog</Badge>
+                    <Badge variant="secondary">katalogda</Badge>
                   ) : (
                     <Button size="sm" variant="outline" onClick={() => add(pkg)}>
-                      <PlusIcon /> Add
+                      <PlusIcon /> Ekle
                     </Button>
                   )}
                 </li>

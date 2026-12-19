@@ -188,7 +188,7 @@ def test_admins_manage_pcs_and_rooms_and_every_change_is_recorded(client: TestCl
     changes = client.get("/api/manage/changes").json()["changes"]
     assert [(c["by"], c["action"], c["detail"]) for c in changes] == [
         ("bt-yonetici", "room's teachers set", "lab-2: OGRETMEN1, ogretmen2"),
-        ("bt-yonetici", "PC changed", "LAB2-PC01: room lab-1, role teacher"),
+        ("bt-yonetici", "PC changed", "LAB2-PC01: derslik lab-1, öğretmen bilgisayarı"),
     ]
     assert [p["account"] for p in client.get("/api/manage/staff").json()["staff"]] == ["bt-yonetici", "ogretmen1"]
 
@@ -230,7 +230,7 @@ def test_switching_a_part_off_deletes_its_entries_at_once(client: TestClient, wo
     r = client.put("/api/manage/activity/switch", json={"on": ["sessions"]}, headers=WRITE).json()
     assert r["on"] == ["sessions"] and r["deleted"] == 3
     assert [a.kind for a in world.activity()] == ["sign-in"]
-    assert client.get("/api/manage/changes").json()["changes"][0]["detail"] == "sessions"
+    assert client.get("/api/manage/changes").json()["changes"][0]["detail"] == "oturumlar"
 
 
 def test_the_servers_lock_beats_the_switch(settings: Settings, world: Database, auth, directory, clock) -> None:
@@ -262,7 +262,7 @@ def test_apps_are_added_in_the_background_and_removed(client: TestClient, world:
     assert r.status_code == 202
     client.app.state.jobs.wait()
     job = client.get("/api/manage/jobs").json()["jobs"][0]
-    assert (job["state"], job["label"], job["lines"]) == ("done", "Add Zipper 2.1", ["downloaded"])
+    assert (job["state"], job["label"], job["lines"]) == ("done", "Zipper 2.1 ekleniyor", ["downloaded"])
     apps = client.get("/api/manage/apps").json()["apps"]
     assert [(a["id"], a["onPcs"], a["ofPcs"]) for a in apps] == [("Example.Zipper", None, 0)]
     assert client.get("/api/manage/apps/search?q=zip").json()["packages"][0]["inCatalog"] is True

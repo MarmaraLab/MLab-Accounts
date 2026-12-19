@@ -33,25 +33,20 @@ export function useReset() {
       <Confirm
         open={student !== null}
         onOpenChange={(open) => !open && setStudent(null)}
-        title={`Reset ${student?.name ?? ""}'s password?`}
-        description={
-          <>
-            The old password stops working now. You&apos;ll see the new one once, to print or write down; the student
-            changes it at their next sign-in. The reset is recorded under your name.
-          </>
-        }
-        action="Reset password"
+        title={`${student?.name ?? ""} için yeni şifre?`}
+        description="Eski şifre hemen geçersiz olur."
+        action="Şifreyi sıfırla"
         onConfirm={async () => {
           try {
             const out = await send<Outcome>("POST", `${ACCOUNTS}/students/${student!.username}/reset`)
             setOutcome(out)
             void mutate((key) => typeof key === "string" && key.startsWith(`${ACCOUNTS}/students/`))
           } catch (e) {
-            toast.error("Couldn't reset it", { description: errorText(e) })
+            toast.error("Sıfırlanamadı", { description: errorText(e) })
           }
         }}
       />
-      <PasswordsDialog outcome={outcome} title="New password" onClose={() => setOutcome(null)} />
+      <PasswordsDialog outcome={outcome} title="Yeni şifre" onClose={() => setOutcome(null)} />
     </>
   )
   return { reset: setStudent, dialogs }
@@ -74,23 +69,20 @@ function FindStudent() {
 
   return (
     <>
-      <PageHeader
-        title="Students"
-        description="Find a student who forgot their password and give them a new one. They change it at their next sign-in."
-      />
+      <PageHeader title="Öğrenciler" />
       <div className="relative max-w-md">
         <SearchIcon className="text-muted-foreground absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
         <Input
           autoFocus
-          placeholder="Name, username or school number"
+          placeholder="Ad, kullanıcı adı veya okul no"
           value={text}
           onChange={(e) => setText(e.target.value)}
           className="pl-8"
-          aria-label="Find a student"
+          aria-label="Öğrenci ara"
         />
       </div>
       {query.length < 2 ? (
-        <p className="text-muted-foreground text-sm">Type at least two letters or digits.</p>
+        <p className="text-muted-foreground text-sm">En az iki karakter yazın.</p>
       ) : error ? (
         <LoadError error={error} />
       ) : isLoading || !data ? (
@@ -101,9 +93,9 @@ function FindStudent() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Username</TableHead>
-                  <TableHead>Class</TableHead>
+                  <TableHead>Ad Soyad</TableHead>
+                  <TableHead>Kullanıcı adı</TableHead>
+                  <TableHead>Sınıf</TableHead>
                   <TableHead className="w-0" />
                 </TableRow>
               </TableHeader>
@@ -111,7 +103,7 @@ function FindStudent() {
                 {data.students.length === 0 && (
                   <TableRow>
                     <TableCell colSpan={4} className="text-muted-foreground h-20 text-center">
-                      No active student matches.
+                      Eşleşen öğrenci yok.
                     </TableCell>
                   </TableRow>
                 )}
@@ -122,7 +114,7 @@ function FindStudent() {
                     <TableCell>{s.class ?? "—"}</TableCell>
                     <TableCell>
                       <Button size="sm" variant="outline" onClick={() => reset(s)}>
-                        <KeyRoundIcon /> Reset password
+                        <KeyRoundIcon /> Şifre sıfırla
                       </Button>
                     </TableCell>
                   </TableRow>
@@ -131,7 +123,7 @@ function FindStudent() {
             </Table>
           </div>
           {data.more && (
-            <p className="text-muted-foreground text-sm">More students match: type more of the name.</p>
+            <p className="text-muted-foreground text-sm">Daha fazla sonuç var: aramayı daraltın.</p>
           )}
         </>
       )}
@@ -164,44 +156,37 @@ function AllStudents() {
   }, [data, text])
 
   const classOptions = [
-    { value: ALL, label: "All classes" },
+    { value: ALL, label: "Tüm sınıflar" },
     ...(classes?.classes ?? []).map((c) => ({ value: c.name, label: `${c.name} (${c.students})` })),
   ]
 
   return (
     <>
-      <PageHeader
-        title="Students"
-        description={
-          data
-            ? `School year ${schoolYear(data.year)}. Open a student to rename them, change their class, disable or enable their account, or reset their password.`
-            : undefined
-        }
-      />
+      <PageHeader title="Öğrenciler" description={data ? `${schoolYear(data.year)} öğretim yılı` : undefined} />
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative w-full max-w-xs">
           <SearchIcon className="text-muted-foreground absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
           <Input
-            placeholder="Name, username or number"
+            placeholder="Ad, kullanıcı adı veya no"
             value={text}
             onChange={(e) => setText(e.target.value)}
             className="pl-8"
-            aria-label="Filter students"
+            aria-label="Öğrenci süz"
           />
         </div>
-        <SimpleSelect value={klass} onChange={setKlass} options={classOptions} className="w-40" label="Class" />
+        <SimpleSelect value={klass} onChange={setKlass} options={classOptions} className="w-40" label="Sınıf" />
         <SimpleSelect
           value={status}
           onChange={setStatus}
           options={[
-            { value: "active", label: "Active" },
-            { value: "left", label: "Disabled" },
-            { value: "all", label: "All" },
+            { value: "active", label: "Aktif" },
+            { value: "left", label: "Devre dışı" },
+            { value: "all", label: "Tümü" },
           ]}
-          className="w-32"
-          label="Status"
+          className="w-36"
+          label="Durum"
         />
-        {data && <span className="text-muted-foreground text-sm">{plural(shown.length, "student")}</span>}
+        {data && <span className="text-muted-foreground text-sm">{plural(shown.length, "öğrenci")}</span>}
       </div>
       {error ? (
         <LoadError error={error} />
@@ -212,11 +197,11 @@ function AllStudents() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Username</TableHead>
-                <TableHead>Number</TableHead>
-                <TableHead>Class</TableHead>
-                <TableHead>Status</TableHead>
+                <TableHead>Ad Soyad</TableHead>
+                <TableHead>Kullanıcı adı</TableHead>
+                <TableHead>No</TableHead>
+                <TableHead>Sınıf</TableHead>
+                <TableHead>Durum</TableHead>
                 <TableHead className="w-0" />
               </TableRow>
             </TableHeader>
@@ -224,7 +209,7 @@ function AllStudents() {
               {shown.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={6} className="text-muted-foreground h-24 text-center">
-                    {data.students.length === 0 ? "No students yet: import the school's list first." : "No student matches."}
+                    {data.students.length === 0 ? "Henüz öğrenci yok." : "Eşleşen öğrenci yok."}
                   </TableCell>
                 </TableRow>
               )}
@@ -236,9 +221,9 @@ function AllStudents() {
                   <TableCell>{s.class ?? "—"}</TableCell>
                   <TableCell>
                     {s.status === "active" ? (
-                      <Badge variant="secondary">active</Badge>
+                      <Badge variant="secondary">aktif</Badge>
                     ) : (
-                      <Badge variant="outline">disabled</Badge>
+                      <Badge variant="outline">devre dışı</Badge>
                     )}
                   </TableCell>
                   <TableCell>
@@ -251,7 +236,7 @@ function AllStudents() {
                           reset(s)
                         }}
                       >
-                        <KeyRoundIcon /> Reset
+                        <KeyRoundIcon /> Sıfırla
                       </Button>
                     )}
                   </TableCell>
@@ -261,7 +246,7 @@ function AllStudents() {
           </Table>
         </div>
       )}
-      {data?.more && <p className="text-muted-foreground text-sm">Only the first students are listed: pick a class.</p>}
+      {data?.more && <p className="text-muted-foreground text-sm">Liste kısaltıldı: bir sınıf seçin.</p>}
       <StudentSheet username={open} classes={classes?.classes ?? []} onClose={() => setOpen(null)} onReset={reset} />
       {dialogs}
     </>

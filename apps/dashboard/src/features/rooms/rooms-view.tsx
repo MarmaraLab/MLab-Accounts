@@ -15,7 +15,6 @@ import {
   Dialog,
   DialogClose,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -32,11 +31,11 @@ export function RoomsView() {
   return (
     <>
       <PageHeader
-        title="Rooms"
+        title="Derslikler"
         description={
           admin
-            ? "Teachers see a room's PCs, and its activity for the day, once they're given the room here. Rooms are created on the server (mlab-pcs rooms add)."
-            : "The rooms you've been given. Ask an admin to change them."
+            ? undefined
+            : "Değişiklik için yöneticiye başvurun."
         }
       />
       {error ? (
@@ -48,9 +47,9 @@ export function RoomsView() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Room</TableHead>
-                <TableHead>PCs</TableHead>
-                <TableHead>Teachers</TableHead>
+                <TableHead>Derslik</TableHead>
+                <TableHead>Bilgisayar</TableHead>
+                <TableHead>Öğretmenler</TableHead>
                 {admin && <TableHead className="w-0" />}
               </TableRow>
             </TableHeader>
@@ -58,7 +57,7 @@ export function RoomsView() {
               {data.rooms.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={admin ? 4 : 3} className="text-muted-foreground h-24 text-center">
-                    {admin ? "No rooms yet." : "No rooms yet: ask an admin to give you yours."}
+                    {admin ? "Derslik yok." : "Size verilmiş derslik yok."}
                   </TableCell>
                 </TableRow>
               )}
@@ -75,13 +74,13 @@ export function RoomsView() {
                           </Badge>
                         ))
                       ) : (
-                        <span className="text-muted-foreground">none</span>
+                        <span className="text-muted-foreground">yok</span>
                       )}
                     </div>
                   </TableCell>
                   {admin && (
                     <TableCell>
-                      <Button variant="ghost" size="icon-sm" aria-label={`Teachers of ${room.name}`} onClick={() => setEditing(room)}>
+                      <Button variant="ghost" size="icon-sm" aria-label={`${room.name} öğretmenleri`} onClick={() => setEditing(room)}>
                         <PencilIcon />
                       </Button>
                     </TableCell>
@@ -108,7 +107,7 @@ function TeachersDialog({ room, onClose }: { room: Room; onClose: () => void }) 
     ...(data?.staff ?? []),
     ...room.teachers
       .filter((t) => !data?.staff.some((p) => p.account.toLocaleLowerCase("tr") === t.toLocaleLowerCase("tr")))
-      .map((t) => ({ account: t, name: `${t} (not in a staff group)`, role: "teacher" as const })),
+      .map((t) => ({ account: t, name: `${t} (personel grubunda değil)`, role: "teacher" as const })),
   ]
 
   function toggle(account: string, on: boolean) {
@@ -125,10 +124,10 @@ function TeachersDialog({ room, onClose }: { room: Room; onClose: () => void }) 
       const teachers = people.filter((p) => chosen.has(p.account.toLocaleLowerCase("tr"))).map((p) => p.account)
       await send("PUT", `/rooms/${encodeURIComponent(room.name)}/teachers`, { teachers })
       await mutate("/rooms")
-      toast.success(`Teachers of ${room.name} saved`)
+      toast.success(`${room.name} öğretmenleri kaydedildi`)
       onClose()
     } catch (e) {
-      toast.error("Couldn't save", { description: e instanceof Error ? e.message : undefined })
+      toast.error("Kaydedilemedi", { description: e instanceof Error ? e.message : undefined })
     } finally {
       setBusy(false)
     }
@@ -138,8 +137,7 @@ function TeachersDialog({ room, onClose }: { room: Room; onClose: () => void }) 
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Teachers of {room.name}</DialogTitle>
-          <DialogDescription>From the teacher and admin groups in AD. Admins see every room anyway.</DialogDescription>
+          <DialogTitle>{room.name} öğretmenleri</DialogTitle>
         </DialogHeader>
         {error ? (
           <LoadError error={error} />
@@ -156,20 +154,20 @@ function TeachersDialog({ room, onClose }: { room: Room; onClose: () => void }) 
                     <span className="flex-1">
                       {p.name} <span className="text-muted-foreground">· {p.account}</span>
                     </span>
-                    {p.role === "admin" && <Badge variant="outline">admin</Badge>}
+                    {p.role === "admin" && <Badge variant="outline">yönetici</Badge>}
                   </label>
                 </li>
               ))}
               {data && people.length === 0 && (
-                <li className="text-muted-foreground text-sm">Nobody is in the teacher or admin groups yet.</li>
+                <li className="text-muted-foreground text-sm">Öğretmen veya yönetici grubunda kimse yok.</li>
               )}
             </ul>
           </ScrollArea>
         )}
         <DialogFooter>
-          <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
+          <DialogClose render={<Button variant="outline" />}>Vazgeç</DialogClose>
           <Button onClick={save} disabled={busy || !data}>
-            Save
+            Kaydet
           </Button>
         </DialogFooter>
       </DialogContent>

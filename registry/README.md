@@ -51,7 +51,7 @@ says who the user is and what they may do:
 New passwords go back to the browser once, with a printable slip page; nothing is written to
 `MLAB_SLIPS_DIR`. The service keeps no access log, since searches carry student names. Every
 change is recorded with the dashboard user's account; changes from the command line record
-`<user> (command line)`.
+`<user> (komut satırı)`.
 
 **Staff accounts** are `name.surname` (first given name, whole surname, ASCII), never reused, in
 `OU=Staff`, with an `H:` folder (`MLAB_QUOTA_STAFF`) and the groups their role needs:

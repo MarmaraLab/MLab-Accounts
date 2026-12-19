@@ -12,7 +12,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from mlab_pcs import agentconfig, catalog, codes, winget
-from mlab_pcs.config import ACTIVITY_KINDS, ConfigError, Settings, activity_kinds, load_env_file, valid_room
+from mlab_pcs.config import (ACTIVITY_KINDS, ROLE_NAMES, ConfigError, Settings, activity_kinds, activity_text,
+                             load_env_file, valid_room)
 from mlab_pcs.db import Database, Pc, utc_now
 
 _PC_NAME = re.compile(r"^[A-Za-z0-9-]{1,15}$")
@@ -183,7 +184,7 @@ def cmd_assign(args: argparse.Namespace, settings: Settings, db: Database) -> in
     pcs = [_pc_arg(name) for name in args.pcs]
     for pc in pcs:
         db.assign(pc, room)
-    _changed(db, "PCs moved", f"{', '.join(pcs)} to {room or 'no room'}")
+    _changed(db, "PCs moved", f"{', '.join(pcs)} → {room or 'derslik yok'}")
     print(f"{len(args.pcs)} PC(s) {'taken out of their room' if room is None else 'put in ' + room}.")
     return 0
 
@@ -192,7 +193,7 @@ def cmd_role(args: argparse.Namespace, settings: Settings, db: Database) -> int:
     pcs = [_pc_arg(name) for name in args.pcs]
     for pc in pcs:
         db.set_role(pc, args.role)
-    _changed(db, "PC role set", f"{', '.join(pcs)}: {args.role}")
+    _changed(db, "PC role set", f"{', '.join(pcs)}: {ROLE_NAMES.get(args.role, args.role)}")
     if args.role == agentconfig.TEACHER:
         print(f"{len(args.pcs)} PC(s) are now teacher PCs. At their next check-in they get Veyon Master's settings "
               "and the room list, and no offline account, profile wipe, shared-folder cleanup or Wi-Fi lock.")
@@ -270,7 +271,7 @@ def cmd_maintenance(args: argparse.Namespace, settings: Settings, db: Database) 
         if not 1 <= args.minutes <= 24 * 60:
             raise UserError("--minutes must be 1-1440")
         db.add_command(pc, "maintenance", now, until=now + timedelta(minutes=args.minutes))
-        _changed(db, "maintenance", f"{pc} for {args.minutes} min")
+        _changed(db, "maintenance", f"{pc}, {args.minutes} dk")
         print(f"{pc}'s Wi-Fi watchdog pauses for {args.minutes} min from its next check-in.")
     return 0
 
@@ -345,7 +346,7 @@ def _activity_set(text: str, settings: Settings, db: Database, now: datetime) ->
     before = settings.activity_on(db.activity_parts())
     db.set_activity_parts(parts)
     if parts != before:
-        _changed(db, "activity log switched", ", ".join(parts) or "off")
+        _changed(db, "activity log switched", activity_text(parts))
     removed = db.prune_activity(now - timedelta(days=settings.activity_days), activity_kinds(parts), now)
     print(f"The activity log is {'on for ' + ', '.join(parts) if parts else 'off'}. Agents follow at their next "
           f"check-in." + (f" Deleted {removed} entries of the parts now off." if removed else ""))
@@ -354,7 +355,7 @@ def _activity_set(text: str, settings: Settings, db: Database, now: datetime) ->
 
 def _changed(db: Database, action: str, detail: str) -> None:
     """Records a change made from the command line, as the dashboard records its own."""
-    db.log_change(utc_now(), f"{_who()} (command line)", action, detail)
+    db.log_change(utc_now(), f"{_who()} (komut satırı)", action, detail)
 
 
 def cmd_changes(args: argparse.Namespace, settings: Settings, db: Database) -> int:

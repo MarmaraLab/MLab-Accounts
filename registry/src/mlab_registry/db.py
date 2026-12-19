@@ -145,6 +145,11 @@ class Review:
     person_id: str | None
 
 
+def _role_text(role: str, accounts: bool) -> str:
+    """How a staff role reads in the history, which the dashboard shows (in Turkish)."""
+    return {"teacher": "öğretmen", "admin": "yönetici"}.get(role, role) + (", hesap yöneticisi" if accounts else "")
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -158,7 +163,7 @@ class Database:
         self.conn = sqlite3.connect(path)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
-        # Who changes are recorded under: an account from the dashboard, "<user> (command line)".
+        # Who changes are recorded under: an account from the dashboard, "<user> (komut satırı)".
         self.actor: str | None = None
         version = self.conn.execute("PRAGMA user_version").fetchone()[0]
         if version > SCHEMA_VERSION:
@@ -341,7 +346,7 @@ class Database:
                 "INSERT INTO staff (id, username, given_name, surname, role, accounts, status, ad_guid,"
                 " ad_sid, created_at) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)",
                 (sid, username, given, surname, role, int(accounts), ad_guid, ad_sid, _now()))
-            self._log("staff create", sid, f"{role}{', account admin' if accounts else ''}")
+            self._log("staff create", sid, _role_text(role, accounts))
         return self.staff_member(username)
 
     def update_staff(self, staff_id: str, *, role: str | None = None, accounts: bool | None = None,
@@ -353,7 +358,7 @@ class Database:
                 accounts = bool(row["accounts"]) if accounts is None else accounts
                 self.conn.execute("UPDATE staff SET role = ?, accounts = ? WHERE id = ?",
                                   (role, int(accounts), staff_id))
-                self._log("staff role", staff_id, f"{role}{', account admin' if accounts else ''}")
+                self._log("staff role", staff_id, _role_text(role, accounts))
             if status is not None:
                 left_on = date.today().isoformat() if status == "left" else None
                 self.conn.execute("UPDATE staff SET status = ?, left_on = ? WHERE id = ?",

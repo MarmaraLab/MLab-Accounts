@@ -32,7 +32,7 @@ from starlette.routing import Route
 from mlab_pcs import agentconfig, catalog, winget
 from mlab_pcs.accounts import Proxy
 from mlab_pcs.auth import Authenticator
-from mlab_pcs.config import ACTIVITY_KINDS, Settings, activity_kinds, valid_room
+from mlab_pcs.config import ACTIVITY_KINDS, ROLE_NAMES, Settings, activity_kinds, activity_text, valid_room
 from mlab_pcs.db import Database, Pc, WebSession, iso
 from mlab_pcs.staff import ADMIN, TEACHER, Directory, DirectoryError
 
@@ -99,7 +99,7 @@ class Jobs:
             job.message, job.state = str(e), "failed"
         except Exception as e:  # noqa: BLE001 - a job must always end, and say why
             log.exception("Job %s failed", job.label)
-            job.message, job.state = f"unexpected error: {e}", "failed"
+            job.message, job.state = f"beklenmeyen hata: {e}", "failed"
         job.finished = iso(self._now())
 
     def all(self) -> list[Job]:
@@ -129,11 +129,11 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
                 return error(f"changes need the {WRITE_HEADER} header", 403)
             session = await run_in_threadpool(session_of, request)
             if session is None:
-                return error("sign in first", 401)
+                return error("önce giriş yapın", 401)
             if lab and session.role is None:
-                return error("this is for lab PC teachers and admins", 403)
+                return error("bu bölüm laboratuvar öğretmen ve yöneticileri için", 403)
             if admin and session.role != ADMIN:
-                return error("only admins can do this", 403)
+                return error("bunu yalnızca yöneticiler yapabilir", 403)
             response = await handler(request, session)
             response.headers["Cache-Control"] = "no-store"
             return response
@@ -159,25 +159,24 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         if "authorization" not in request.headers and (session := await run_in_threadpool(session_of, request)):
             return JSONResponse(await run_in_threadpool(me, session), headers={"Cache-Control": "no-store"})
         if directory is None:
-            return error("the dashboard isn't set up: name MLAB_PCS_ADMINS, MLAB_PCS_TEACHERS or "
-                         "MLAB_PCS_ACCOUNT_ADMINS", 503)
+            return error("panel kurulmamış (MLAB_PCS_ADMINS, MLAB_PCS_TEACHERS veya MLAB_PCS_ACCOUNT_ADMINS)", 503)
         auth = await run_in_threadpool(authenticator.authenticate, request.headers.get("authorization"))
         if auth.principal is None:
-            return error("sign in to Windows with your school account, on a school PC", 401,
+            return error("okul bilgisayarında okul hesabınızla Windows'a giriş yapın", 401,
                          {"WWW-Authenticate": "Negotiate"})
         mutual = {"WWW-Authenticate": f"Negotiate {auth.response_token}"} if auth.response_token else {}
         m = _USER.match(auth.principal)
         if not m or m.group(2).upper() != settings.realm.upper():
             log.warning("Dashboard sign-in refused for %s: not a user of %s", auth.principal, settings.realm)
-            return error("only users of the school's domain can sign in", 403, mutual)
+            return error("yalnızca okul hesapları giriş yapabilir", 403, mutual)
         try:
             person = await run_in_threadpool(directory.lookup, m.group(1))
         except DirectoryError as e:
             log.error("Dashboard sign-in for %s: %s", m.group(1), e)
-            return error("can't check your groups right now; try again in a minute", 503, mutual)
+            return error("gruplarınız şu an okunamıyor; bir dakika sonra tekrar deneyin", 503, mutual)
         if person is None or not person.allowed:
             log.info("Dashboard sign-in refused for %s: not a teacher or admin", m.group(1))
-            return error("the dashboard is for teachers and admins", 403, mutual)
+            return error("panel öğretmen ve yöneticiler içindir", 403, mutual)
 
         if old := request.cookies.get(COOKIE):
             await run_in_threadpool(db.end_web_session, _hash(old))
@@ -226,19 +225,19 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         if body is None or not _PC.match(name):
             return error("bad request", 400)
         if await run_in_threadpool(db.pc, name) is None:
-            return error(f"unknown PC {name}", 404)
+            return error(f"bilinmeyen bilgisayar: {name}", 404)
         done = []
         if "room" in body:
             room = body["room"]
             if room is not None and (not isinstance(room, str) or not valid_room(room) or db.room(room) is None):
-                return error("no such room", 400)
+                return error("böyle bir derslik yok", 400)
             await run_in_threadpool(db.assign, name, room)
-            done.append(f"room {room or 'none'}")
+            done.append(f"derslik {room or 'yok'}")
         if "role" in body:
             if body["role"] not in (agentconfig.TEACHER, "lab"):
                 return error("role must be lab or teacher", 400)
             await run_in_threadpool(db.set_role, name, body["role"])
-            done.append(f"role {body['role']}")
+            done.append(ROLE_NAMES[body["role"]])
         if done:
             await run_in_threadpool(changed, session, "PC changed", f"{name}: {', '.join(done)}")
         return JSONResponse(_pc_json(await run_in_threadpool(db.pc, name), settings, now()))
@@ -246,11 +245,11 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
     async def pc_apps(request: Request, session: WebSession) -> Response:
         name = request.path_params["pc"].upper()
         if await run_in_threadpool(may_see, session, name) is None:
-            return error(f"unknown PC {name}", 404)
+            return error(f"bilinmeyen bilgisayar: {name}", 404)
         try:
             found = await run_in_threadpool(catalog.matches, db, settings, name)
         except winget.WingetError as e:
-            return error(f"winget's index isn't available: {e}", 503)
+            return error(f"winget listesine ulaşılamıyor: {e}", 503)
         return JSONResponse({"apps": [{
             "key": m.entry.key, "name": m.entry.name, "version": m.entry.version, "publisher": m.entry.publisher,
             "packages": [{"id": p.id, "name": p.name, "latest": p.latest_version, "inCatalog": p.id in m.in_catalog}
@@ -279,10 +278,10 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
                 not all(isinstance(a, str) and _ACCOUNT.match(a) for a in accounts):
             return error("teachers must be a list of account names", 400)
         if not valid_room(room) or await run_in_threadpool(db.room, room) is None:
-            return error(f"no room {room}", 404)
+            return error(f"böyle bir derslik yok: {room}", 404)
         accounts = sorted({a.casefold(): a for a in accounts}.values(), key=str.casefold)
         await run_in_threadpool(db.set_room_teachers, room, accounts)
-        await run_in_threadpool(changed, session, "room's teachers set", f"{room}: {', '.join(accounts) or 'none'}")
+        await run_in_threadpool(changed, session, "room's teachers set", f"{room}: {', '.join(accounts) or 'yok'}")
         return JSONResponse({"name": room, "teachers": accounts})
 
     async def list_staff(request: Request, session: WebSession) -> Response:
@@ -311,12 +310,12 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
     async def search_apps(request: Request, session: WebSession) -> Response:
         text = request.query_params.get("q", "").strip()
         if not 2 <= len(text) <= 100:
-            return error("search for 2-100 characters", 400)
+            return error("2-100 karakter arayın", 400)
         try:
             found = await run_in_threadpool(catalog.search, settings, text, 30)
             have = {a.id.lower() for a in await run_in_threadpool(db.apps)}
         except winget.WingetError as e:
-            return error(f"winget's index isn't available: {e}", 503)
+            return error(f"winget listesine ulaşılamıyor: {e}", 503)
         return JSONResponse({"packages": [{"id": p.id, "name": p.name, "latest": p.latest_version,
                                            "inCatalog": p.id.lower() in have} for p in found]})
 
@@ -329,31 +328,31 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             return error("give a winget id, or a PC and the key of one of its apps", 400)
         pc = from_pc.upper() if from_pc else None
         if pc and await run_in_threadpool(db.pc, pc) is None:
-            return error(f"unknown PC {pc}", 404)
+            return error(f"bilinmeyen bilgisayar: {pc}", 404)
 
         def work(job: Job) -> str:
             chosen = catalog.pick(db, settings, target, pc, version)
-            job.label = f"Add {chosen.package.name} {chosen.version}"
+            job.label = f"{chosen.package.name} {chosen.version} ekleniyor"
             app = catalog.add(db, settings, chosen, job.lines.append)
             changed(session, "app added", f"{app.id} {app.version}")
-            return f"Added {app.name} {app.version}. Lab PCs install it at their next check-in."
+            return f"{app.name} {app.version} eklendi."
 
-        job = jobs.start(f"Add {target}" + (f" from {pc}" if pc else ""), session.account, work)
+        job = jobs.start(f"{target} ekleniyor" + (f" ({pc})" if pc else ""), session.account, work)
         return JSONResponse(job.json(), 202)
 
     async def remove_app(request: Request, session: WebSession) -> Response:
         app_id = request.path_params["app"]
         app = await run_in_threadpool(catalog.remove, db, settings, app_id)
         if app is None:
-            return error(f"{app_id} isn't in the catalog", 404)
+            return error(f"{app_id} katalogda yok", 404)
         await run_in_threadpool(changed, session, "app removed", app.id)
         return JSONResponse({"removed": app.id})
 
     async def refresh_index(request: Request, session: WebSession) -> Response:
         def work(job: Job) -> str:
             winget.refresh_index(settings.apps_dir)
-            return "winget's catalog is up to date."
-        return JSONResponse(jobs.start("Refresh winget's catalog", session.account, work).json(), 202)
+            return "winget listesi güncel."
+        return JSONResponse(jobs.start("winget listesi yenileniyor", session.account, work).json(), 202)
 
     async def list_jobs(request: Request, session: WebSession) -> Response:
         return JSONResponse({"jobs": [j.json() for j in jobs.all()]})
@@ -403,7 +402,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         if not isinstance(parts, list) or any(p not in ACTIVITY_KINDS for p in parts):
             return error("on is a list of: sessions, apps, web", 400)
         if blocked := [p for p in parts if p not in settings.activity_allowed]:
-            return error(f"the server doesn't allow {', '.join(blocked)} (MLAB_PCS_ACTIVITY_ALLOWED)", 403)
+            return error(f"sunucu izin vermiyor: {', '.join(blocked)} (MLAB_PCS_ACTIVITY_ALLOWED)", 403)
         wanted = tuple(p for p in ACTIVITY_KINDS if p in parts)
 
         def apply() -> dict[str, Any]:
@@ -411,7 +410,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             before = settings.activity_on(db.activity_parts())
             db.set_activity_parts(wanted)
             if wanted != before:
-                changed(session, "activity log switched", ", ".join(wanted) or "off")
+                changed(session, "activity log switched", activity_text(wanted))
             # Off means gone: what a part that's now off recorded goes at once.
             removed = db.prune_activity(t - timedelta(days=settings.activity_days), activity_kinds(wanted), t)
             return {**activity_state(), "deleted": removed}

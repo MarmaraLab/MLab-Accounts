@@ -94,4 +94,4 @@ command line, `<user> (command line)`.
 - The server runs one more process. It's small, and the deploy bootstrap starts it with the
   others.
 - Staff are added one at a time. Importing a staff list could reuse the student import later.
-- The interface is English first, like the rest of the dashboard.
+- The interface is in Turkish, like the rest of the dashboard, and so are the registry's messages it shows.

@@ -9,7 +9,7 @@ import { LoadError, TableSkeleton } from "@/components/states"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
+import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { PasswordsDialog, errorText, outcomeSummary, schoolYear } from "@/features/accounts/shared"
 
 type Decision = "same" | "new" | "dismiss"
@@ -27,9 +27,9 @@ export function Decisions() {
       const out = await send<Outcome>("POST", `${ACCOUNTS}/reviews/${review.id}`, { decision })
       await mutate((key) => typeof key === "string" && key.startsWith(ACCOUNTS))
       if (out.passwords.length) setOutcome(out)
-      else toast.success(decision === "dismiss" ? "Dismissed" : outcomeSummary(out).join(". ") || "Done")
+      else toast.success(decision === "dismiss" ? "Yok sayıldı" : outcomeSummary(out).join(". ") || "Tamam")
     } catch (e) {
-      toast.error("Couldn't do it", { description: errorText(e) })
+      toast.error("Yapılamadı", { description: errorText(e) })
     } finally {
       setBusy(null)
     }
@@ -37,10 +37,6 @@ export function Decisions() {
 
   return (
     <>
-      <p className="text-muted-foreground max-w-2xl text-sm">
-        Rows an import couldn&apos;t settle alone: a school number that comes back with another name, or appears
-        twice. School numbers are reused, so only a person can tell.
-      </p>
       {error ? (
         <LoadError error={error} />
       ) : isLoading || !data ? (
@@ -48,8 +44,7 @@ export function Decisions() {
       ) : data.reviews.length === 0 ? (
         <Empty className="border">
           <EmptyHeader>
-            <EmptyTitle>Nothing to decide</EmptyTitle>
-            <EmptyDescription>Imports put rows here when they can&apos;t tell who a student is.</EmptyDescription>
+            <EmptyTitle>Karar bekleyen yok</EmptyTitle>
           </EmptyHeader>
         </Empty>
       ) : (
@@ -70,34 +65,33 @@ export function Decisions() {
               <CardContent className="grid gap-3 text-sm">
                 {r.existing && (
                   <div className="bg-muted/50 rounded-md border p-2">
-                    <span className="text-muted-foreground">Account with this number: </span>
+                    <span className="text-muted-foreground">Bu numaradaki hesap: </span>
                     <span className="font-medium">{r.existing.name}</span>{" "}
                     <span className="font-mono">{r.existing.username}</span>
-                    {r.existing.status !== "active" && <span className="text-muted-foreground"> (disabled)</span>}
+                    {r.existing.status !== "active" && <span className="text-muted-foreground"> (devre dışı)</span>}
                   </div>
                 )}
                 <div className="flex flex-wrap gap-2">
                   {r.existing && (
                     <Button size="sm" disabled={busy !== null} onClick={() => void decide(r, "same")}>
-                      Same student
+                      Aynı öğrenci
                     </Button>
                   )}
                   <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void decide(r, "new")}>
-                    New student
+                    Yeni öğrenci
                   </Button>
                   <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void decide(r, "dismiss")}>
-                    Ignore the row
+                    Satırı yok say
                   </Button>
                 </div>
                 <p className="text-muted-foreground text-xs">
                   {r.existing ? (
                     <>
-                      Same student: their account takes this name and class. New student: the number was reused, so
-                      they get a new account
-                      {r.existing.status === "active" ? `, and ${r.existing.username} is disabled` : ""}.
+                      Aynı öğrenci: hesabın adı ve sınıfı güncellenir. Yeni öğrenci: yeni hesap açılır
+                      {r.existing.status === "active" ? `, ${r.existing.username} devre dışı kalır` : ""}.
                     </>
                   ) : (
-                    <>New student: an account for this row. Ignore: nothing is made.</>
+                    <>Yeni öğrenci: bu satır için hesap açılır.</>
                   )}
                 </p>
               </CardContent>
@@ -105,7 +99,7 @@ export function Decisions() {
           ))}
         </div>
       )}
-      <PasswordsDialog outcome={outcome} title="New account" onClose={() => setOutcome(null)} />
+      <PasswordsDialog outcome={outcome} title="Yeni hesap" onClose={() => setOutcome(null)} />
     </>
   )
 }

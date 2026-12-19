@@ -35,4 +35,6 @@ Kept movable into the later lab app, so it uses no Next.js server features.
 | `src/components/ui/` | shadcn/ui components, added with `npx shadcn add` |
 | `src/lib/api.ts` | The API's types and fetch wrapper |
 
-The interface is in English for now; it must be in Turkish before teachers use it.
+The interface is in Turkish only; code, comments and docs stay in English. Server messages the dashboard shows are
+Turkish too, and so are change-log details; action names are stored in English and labelled in `src/lib/labels.ts`.
+Keep on-screen text short: labels and real warnings, not explanations.

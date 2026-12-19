@@ -64,11 +64,11 @@ export function SessionGate({ children }: { children: ReactNode }) {
     <div className="flex min-h-svh items-center justify-center p-6">
       {state.status === "loading" ? (
         <div className="text-muted-foreground flex items-center gap-3 text-sm">
-          <Spinner /> Signing in with your Windows account…
+          <Spinner /> Windows hesabınızla giriş yapılıyor…
         </div>
       ) : state.status === "signed-out" ? (
-        <Gate icon={<LogInIcon />} title="You're signed out" action="Sign in again" onAction={start}>
-          On a school PC, signing in again uses your Windows account.
+        <Gate icon={<LogInIcon />} title="Çıkış yaptınız" action="Yeniden giriş yap" onAction={start}>
+          Okul bilgisayarında Windows hesabınız kullanılır.
         </Gate>
       ) : (
         <Failure error={state.error} retry={start} />
@@ -81,21 +81,19 @@ function Failure({ error, retry }: { error: unknown; retry: () => void }) {
   const status = error instanceof ApiError ? error.status : 0
   if (status === 401)
     return (
-      <Gate icon={<MonitorXIcon />} title="Sign in from a school PC" action="Try again" onAction={retry}>
-        The dashboard signs you in with your Windows account. Use a school PC where you&apos;re signed in with
-        your school account. If you are, ask an admin to add this server to the browser&apos;s sign-in list.
+      <Gate icon={<MonitorXIcon />} title="Okul bilgisayarından girin" action="Tekrar dene" onAction={retry}>
+        Okul hesabınızla açılmış bir okul bilgisayarı kullanın.
       </Gate>
     )
   if (status === 403)
     return (
-      <Gate icon={<LockKeyholeIcon />} title="Not for this account" action="Try again" onAction={retry}>
-        {error instanceof Error ? error.message : ""}. If you teach in the lab, ask an admin to add you to the
-        teachers&apos; group.
+      <Gate icon={<LockKeyholeIcon />} title="Bu hesapla girilemez" action="Tekrar dene" onAction={retry}>
+        {error instanceof Error ? error.message : ""}
       </Gate>
     )
   return (
-    <Gate icon={<RefreshCwIcon />} title="Can't sign in right now" action="Try again" onAction={retry}>
-      {error instanceof Error ? error.message : "Something went wrong."}
+    <Gate icon={<RefreshCwIcon />} title="Şu an giriş yapılamıyor" action="Tekrar dene" onAction={retry}>
+      {error instanceof Error ? error.message : "Bir sorun oluştu."}
     </Gate>
   )
 }

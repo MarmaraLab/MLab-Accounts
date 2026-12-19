@@ -7,11 +7,12 @@ import { CheckIcon, CircleAlertIcon, LoaderIcon, PlusIcon, RefreshCwIcon, Trash2
 
 import { send, type CatalogApp, type Job } from "@/lib/api"
 import { ago, formatTime, plural } from "@/lib/format"
+import { JOB_STATES } from "@/lib/labels"
 import { useMe } from "@/components/session"
 import { LoadError, PageHeader, TableSkeleton } from "@/components/states"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
   Dialog,
   DialogClose,
@@ -51,7 +52,7 @@ export function AppsView() {
       await send<Job>("POST", "/apps/refresh")
       await mutate("/apps")
     } catch (e) {
-      toast.error("Couldn't refresh", { description: e instanceof Error ? e.message : undefined })
+      toast.error("Yenilenemedi", { description: e instanceof Error ? e.message : undefined })
     }
   }
 
@@ -59,9 +60,9 @@ export function AppsView() {
     try {
       await send("DELETE", `/apps/${encodeURIComponent(app.id)}`)
       await mutate("/apps")
-      toast.success(`${app.name} removed from the catalog`, { description: "PCs that have it keep it." })
+      toast.success(`${app.name} katalogdan çıkarıldı`)
     } catch (e) {
-      toast.error("Couldn't remove it", { description: e instanceof Error ? e.message : undefined })
+      toast.error("Çıkarılamadı", { description: e instanceof Error ? e.message : undefined })
     }
     setRemoving(null)
   }
@@ -69,16 +70,16 @@ export function AppsView() {
   return (
     <>
       <PageHeader
-        title="Apps"
-        description="Every lab PC installs these silently, with a hash-checked installer from winget's catalog (ADR 0007). Only free or school-licensed apps belong here."
+        title="Uygulamalar"
+        description="Her lab bilgisayarına sessizce kurulur."
       >
         {admin && (
           <>
             <Button variant="outline" onClick={refresh}>
-              <RefreshCwIcon /> Refresh winget&apos;s list
+              <RefreshCwIcon /> winget listesini yenile
             </Button>
             <Button onClick={() => setAdding(true)}>
-              <PlusIcon /> Add app
+              <PlusIcon /> Uygulama ekle
             </Button>
           </>
         )}
@@ -93,10 +94,10 @@ export function AppsView() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>App</TableHead>
-                <TableHead>Version</TableHead>
-                <TableHead>Installed on</TableHead>
-                <TableHead>Added</TableHead>
+                <TableHead>Uygulama</TableHead>
+                <TableHead>Sürüm</TableHead>
+                <TableHead>Kurulu</TableHead>
+                <TableHead>Eklenme</TableHead>
                 {admin && <TableHead className="w-0" />}
               </TableRow>
             </TableHeader>
@@ -104,7 +105,7 @@ export function AppsView() {
               {data.apps.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={admin ? 5 : 4} className="text-muted-foreground h-24 text-center">
-                    The catalog is empty.{admin && " Add an app from winget, or from a PC's installed apps."}
+                    Katalog boş.
                   </TableCell>
                 </TableRow>
               )}
@@ -123,7 +124,7 @@ export function AppsView() {
                   <TableCell className="text-muted-foreground">{ago(app.addedAt)}</TableCell>
                   {admin && (
                     <TableCell>
-                      <Button variant="ghost" size="icon-sm" aria-label={`Remove ${app.name}`} onClick={() => setRemoving(app)}>
+                      <Button variant="ghost" size="icon-sm" aria-label={`${app.name} çıkar`} onClick={() => setRemoving(app)}>
                         <Trash2Icon />
                       </Button>
                     </TableCell>
@@ -138,15 +139,15 @@ export function AppsView() {
       <Dialog open={removing !== null} onOpenChange={(open) => !open && setRemoving(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Remove {removing?.name}?</DialogTitle>
+            <DialogTitle>{removing?.name} çıkarılsın mı?</DialogTitle>
             <DialogDescription>
-              New PCs won&apos;t get it. PCs that already have it keep it: uninstalling isn&apos;t supported yet.
+              Kurulu olduğu bilgisayarlarda kalır.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
+            <DialogClose render={<Button variant="outline" />}>Vazgeç</DialogClose>
             <Button variant="destructive" onClick={() => removing && remove(removing)}>
-              Remove
+              Çıkar
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -160,7 +161,7 @@ function Coverage({ app }: { app: CatalogApp }) {
   return (
     <div className="flex flex-col gap-1">
       {app.onPcs === null ? (
-        <span className="text-muted-foreground">can&apos;t tell</span>
+        <span className="text-muted-foreground">bilinmiyor</span>
       ) : (
         <div className="flex items-center gap-2">
           <div className="bg-muted h-1.5 w-20 overflow-hidden rounded-full">
@@ -174,7 +175,7 @@ function Coverage({ app }: { app: CatalogApp }) {
       {app.installing > 0 && (
         <span className="text-muted-foreground flex items-center gap-1 text-xs">
           <LoaderIcon className="size-3 animate-spin" />
-          installing on {plural(app.installing, "PC")}
+          {plural(app.installing, "bilgisayarda")} kuruluyor
         </span>
       )}
       {app.failed > 0 && <Failed app={app} />}
@@ -186,7 +187,7 @@ function Failed({ app }: { app: CatalogApp }) {
   const line = (
     <span className="text-destructive flex items-center gap-1 text-xs">
       <CircleAlertIcon className="size-3" />
-      failed on {plural(app.failed, "PC")}
+      {plural(app.failed, "bilgisayarda")} başarısız
     </span>
   )
   if (app.failures.length === 0) return line
@@ -199,7 +200,7 @@ function Failed({ app }: { app: CatalogApp }) {
             {f.pc}: {f.error}
           </div>
         ))}
-        <div className="opacity-70">Each PC tries again 15 minutes after it failed.</div>
+        <div className="opacity-70">15 dakika sonra yeniden denenir.</div>
       </TooltipContent>
     </Tooltip>
   )
@@ -209,8 +210,7 @@ function Jobs({ jobs }: { jobs: Job[] }) {
   return (
     <Card size="sm">
       <CardHeader>
-        <CardTitle>Downloads</CardTitle>
-        <CardDescription>One at a time. Each installer&apos;s SHA-256 must match winget&apos;s manifest.</CardDescription>
+        <CardTitle>İndirmeler</CardTitle>
       </CardHeader>
       <CardContent>
         <ul className="flex flex-col gap-2 text-sm">
@@ -226,7 +226,7 @@ function Jobs({ jobs }: { jobs: Job[] }) {
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium">{job.label}</span>
-                  <Badge variant={job.state === "failed" ? "destructive" : "secondary"}>{job.state}</Badge>
+                  <Badge variant={job.state === "failed" ? "destructive" : "secondary"}>{JOB_STATES[job.state] ?? job.state}</Badge>
                   <span className="text-muted-foreground text-xs">
                     {job.by} · {formatTime(job.started || null)}
                   </span>

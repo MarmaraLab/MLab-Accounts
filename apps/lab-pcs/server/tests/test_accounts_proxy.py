@@ -106,7 +106,7 @@ def test_strangers_odd_paths_and_setup_faults(client: TestClient, settings: Sett
                                   registry_transport=httpx.MockTransport(registry)), base_url="https://testserver")
     sign_in(other, "ogretmen1")
     r = other.get("/api/accounts/history")
-    assert r.status_code == 502 and "token" in r.json()["error"]
+    assert r.status_code == 502 and "anahtar" in r.json()["error"]
 
     # Without a registry, the section is off.
     off = TestClient(create_app(settings, world, auth, now=lambda: T0, directory=people), base_url="https://testserver")

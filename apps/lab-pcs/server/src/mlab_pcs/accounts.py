@@ -42,15 +42,15 @@ class Proxy:
         from mlab_pcs.manage import error
 
         if not self.settings.accounts_on:
-            return error("the Accounts section isn't set up: name MLAB_PCS_REGISTRY_URL", 503)
+            return error("Hesaplar bölümü kurulmamış (MLAB_PCS_REGISTRY_URL)", 503)
         path = request.path_params["path"]
         if not _PATH.fullmatch(path) or "/../" in f"/{path}/":
-            return error("no such page", 404)
+            return error("böyle bir sayfa yok", 404)
         body = bytearray()
         async for chunk in request.stream():
             body += chunk
             if len(body) > MAX_BODY:
-                return error("the file is over 10 MB", 413)
+                return error("dosya 10 MB'tan büyük", 413)
         url = f"{self.settings.registry_url}/api/accounts/{path}"
         headers = {
             "Authorization": f"Bearer {self.settings.registry_token}",
@@ -65,14 +65,13 @@ class Proxy:
                                               content=bytes(body), headers=headers)
         except httpx.TimeoutException:
             log.error("Registry service: no answer to %s %s in %.0f s", request.method, path, TIMEOUT)
-            return error("the registry service didn't answer in time; check the change history before trying again",
-                         504)
+            return error("kayıt servisi zamanında yanıt vermedi; tekrar denemeden önce geçmişe bakın", 504)
         except httpx.HTTPError as e:
             log.error("Registry service unreachable: %s", e)
-            return error("the registry service isn't running (mlab-registry serve)", 502)
+            return error("kayıt servisi çalışmıyor (mlab-registry serve)", 502)
         if answer.status_code == 401:  # the tokens differ: a setup fault, not the user's
             log.error("The registry service refused this server: MLAB_PCS_REGISTRY_TOKEN and "
                       "MLAB_REGISTRY_TOKEN differ")
-            return error("the registry service refused this server (its token is wrong)", 502)
+            return error("kayıt servisi bu sunucuyu reddetti (anahtar yanlış)", 502)
         return Response(answer.content, status_code=answer.status_code,
                         headers={k: v for k, v in answer.headers.items() if k.lower() in _PASSED_BACK})

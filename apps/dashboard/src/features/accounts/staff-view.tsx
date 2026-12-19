@@ -35,8 +35,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Confirm, PasswordsDialog, errorText } from "@/features/accounts/shared"
 
 const ROLES = [
-  { value: "teacher", label: "Teacher" },
-  { value: "admin", label: "Lab PC admin" },
+  { value: "teacher", label: "Öğretmen" },
+  { value: "admin", label: "Yönetici" },
 ]
 
 export function StaffView() {
@@ -56,18 +56,15 @@ export function StaffView() {
       await refresh()
       toast.success(done)
     } catch (e) {
-      toast.error("Couldn't change it", { description: errorText(e) })
+      toast.error("Değiştirilemedi", { description: errorText(e) })
     }
   }
 
   return (
     <>
-      <PageHeader
-        title="Staff"
-        description="Teachers' and admins' accounts: a name.surname username, an H: drive, and the groups their role needs. Staff who leave are disabled, never deleted, and their usernames aren't given again."
-      >
+      <PageHeader title="Personel">
         <Button onClick={() => setEditing("new")}>
-          <UserPlusIcon /> Add staff
+          <UserPlusIcon /> Personel ekle
         </Button>
       </PageHeader>
       {error ? (
@@ -79,11 +76,11 @@ export function StaffView() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Username</TableHead>
-                <TableHead>Role</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Added</TableHead>
+                <TableHead>Ad Soyad</TableHead>
+                <TableHead>Kullanıcı adı</TableHead>
+                <TableHead>Görev</TableHead>
+                <TableHead>Durum</TableHead>
+                <TableHead>Eklenme</TableHead>
                 <TableHead className="w-0" />
               </TableRow>
             </TableHeader>
@@ -91,7 +88,7 @@ export function StaffView() {
               {data.staff.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={6} className="text-muted-foreground h-24 text-center">
-                    No staff accounts made here yet. Accounts made by hand in AD aren&apos;t listed.
+                    Henüz personel hesabı yok.
                   </TableCell>
                 </TableRow>
               )}
@@ -104,32 +101,32 @@ export function StaffView() {
                     <TableCell className="font-mono">{m.username}</TableCell>
                     <TableCell>
                       <div className="flex flex-wrap gap-1">
-                        <Badge variant="secondary">{m.role === "admin" ? "Lab PC admin" : "Teacher"}</Badge>
-                        {m.accounts && <Badge variant="outline">Account admin</Badge>}
+                        <Badge variant="secondary">{m.role === "admin" ? "Yönetici" : "Öğretmen"}</Badge>
+                        {m.accounts && <Badge variant="outline">Hesap yöneticisi</Badge>}
                       </div>
                     </TableCell>
-                    <TableCell>{active ? "active" : `disabled ${m.leftOn ?? ""}`}</TableCell>
+                    <TableCell>{active ? "aktif" : `devre dışı ${m.leftOn ?? ""}`}</TableCell>
                     <TableCell className="text-muted-foreground tabular-nums">{formatTime(m.createdAt)}</TableCell>
                     <TableCell>
                       <DropdownMenu>
-                        <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label="Actions" />}>
+                        <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label="İşlemler" />}>
                           <EllipsisIcon />
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end" className="min-w-48">
                           <DropdownMenuItem onClick={() => setEditing(m)}>
-                            <PencilIcon /> Edit
+                            <PencilIcon /> Düzenle
                           </DropdownMenuItem>
                           <DropdownMenuItem disabled={!active} onClick={() => setResetting(m)}>
-                            <KeyRoundIcon /> Reset password
+                            <KeyRoundIcon /> Şifre sıfırla
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           {active ? (
                             <DropdownMenuItem variant="destructive" disabled={self} onClick={() => setDisabling(m)}>
-                              <UserXIcon /> Disable
+                              <UserXIcon /> Devre dışı bırak
                             </DropdownMenuItem>
                           ) : (
-                            <DropdownMenuItem onClick={() => void change(m, { active: true }, "Enabled again")}>
-                              <UserCheckIcon /> Enable again
+                            <DropdownMenuItem onClick={() => void change(m, { active: true }, "Yeniden etkinleştirildi")}>
+                              <UserCheckIcon /> Yeniden etkinleştir
                             </DropdownMenuItem>
                           )}
                         </DropdownMenuContent>
@@ -149,34 +146,34 @@ export function StaffView() {
         onSaved={async (out) => {
           await refresh()
           if (out) setOutcome(out)
-          else toast.success("Saved")
+          else toast.success("Kaydedildi")
         }}
       />
       <Confirm
         open={resetting !== null}
         onOpenChange={(open) => !open && setResetting(null)}
-        title={`Reset ${resetting?.name ?? ""}'s password?`}
-        description="The old password stops working now. You'll see the new one once; it must be changed at the next sign-in."
-        action="Reset password"
+        title={`${resetting?.name ?? ""} için yeni şifre?`}
+        description="Eski şifre hemen geçersiz olur."
+        action="Şifreyi sıfırla"
         onConfirm={async () => {
           try {
             setOutcome(await send<Outcome>("POST", `${ACCOUNTS}/staff/${resetting!.username}/reset`))
             await refresh()
           } catch (e) {
-            toast.error("Couldn't reset it", { description: errorText(e) })
+            toast.error("Sıfırlanamadı", { description: errorText(e) })
           }
         }}
       />
       <Confirm
         open={disabling !== null}
         onOpenChange={(open) => !open && setDisabling(null)}
-        title={`Disable ${disabling?.name ?? ""}'s account?`}
-        description="They can't sign in to PCs or this dashboard any more. Their files and groups are kept, so enabling the account again restores it."
-        action="Disable"
+        title={`${disabling?.name ?? ""} devre dışı bırakılsın mı?`}
+        description="Giriş yapamaz. Dosyaları ve grupları saklanır."
+        action="Devre dışı bırak"
         destructive
-        onConfirm={() => change(disabling!, { active: false }, "Disabled")}
+        onConfirm={() => change(disabling!, { active: false }, "Devre dışı bırakıldı")}
       />
-      <PasswordsDialog outcome={outcome} title="Password" onClose={() => setOutcome(null)} />
+      <PasswordsDialog outcome={outcome} title="Şifre" onClose={() => setOutcome(null)} />
     </>
   )
 }
@@ -245,7 +242,7 @@ function StaffForm({
         await onSaved(out)
       }
     } catch (err) {
-      toast.error(member ? "Couldn't save it" : "Couldn't add them", { description: errorText(err) })
+      toast.error(member ? "Kaydedilemedi" : "Eklenemedi", { description: errorText(err) })
     } finally {
       setBusy(false)
     }
@@ -254,26 +251,22 @@ function StaffForm({
   return (
     <form onSubmit={submit} className="grid gap-4">
       <DialogHeader>
-        <DialogTitle>{member ? `Edit ${member.name}` : "Add staff"}</DialogTitle>
-        <DialogDescription>
-          {member
-            ? "A new name changes how the account is shown, not its username."
-            : "The username is made from the first given name and the surname, in plain letters: Ayşe Nur Kaya becomes ayse.kaya. You'll see the first password once."}
-        </DialogDescription>
+        <DialogTitle>{member ? member.name : "Personel ekle"}</DialogTitle>
+        {!member && <DialogDescription>Kullanıcı adı: Ayşe Nur Kaya → ayse.kaya</DialogDescription>}
       </DialogHeader>
       <div className="grid grid-cols-2 gap-2">
         <div className="grid gap-1.5">
-          <Label htmlFor="staff-given">Given names</Label>
+          <Label htmlFor="staff-given">Ad</Label>
           <Input id="staff-given" autoFocus value={given} onChange={(e) => setGiven(e.target.value)} />
         </div>
         <div className="grid gap-1.5">
-          <Label htmlFor="staff-surname">Surname</Label>
+          <Label htmlFor="staff-surname">Soyad</Label>
           <Input id="staff-surname" value={surname} onChange={(e) => setSurname(e.target.value)} />
         </div>
       </div>
       <div className="grid gap-1.5">
-        <Label>Role</Label>
-        <SimpleSelect value={role} onChange={(v) => setRole(v as StaffRole)} options={ROLES} label="Role" />
+        <Label>Görev</Label>
+        <SimpleSelect value={role} onChange={(v) => setRole(v as StaffRole)} options={ROLES} label="Görev" />
       </div>
       <Label className="flex items-start gap-2 font-normal">
         <Checkbox
@@ -283,16 +276,16 @@ function StaffForm({
           className="mt-0.5"
         />
         <span>
-          Account admin: imports student lists, edits students and manages staff here.
-          {self && accounts && <span className="text-muted-foreground"> You can&apos;t take this from yourself.</span>}
+          Hesap yöneticisi
+          {self && accounts && <span className="text-muted-foreground"> (kendinizden kaldıramazsınız)</span>}
         </span>
       </Label>
       <DialogFooter>
         <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
-          Cancel
+          Vazgeç
         </Button>
         <Button type="submit" disabled={busy || !given.trim() || !surname.trim()}>
-          {busy && <Spinner />} {member ? "Save" : "Add"}
+          {busy && <Spinner />} {member ? "Kaydet" : "Ekle"}
         </Button>
       </DialogFooter>
     </form>

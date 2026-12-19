@@ -66,6 +66,6 @@ def ensure(cfg: Config, jobs: list[HomeJob]) -> list[str]:
                           capture_output=True, text=True)
     done = [line[5:] for line in proc.stdout.splitlines() if line.startswith("done ")]
     if proc.returncode != 0:
-        raise HomesError(f"home folders failed after {len(done)} of {len(jobs)}: "
+        raise HomesError(f"ev klasörleri {len(jobs)} klasörün {len(done)} tanesinden sonra durdu: "
                          f"{proc.stderr.strip()[-600:]}")
     return done

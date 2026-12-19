@@ -67,22 +67,22 @@ const accountAdmin = (me: Me) => me.accounts.on && me.accounts.admin
 
 const NAV: { label: string; items: NavItem[] }[] = [
   {
-    label: "Lab PCs",
+    label: "Laboratuvar",
     items: [
-      { href: "/", label: "PCs", icon: LaptopIcon, show: lab },
-      { href: "/apps/", label: "Apps", icon: AppWindowIcon, show: lab },
-      { href: "/activity/", label: "Activity", icon: ScrollTextIcon, show: lab },
-      { href: "/rooms/", label: "Rooms", icon: DoorOpenIcon, show: lab },
-      { href: "/changes/", label: "Changes", icon: HistoryIcon, show: labAdmin },
+      { href: "/", label: "Bilgisayarlar", icon: LaptopIcon, show: lab },
+      { href: "/apps/", label: "Uygulamalar", icon: AppWindowIcon, show: lab },
+      { href: "/activity/", label: "Etkinlik", icon: ScrollTextIcon, show: lab },
+      { href: "/rooms/", label: "Derslikler", icon: DoorOpenIcon, show: lab },
+      { href: "/changes/", label: "Değişiklikler", icon: HistoryIcon, show: labAdmin },
     ],
   },
   {
-    label: "Accounts",
+    label: "Hesaplar",
     items: [
-      { href: "/accounts/", label: "Students", icon: GraduationCapIcon, show: accounts },
-      { href: "/accounts/import/", label: "Import", icon: FileUpIcon, show: accountAdmin },
-      { href: "/accounts/staff/", label: "Staff", icon: UsersIcon, show: accountAdmin },
-      { href: "/accounts/history/", label: "History", icon: HistoryIcon, show: accountAdmin },
+      { href: "/accounts/", label: "Öğrenciler", icon: GraduationCapIcon, show: accounts },
+      { href: "/accounts/import/", label: "İçe aktar", icon: FileUpIcon, show: accountAdmin },
+      { href: "/accounts/staff/", label: "Personel", icon: UsersIcon, show: accountAdmin },
+      { href: "/accounts/history/", label: "Geçmiş", icon: HistoryIcon, show: accountAdmin },
     ],
   },
 ]
@@ -199,22 +199,22 @@ function UserMenu() {
           </DropdownMenuTrigger>
           <DropdownMenuContent side="top" align="start" className="min-w-56">
             <DropdownMenuGroup>
-              <DropdownMenuLabel>Theme</DropdownMenuLabel>
+              <DropdownMenuLabel>Tema</DropdownMenuLabel>
               <DropdownMenuRadioGroup value={theme ?? "system"} onValueChange={(value) => setTheme(String(value))}>
                 <DropdownMenuRadioItem value="system">
-                  <MonitorIcon /> System
+                  <MonitorIcon /> Sistem
                 </DropdownMenuRadioItem>
                 <DropdownMenuRadioItem value="light">
-                  <SunIcon /> Light
+                  <SunIcon /> Açık
                 </DropdownMenuRadioItem>
                 <DropdownMenuRadioItem value="dark">
-                  <MoonIcon /> Dark
+                  <MoonIcon /> Koyu
                 </DropdownMenuRadioItem>
               </DropdownMenuRadioGroup>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={() => void signOut()}>
-              <LogOutIcon /> Sign out
+              <LogOutIcon /> Çıkış yap
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -224,7 +224,7 @@ function UserMenu() {
 }
 
 function roleLabel(me: Me): string {
-  const lab = me.role === "admin" ? "Admin" : me.role === "teacher" ? "Teacher" : null
-  const accounts = me.accounts.admin ? "Account admin" : null
+  const lab = me.role === "admin" ? "Yönetici" : me.role === "teacher" ? "Öğretmen" : null
+  const accounts = me.accounts.admin ? "Hesap yöneticisi" : null
   return [lab, accounts].filter(Boolean).join(", ")
 }

@@ -155,7 +155,7 @@ class Registry:
         for username in usernames:
             person = self.db.person(username=username)
             if person is None or person.status != "active":
-                raise ValueError(f"{username}: not an active student in the registry")
+                raise ValueError(f"{username}: aktif öğrenci değil")
             people.append(person)
         try:
             for person in people:
@@ -177,12 +177,12 @@ class Registry:
         """decision: "same" (the existing student, renamed), "new" (a reused number), "dismiss"."""
         review = self.db.review(review_id)
         if review is None:
-            raise ValueError(f"no open review #{review_id}")
+            raise ValueError(f"açık karar yok: #{review_id}")
         out, issued, jobs = Outcome(), [], []
         try:
             if decision == "same":
                 if review.person_id is None:
-                    raise ValueError(f"review #{review_id} has no existing student: decide new or dismiss")
+                    raise ValueError(f"#{review_id} için mevcut öğrenci yok: yeni öğrenci veya yok say seçin")
                 person = self.db.person(id=review.person_id)
                 self.dir.set_name(person.username, review.given, review.surname)
                 self.dir.set_class(person.username, review.klass)
@@ -197,7 +197,7 @@ class Registry:
                 row = Row(review.number, review.given, review.surname, review.klass, f"review #{review_id}")
                 self._create(row, review.year, out, issued, jobs)
             elif decision != "dismiss":
-                raise ValueError(f"unknown decision {decision!r}")
+                raise ValueError(f"bilinmeyen karar: {decision!r}")
             self.db.resolve_review(review_id, decision)
             if decision != "dismiss":
                 self._finish(review.year, jobs, out)
@@ -210,21 +210,21 @@ class Registry:
     def _student(self, username: str, year: int | None = None) -> Person:
         person = self.db.person(username=username, year=year)
         if person is None:
-            raise ValueError(f"{username}: no such student in the registry")
+            raise ValueError(f"{username}: böyle bir öğrenci yok")
         return person
 
     def rename(self, username: str, given: str, surname: str) -> None:
         person = self._student(username)
         given, surname = tidy_name(given), tidy_name(surname)
         if not given or not surname:
-            raise ValueError("give both a given name and a surname")
+            raise ValueError("ad ve soyad girin")
         self.dir.set_name(person.username, given, surname)
         self.db.set_name(person.id, given, surname)
 
     def move(self, username: str, klass: str, year: int) -> None:
         person = self._student(username, year)
         if person.status != "active":
-            raise ValueError(f"{username} is disabled: enable the account with its class instead")
+            raise ValueError(f"{username} devre dışı: önce sınıfıyla yeniden etkinleştirin")
         klass = normalize_class(klass)
         self.dir.set_class(person.username, klass)
         self.db.enroll(person.id, year, klass)
@@ -242,7 +242,7 @@ class Registry:
             return out
         klass = normalize_class(klass) if klass else person.klass
         if not klass:
-            raise ValueError(f"{username} has no class in {year}: give one to enable the account")
+            raise ValueError(f"{username} için {year} sınıfı yok: etkinleştirmek için sınıf girin")
         self.dir.set_enabled(person.username, True)
         self.dir.set_class(person.username, klass)
         if person.status != "active":
@@ -260,20 +260,20 @@ class Registry:
 
     def _staff_groups(self, role: str, accounts: bool) -> list[str]:
         if role not in ROLE_LABELS:
-            raise ValueError(f"unknown role {role!r}: teacher or admin")
+            raise ValueError(f"bilinmeyen görev: {role!r}")
         return [self.cfg.teachers_group if role == "teacher" else self.cfg.admins_group,
                 *([self.cfg.account_admins_group] if accounts else [])]
 
     def _staff_member(self, username: str) -> StaffMember:
         member = self.db.staff_member(username)
         if member is None:
-            raise ValueError(f"{username}: no such staff member in the registry")
+            raise ValueError(f"{username}: böyle bir personel yok")
         return member
 
     def add_staff(self, given: str, surname: str, role: str, accounts: bool = False) -> Outcome:
         given, surname = tidy_name(given), tidy_name(surname)
         if not given or not surname:
-            raise ValueError("give both a given name and a surname")
+            raise ValueError("ad ve soyad girin")
         groups = self._staff_groups(role, accounts)
         for group in self._managed_groups:
             self.dir.group_dn(group)  # a missing group stops us before anything is made
@@ -314,7 +314,7 @@ class Registry:
     def reset_staff(self, username: str) -> Outcome:
         member = self._staff_member(username)
         if member.status != "active":
-            raise ValueError(f"{username} is disabled")
+            raise ValueError(f"{username} devre dışı")
         out, issued = Outcome(), []
         try:
             password = passwords.generate(member.username, member.full_name)

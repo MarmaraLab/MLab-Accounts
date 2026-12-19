@@ -155,7 +155,7 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
             raise ApiError("no user named", 400)
         can = frozenset(c for c in request.headers.get("x-mlab-can", "").split(",") if c in (ACCOUNTS, RESET))
         if not can:
-            raise ApiError("not allowed", 403)
+            raise ApiError("izin yok", 403)
         return Caller(account, can)
 
     def endpoint(need: str) -> Callable[[Callable[..., Awaitable[Any]]], Callable[[Request], Awaitable[Response]]]:
@@ -165,7 +165,7 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
                 try:
                     caller = caller_of(request)
                     if need not in caller.can and ACCOUNTS not in caller.can:
-                        raise ApiError("not allowed", 403)
+                        raise ApiError("izin yok", 403)
                     result = await handler(request, caller)
                     response = result if isinstance(result, Response) else JSONResponse(result)
                 except ApiError as e:
@@ -174,14 +174,14 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
                     response = JSONResponse({"error": str(e)}, status_code=400)
                 except HomesError as e:
                     log.warning("Home folders: %s", e)
-                    response = JSONResponse({"error": f"the file server refused: {e}"}, status_code=502)
+                    response = JSONResponse({"error": f"dosya sunucusu reddetti: {e}"}, status_code=502)
                 except Exception as e:
                     from ldap3.core.exceptions import LDAPException
 
                     if not isinstance(e, LDAPException):
                         raise
                     log.warning("AD: %s: %s", type(e).__name__, e)
-                    response = JSONResponse({"error": f"AD refused: {type(e).__name__}: {e}"}, status_code=502)
+                    response = JSONResponse({"error": f"AD reddetti: {type(e).__name__}: {e}"}, status_code=502)
                 response.headers["Cache-Control"] = "no-store"  # passwords and minors' names
                 return response
             return run
@@ -234,7 +234,7 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
         q = _fold(request.query_params.get("q", "").strip())
         year = year_of(request)
         if not full and len(q) < 2:
-            raise ApiError("type at least two letters or digits of a name, number or username")
+            raise ApiError("en az iki karakter yazın")
         status = request.query_params.get("status", "active") if full else "active"
         if status not in ("active", "left", "all"):
             raise ApiError("status: active, left or all")
@@ -268,7 +268,7 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
 
         result = await worker.run(caller, read)
         if result is None:
-            raise ApiError("no such student", 404)
+            raise ApiError("böyle bir öğrenci yok", 404)
         return result
 
     @endpoint(ACCOUNTS)
@@ -276,7 +276,7 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
         username, year, data = request.path_params["username"], year_of(request), await body(request)
         klass = data.get("class")
         if klass is not None and not isinstance(klass, str):
-            raise ApiError("class: a class name such as 9-A")
+            raise ApiError("sınıf adı girin, ör. 9-A")
 
         def edit(registry: Registry, db: Database) -> dict[str, Any]:
             out = Outcome()
@@ -312,7 +312,7 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
         name = request.query_params.get("name", "")
         suffix = Path(name).suffix.lower()
         if suffix not in (".xlsx", ".xls", ".csv"):
-            raise ApiError("send an .xlsx, .xls or .csv file")
+            raise ApiError(".xlsx, .xls veya .csv dosyası gönderin")
         year = year_of(request)
         partial = request.query_params.get("partial") in ("1", "true")
         default_class = request.query_params.get("class") or None
@@ -320,21 +320,22 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
         async for chunk in request.stream():
             data += chunk
             if len(data) > MAX_UPLOAD:
-                raise ApiError("the file is over 10 MB", 413)
+                raise ApiError("dosya 10 MB'tan büyük", 413)
         if not data:
-            raise ApiError("the file is empty")
+            raise ApiError("dosya boş")
 
         def read(db: Database) -> dict[str, Any]:
             # Read from a private folder and deleted at once: the file holds minors' names.
             folder = Path(tempfile.mkdtemp(prefix="mlab-import-"))
             try:
-                path = folder / f"upload{suffix}"
+                # Its own name, cleaned, so errors name the file the user sent.
+                path = folder / (re.sub(r"[^\w.-]", "_", Path(name).stem)[:80] + suffix)
                 path.write_bytes(bytes(data))
                 result = read_students(path, default_class=default_class)
             finally:
                 shutil.rmtree(folder, ignore_errors=True)
             if result.errors or not result.rows:
-                return {"errors": result.errors or ["no students found in the file"]}
+                return {"errors": result.errors or ["dosyada öğrenci bulunamadı"]}
             plan = make_plan(result.rows, db.people(year), year, partial=partial)
             usernames: dict[str, str] = {}
             for row in plan.create:
@@ -347,7 +348,7 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
 
         result = await worker.run(caller, read)
         if "errors" in result:
-            return JSONResponse({"error": "the file couldn't be read", "errors": result["errors"]},
+            return JSONResponse({"error": "dosya okunamadı", "errors": result["errors"]},
                                 status_code=422, headers={"Cache-Control": "no-store"})
         return result
 
@@ -358,11 +359,11 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
         def apply(registry: Registry, db: Database) -> dict[str, Any]:
             preview = previews.get(request.path_params["id"])
             if preview is None or now() - preview.created > PREVIEW_LIFETIME or preview.owner != caller.account:
-                raise ApiError("this preview has expired: upload the file again", 404)
+                raise ApiError("önizlemenin süresi doldu: dosyayı yeniden yükleyin", 404)
             if preview.marker != worker.marker():
-                raise ApiError("accounts changed after this preview: upload the file again", 409)
+                raise ApiError("önizlemeden sonra hesaplar değişti: dosyayı yeniden yükleyin", 409)
             if preview.plan.disable and data.get("confirm") != len(preview.plan.disable):
-                raise ApiError(f"{len(preview.plan.disable)} students would be disabled: confirm that number")
+                raise ApiError(f"{len(preview.plan.disable)} öğrenci devre dışı kalacak: bu sayıyı yazarak onaylayın")
             previews.pop(request.path_params["id"], None)
             return outcome_json(registry.apply(preview.plan))
 
@@ -410,7 +411,7 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
     async def edit_staff(request: Request, caller: Caller) -> dict[str, Any]:
         username, data = request.path_params["username"], await body(request)
         if username == caller.account and (data.get("active") is False or data.get("accounts") is False):
-            raise ApiError("you can't disable your own account or your own account rights")
+            raise ApiError("kendi hesabınızı veya hesap yöneticiliğinizi kaldıramazsınız")
         changes = {k: data[k] for k in ("role", "accounts", "active", "given", "surname") if k in data}
 
         def edit(registry: Registry, db: Database) -> dict[str, Any]:

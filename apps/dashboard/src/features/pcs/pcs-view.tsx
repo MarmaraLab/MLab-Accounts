@@ -39,28 +39,26 @@ export function PcsView() {
   const signedIn = all.reduce((n, pc) => n + (pc.online ? pc.users.length : 0), 0)
   const offlineMode = all.filter((pc) => pc.online && pc.offlineMode).length
   const roomOptions = [
-    { value: ALL, label: "All rooms" },
+    { value: ALL, label: "Tüm derslikler" },
     ...me.rooms.map((r) => ({ value: r, label: r })),
-    ...(me.role === "admin" ? [{ value: NO_ROOM, label: "No room" }] : []),
+    ...(me.role === "admin" ? [{ value: NO_ROOM, label: "Dersliksiz" }] : []),
   ]
   const current = all.find((pc) => pc.name === selected) ?? null
 
   return (
     <>
       <PageHeader
-        title="PCs"
+        title="Bilgisayarlar"
         description={
-          me.role === "admin"
-            ? "Every PC the agent runs on. Click one for its details."
-            : `The PCs in your ${me.rooms.length === 1 ? "room" : "rooms"}: ${me.rooms.join(", ") || "none yet, ask an admin"}.`
+          me.role === "admin" ? undefined : `Dersliklerim: ${me.rooms.join(", ") || "henüz yok, yöneticiye başvurun"}`
         }
       />
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat title="Online" value={`${online} / ${all.length}`} hint="checked in within the last two minutes" />
-        <Stat title="Signed in" value={String(signedIn)} hint="users on PCs that are online" />
-        <Stat title="Offline unlock" value={String(offlineMode)} hint="PCs open with the room's code" />
+        <Stat title="Çevrimiçi" value={`${online} / ${all.length}`} hint="son iki dakikada bağlanan" />
+        <Stat title="Oturum açık" value={String(signedIn)} hint="çevrimiçi bilgisayarlarda" />
+        <Stat title="Çevrimdışı açma" value={String(offlineMode)} hint="derslik koduyla açık" />
         <Stat
-          title="Agent versions"
+          title="Ajan sürümleri"
           value={String(new Set(all.map((pc) => pc.agentVersion).filter(Boolean)).size)}
           hint={[...new Set(all.map((pc) => pc.agentVersion).filter(Boolean))].join(", ") || "—"}
         />
@@ -69,15 +67,15 @@ export function PcsView() {
         <div className="relative w-full max-w-xs">
           <SearchIcon className="text-muted-foreground absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
           <Input
-            placeholder="PC or user"
+            placeholder="Bilgisayar veya kullanıcı"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             className="pl-8"
-            aria-label="Search PCs or users"
+            aria-label="Bilgisayar veya kullanıcı ara"
           />
         </div>
-        <SimpleSelect value={room} onChange={setRoom} options={roomOptions} className="w-40" label="Room" />
-        <span className="text-muted-foreground ml-auto text-sm">{plural(pcs.length, "PC")}</span>
+        <SimpleSelect value={room} onChange={setRoom} options={roomOptions} className="w-44" label="Derslik" />
+        <span className="text-muted-foreground ml-auto text-sm">{plural(pcs.length, "bilgisayar")}</span>
       </div>
       {error ? (
         <LoadError error={error} />
@@ -88,19 +86,19 @@ export function PcsView() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>PC</TableHead>
-                <TableHead>Room</TableHead>
-                <TableHead>Signed in</TableHead>
+                <TableHead>Bilgisayar</TableHead>
+                <TableHead>Derslik</TableHead>
+                <TableHead>Oturum</TableHead>
                 <TableHead>Wi-Fi</TableHead>
-                <TableHead>Agent</TableHead>
-                <TableHead className="text-right">Last seen</TableHead>
+                <TableHead>Ajan</TableHead>
+                <TableHead className="text-right">Son görülme</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {pcs.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={6} className="text-muted-foreground h-24 text-center">
-                    No PCs here. A PC appears after its first check-in.
+                    Bilgisayar yok.
                   </TableCell>
                 </TableRow>
               )}
@@ -110,8 +108,8 @@ export function PcsView() {
                     <div className="flex items-center gap-2 font-medium">
                       <StatusDot online={pc.online} />
                       {pc.name}
-                      {pc.role === "teacher" && <Badge variant="secondary">teacher</Badge>}
-                      {pc.online && pc.offlineMode && <Badge variant="outline">offline unlock</Badge>}
+                      {pc.role === "teacher" && <Badge variant="secondary">öğretmen</Badge>}
+                      {pc.online && pc.offlineMode && <Badge variant="outline">çevrimdışı açma</Badge>}
                     </div>
                   </TableCell>
                   <TableCell className="text-muted-foreground">{pc.room ?? "—"}</TableCell>
@@ -120,7 +118,7 @@ export function PcsView() {
                     <WifiCell pc={pc} />
                   </TableCell>
                   <TableCell className="text-muted-foreground tabular-nums">{pc.agentVersion ?? "—"}</TableCell>
-                  <TableCell className="text-muted-foreground text-right">{pc.online ? "now" : ago(pc.lastSeen)}</TableCell>
+                  <TableCell className="text-muted-foreground text-right">{pc.online ? "şimdi" : ago(pc.lastSeen)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -151,8 +149,8 @@ function WifiCell({ pc }: { pc: Pc }) {
   return (
     <span className="flex items-center gap-1.5">
       {off || !w.connected ? <WifiOffIcon className="text-destructive size-4" /> : <WifiIcon className="size-4" />}
-      {!w.hardwareRadioOn ? "radio switched off" : !w.radioOn ? "radio off" : w.connected ? w.ssid : "disconnected"}
-      {pc.wifiLocked && <LockIcon className="text-muted-foreground size-3" aria-label="locked to the school network" />}
+      {!w.hardwareRadioOn ? "anahtar kapalı" : !w.radioOn ? "kapalı" : w.connected ? w.ssid : "bağlı değil"}
+      {pc.wifiLocked && <LockIcon className="text-muted-foreground size-3" aria-label="okul ağına kilitli" />}
     </span>
   )
 }

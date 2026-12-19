@@ -64,7 +64,7 @@ def test_bad_rows_are_errors(tmp_path):
     f.write_text("No,Adı,Soyadı,Sınıf\nabc,Ali,Kaya,9-A\n12,Veli,,9-A\n13,Can,Er,9\n", encoding="utf-8")
     errors = read_students(f).errors
     assert len(errors) == 3
-    assert "invalid school number" in errors[0]
+    assert "geçersiz okul numarası" in errors[0]
 
 
 def test_unsupported_file(tmp_path):
