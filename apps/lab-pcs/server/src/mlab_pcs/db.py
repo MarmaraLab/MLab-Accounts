@@ -196,6 +196,16 @@ class InstalledApp:
 
 
 @dataclass(frozen=True)
+class AppProgress:
+    """A PC's latest install event for one app."""
+    pc: str
+    app: str            # the winget ID, as the agent sent it
+    version: str
+    kind: str           # app-installing, app-installed or app-failed
+    error: str | None
+
+
+@dataclass(frozen=True)
 class Event:
     id: str
     pc: str
@@ -403,6 +413,19 @@ class Database:
             rows = conn.execute(
                 "SELECT * FROM event WHERE (? IS NULL OR pc = ?) ORDER BY at DESC LIMIT ?", (pc, pc, limit)).fetchall()
         return [Event(r["id"], r["pc"], r["at"], r["kind"], json.loads(r["data"] or "{}")) for r in rows]
+
+    def app_progress(self) -> list[AppProgress]:
+        """Each PC's latest install event for each app: what its agent is doing, or last did, with it."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT pc, app, version, kind, error FROM ("
+                "  SELECT pc, kind, json_extract(data, '$.id') AS app, json_extract(data, '$.version') AS version,"
+                "    json_extract(data, '$.error') AS error,"
+                "    row_number() OVER (PARTITION BY pc, lower(json_extract(data, '$.id'))"
+                "                       ORDER BY at DESC, received_at DESC) AS n"
+                "  FROM event WHERE kind IN ('app-installing', 'app-installed', 'app-failed')"
+                ") WHERE n = 1 AND app IS NOT NULL").fetchall()
+        return [AppProgress(r["pc"], r["app"], r["version"] or "", r["kind"], r["error"]) for r in rows]
 
     # --- Activity log (ADR 0008) -------------------------------------------------------------
 

@@ -14,7 +14,7 @@ from starlette.testclient import TestClient
 from mlab_pcs import catalog, codes, winget
 from mlab_pcs.app import create_app
 from mlab_pcs.config import Settings
-from mlab_pcs.db import Activity, App, Database, iso
+from mlab_pcs.db import Activity, App, Database, Event, InstalledApp, iso
 from mlab_pcs.manage import COOKIE, SESSION_LIFETIME
 from mlab_pcs.staff import Person
 
@@ -269,6 +269,45 @@ def test_apps_are_added_in_the_background_and_removed(client: TestClient, world:
     assert client.delete("/api/manage/apps/Example.Zipper", headers=WRITE).status_code == 200
     assert client.delete("/api/manage/apps/Example.Zipper", headers=WRITE).status_code == 404
     assert [c["action"] for c in client.get("/api/manage/changes").json()["changes"]] == ["app removed", "app added"]
+
+
+def test_apps_show_where_they_are_installing_and_why_they_failed(client: TestClient, world: Database,
+                                                                 clock: Clock) -> None:
+    world.put_app(App("Example.Zipper", "Zipper", "2.1", "a" * 64, "exe", "/S", "ZipperKey",
+                      "https://example.org/zipper.exe", iso(T0)))
+
+    def events(pc: str, *items: tuple[str, str, dict[str, str]]) -> None:
+        world.record_checkin(pc, f"{pc}$@{REALM}", clock.t, "0.7.0", None, "10.0.0.5", {},
+                             [Event(f"{pc}-{kind}-{at}", pc, at, kind, data) for at, kind, data in items])
+
+    zipper = {"id": "Example.Zipper", "version": "2.1"}
+    events("LAB1-PC01", (iso(T0), "app-installing", zipper))
+    events("LAB2-PC01", (iso(T0), "app-installing", zipper),
+           (iso(T0 + timedelta(seconds=40)), "app-failed", {**zipper, "error": "the installer exited with code 1603"}))
+    # An older version's failure, and another app, don't count.
+    events("LAB3-PC01", (iso(T0), "app-failed", {"id": "Example.Zipper", "version": "2.0", "error": "old"}),
+           (iso(T0), "app-installing", {"id": "Example.Other", "version": "1"}))
+
+    def zip_row() -> dict:
+        return next(a for a in client.get("/api/manage/apps").json()["apps"] if a["id"] == "Example.Zipper")
+
+    sign_in(client, "bt-yonetici")
+    row = zip_row()
+    assert (row["installing"], row["failed"]) == (1, 1)
+    assert row["failures"] == [{"pc": "LAB2-PC01", "error": "the installer exited with code 1603"}]
+
+    # A PC that went quiet mid-install isn't installing any more; a failure stays until it's fixed.
+    clock.t = T0 + timedelta(minutes=10)
+    assert (zip_row()["installing"], zip_row()["failed"]) == (0, 1)
+    world.record_checkin("LAB2-PC01", f"LAB2-PC01$@{REALM}", clock.t, "0.7.0", None, "10.0.0.5", {}, [],
+                         [InstalledApp("ZipperKey", "Zipper", "2.1", "Example")])
+    assert zip_row()["failed"] == 0
+
+    events("LAB1-PC01", (iso(clock.t), "app-failed", {**zipper, "error": "no disk space"}))
+    other = TestClient(client.app, base_url="https://testserver")
+    sign_in(other, "ogretmen1")
+    row = next(a for a in other.get("/api/manage/apps").json()["apps"] if a["id"] == "Example.Zipper")
+    assert (row["failed"], row["failures"]) == (1, [])
 
 
 def test_a_failed_job_says_why(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

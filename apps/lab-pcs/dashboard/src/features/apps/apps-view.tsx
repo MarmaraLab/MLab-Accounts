@@ -6,7 +6,7 @@ import { toast } from "sonner"
 import { CheckIcon, CircleAlertIcon, LoaderIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react"
 
 import { send, type CatalogApp, type Job } from "@/lib/api"
-import { ago, formatTime } from "@/lib/format"
+import { ago, formatTime, plural } from "@/lib/format"
 import { useMe } from "@/components/session"
 import { LoadError, PageHeader, TableSkeleton } from "@/components/states"
 import { Badge } from "@/components/ui/badge"
@@ -22,6 +22,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { AddAppDialog } from "./add-app-dialog"
 
 interface AppsPage {
@@ -34,8 +35,13 @@ export function AppsView() {
   const admin = me.role === "admin"
   const { mutate } = useSWRConfig()
   const { data, error, isLoading } = useSWR<AppsPage>("/apps", {
-    // Quick while an installer downloads, slow otherwise.
-    refreshInterval: (latest) => (latest?.jobs.some((j) => j.state === "queued" || j.state === "running") ? 2_000 : 15_000),
+    // Quick while the server downloads an installer, fairly quick while PCs install, slow otherwise.
+    refreshInterval: (latest) =>
+      latest?.jobs.some((j) => j.state === "queued" || j.state === "running")
+        ? 2_000
+        : latest?.apps.some((a) => a.installing > 0)
+          ? 5_000
+          : 15_000,
   })
   const [adding, setAdding] = useState(false)
   const [removing, setRemoving] = useState<CatalogApp | null>(null)
@@ -150,17 +156,52 @@ export function AppsView() {
 }
 
 function Coverage({ app }: { app: CatalogApp }) {
-  if (app.onPcs === null) return <span className="text-muted-foreground">can&apos;t tell</span>
-  const share = app.ofPcs ? app.onPcs / app.ofPcs : 0
+  const share = app.onPcs !== null && app.ofPcs ? app.onPcs / app.ofPcs : 0
   return (
-    <div className="flex items-center gap-2">
-      <div className="bg-muted h-1.5 w-20 overflow-hidden rounded-full">
-        <div className="bg-primary h-full rounded-full" style={{ width: `${Math.round(share * 100)}%` }} />
-      </div>
-      <span className="text-muted-foreground tabular-nums">
-        {app.onPcs} / {app.ofPcs}
-      </span>
+    <div className="flex flex-col gap-1">
+      {app.onPcs === null ? (
+        <span className="text-muted-foreground">can&apos;t tell</span>
+      ) : (
+        <div className="flex items-center gap-2">
+          <div className="bg-muted h-1.5 w-20 overflow-hidden rounded-full">
+            <div className="bg-primary h-full rounded-full" style={{ width: `${Math.round(share * 100)}%` }} />
+          </div>
+          <span className="text-muted-foreground tabular-nums">
+            {app.onPcs} / {app.ofPcs}
+          </span>
+        </div>
+      )}
+      {app.installing > 0 && (
+        <span className="text-muted-foreground flex items-center gap-1 text-xs">
+          <LoaderIcon className="size-3 animate-spin" />
+          installing on {plural(app.installing, "PC")}
+        </span>
+      )}
+      {app.failed > 0 && <Failed app={app} />}
     </div>
+  )
+}
+
+function Failed({ app }: { app: CatalogApp }) {
+  const line = (
+    <span className="text-destructive flex items-center gap-1 text-xs">
+      <CircleAlertIcon className="size-3" />
+      failed on {plural(app.failed, "PC")}
+    </span>
+  )
+  if (app.failures.length === 0) return line
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span className="w-fit cursor-default" />}>{line}</TooltipTrigger>
+      <TooltipContent className="max-w-sm flex-col items-start gap-1">
+        {app.failures.map((f) => (
+          <div key={f.pc}>
+            {f.pc}: {f.error}
+          </div>
+        ))}
+        <div className="opacity-70">Each PC tries again 15 minutes after it failed.</div>
+      </TooltipContent>
+    </Tooltip>
   )
 }
 

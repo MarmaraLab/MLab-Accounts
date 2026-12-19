@@ -62,6 +62,12 @@ export interface CatalogApp {
   sourceUrl: string
   onPcs: number | null
   ofPcs: number
+  /** Online PCs installing this version now. */
+  installing: number
+  /** PCs whose last try at this version failed. */
+  failed: number
+  /** Which PCs failed, and why: admins only, empty for teachers. */
+  failures: { pc: string; error: string }[]
 }
 
 export interface Job {

@@ -7,7 +7,9 @@ from dataclasses import dataclass
 
 from mlab_pcs import winget
 from mlab_pcs.config import Settings
-from mlab_pcs.db import App, Database, InstalledApp, iso, utc_now
+from datetime import datetime
+
+from mlab_pcs.db import App, AppProgress, Database, InstalledApp, iso, utc_now
 
 
 class CatalogError(Exception):
@@ -19,6 +21,8 @@ class CatalogEntry:
     app: App
     on_pcs: int | None           # PCs that report it installed; None when the app can't be detected
     of_pcs: int                  # PCs that report their installed programs
+    installing: tuple[str, ...] = ()            # online PCs installing this version now
+    failed: tuple[tuple[str, str], ...] = ()    # (PC, error): their last try at this version failed
 
 
 @dataclass(frozen=True)
@@ -37,10 +41,26 @@ class Pick:
     same_key: str | None
 
 
-def entries(db: Database) -> list[CatalogEntry]:
+def entries(db: Database, settings: Settings, now: datetime) -> list[CatalogEntry]:
     installed = db.installed()
-    return [CatalogEntry(a, sum(1 for e in installed.values() if has_key(e, a.detect)) if a.detect else None,
-                         len(installed)) for a in db.apps()]
+    pcs = db.pcs()
+    known = {pc.name for pc in pcs}
+    online = {pc.name for pc in pcs if settings.is_online(pc.last_seen, now)}
+    progress: dict[str, list[AppProgress]] = {}
+    for p in db.app_progress():
+        if p.pc in known:
+            progress.setdefault(p.app.lower(), []).append(p)
+    out = []
+    for a in db.apps():
+        mine = [p for p in progress.get(a.id.lower(), []) if p.version == a.version]
+        # A PC that reports the app installed after all (by hand, or a later try) hasn't failed.
+        has = {pc for pc, found in installed.items() if a.detect and has_key(found, a.detect)}
+        out.append(CatalogEntry(
+            a, len(has) if a.detect else None, len(installed),
+            tuple(sorted(p.pc for p in mine if p.kind == "app-installing" and p.pc in online)),
+            tuple(sorted((p.pc, p.error or "no reason given") for p in mine
+                         if p.kind == "app-failed" and p.pc not in has))))
+    return out
 
 
 def matches(db: Database, settings: Settings, pc: str) -> list[Match]:

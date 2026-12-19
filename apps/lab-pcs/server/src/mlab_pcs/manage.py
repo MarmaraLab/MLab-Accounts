@@ -287,10 +287,14 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
     # --- Apps --------------------------------------------------------------------------------
 
     async def list_apps(request: Request, session: WebSession) -> Response:
-        entries = await run_in_threadpool(catalog.entries, db)
+        entries = await run_in_threadpool(catalog.entries, db, settings, now())
+        admin = session.role == ADMIN
         return JSONResponse({
             "apps": [{"id": e.app.id, "name": e.app.name, "version": e.app.version, "type": e.app.type,
-                      "addedAt": e.app.added_at, "sourceUrl": e.app.source_url, "onPcs": e.on_pcs, "ofPcs": e.of_pcs}
+                      "addedAt": e.app.added_at, "sourceUrl": e.app.source_url, "onPcs": e.on_pcs, "ofPcs": e.of_pcs,
+                      "installing": len(e.installing), "failed": len(e.failed),
+                      # Which PCs failed, and why, is for admins: teachers see the counts.
+                      "failures": [{"pc": pc, "error": err} for pc, err in e.failed] if admin else []}
                      for e in entries],
             "jobs": [j.json() for j in jobs.all()] if session.role == ADMIN else []})
 
@@ -457,10 +461,7 @@ def _time(text: str | None) -> datetime | None:
 
 def _pc_json(pc: Pc, settings: Settings, now: datetime) -> dict[str, Any]:
     status = pc.status or {}
-    online = None
-    if pc.last_seen:
-        seen = datetime.strptime(pc.last_seen, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-        online = (now - seen).total_seconds() <= 3 * settings.checkin_seconds + 15
+    online = settings.is_online(pc.last_seen, now)
     return {
         "name": pc.name, "room": pc.room, "role": pc.role, "lastSeen": pc.last_seen, "online": online,
         "agentVersion": pc.agent_version, "address": pc.address,

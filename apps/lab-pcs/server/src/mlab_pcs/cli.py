@@ -390,13 +390,19 @@ def cmd_apps(args: argparse.Namespace, settings: Settings, db: Database) -> int:
 
 
 def _apps_list(args: argparse.Namespace, settings: Settings, db: Database) -> int:
-    entries = catalog.entries(db)
+    entries = catalog.entries(db, settings, utc_now())
     if not entries:
         print("No apps yet. Add one with: mlab-pcs apps add <winget ID>, or apps add <name> --from <PC>")
         return 0
-    rows = [[e.app.id, e.app.name, e.app.version, e.app.type, "?" if e.on_pcs is None else f"{e.on_pcs}/{e.of_pcs}"]
+    rows = [[e.app.id, e.app.name, e.app.version, e.app.type,
+             ("?" if e.on_pcs is None else f"{e.on_pcs}/{e.of_pcs}")
+             + (f", {len(e.installing)} installing" if e.installing else "")
+             + (f", {len(e.failed)} failed" if e.failed else "")]
             for e in entries]
     _table(["ID", "NAME", "VERSION", "TYPE", "ON PCS"], rows)
+    for e in entries:
+        for pc, error in e.failed:
+            print(f"{e.app.id} failed on {pc}: {error}")
     return 0
 
 

@@ -11,6 +11,7 @@ import os
 import re
 import unicodedata
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -207,6 +208,14 @@ class Settings:
     def activity_on(self, stored: tuple[str, ...]) -> tuple[str, ...]:
         """The activity log's parts that are on: those switched on, if MLAB_PCS_ACTIVITY_ALLOWED allows them."""
         return tuple(part for part in ACTIVITY_KINDS if part in stored and part in self.activity_allowed)
+
+    def is_online(self, last_seen: str | None, now: datetime) -> bool | None:
+        """Whether a PC last seen at `last_seen` (as stored) is online: it missed at most two check-ins.
+        None if it never checked in."""
+        if not last_seen:
+            return None
+        seen = datetime.strptime(last_seen, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        return (now - seen).total_seconds() <= 3 * self.checkin_seconds + 15
 
     @property
     def dashboard_on(self) -> bool:
