@@ -64,6 +64,7 @@ _PREFIX = re.compile(r"^[A-Za-z0-9\-_.!]{0,16}$")
 _PASSPHRASE = re.compile(r"^[\x20-\x7e]{8,63}$")
 _HEX_KEY = re.compile(r"^[0-9A-Fa-f]{64}$")
 # An absolute local Windows path, matching the agent's check.
+_LANGUAGE = re.compile(r"^[a-z]{2,3}-[A-Z]{2}$")  # the agent checks the same
 _LOCAL_PATH = re.compile(r'^[A-Za-z]:\\(?:[^\\/:*?"<>|\x00-\x1f]+(?:\\[^\\/:*?"<>|\x00-\x1f]+)*\\?)?$')
 _ROOM = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 
@@ -144,6 +145,7 @@ class Settings:
     veyon_keys_dir: str = ""
     veyon_master_config: str = ""
     wallpaper: str = ""
+    language: str = ""
     apps_dir: Path = Path("data/apps")
     issuer: str = "MLab"
     event_days: int = 90
@@ -205,6 +207,7 @@ class Settings:
             veyon_keys_dir=e("MLAB_PCS_VEYON_KEYS_DIR", "").strip(),
             veyon_master_config=e("MLAB_PCS_VEYON_MASTER_CONFIG", "").strip(),
             wallpaper=e("MLAB_PCS_WALLPAPER", "").strip(),
+            language=e("MLAB_PCS_LANGUAGE", "").strip(),
             apps_dir=Path(e("MLAB_PCS_APPS_DIR", "data/apps").strip() or "data/apps"),
             issuer=e("MLAB_PCS_ISSUER", "MLab").strip() or "MLab",
             event_days=_int("MLAB_PCS_EVENT_DAYS", 90),
@@ -294,6 +297,8 @@ class Settings:
                 errors.append(f"MLAB_PCS_VEYON_MASTER_CONFIG {problem}")
         if self.wallpaper and (problem := wallpaper_problem(Path(self.wallpaper))):
             errors.append(f"MLAB_PCS_WALLPAPER {problem}")
+        if self.language and not _LANGUAGE.match(self.language):
+            errors.append("MLAB_PCS_LANGUAGE must be a language tag such as tr-TR")
         if self.event_days < 1:
             errors.append("MLAB_PCS_EVENT_DAYS must be at least 1")
         if unknown := [part for part in self.activity_allowed if part not in ACTIVITY_KINDS]:

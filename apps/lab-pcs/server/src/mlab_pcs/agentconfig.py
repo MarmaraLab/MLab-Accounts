@@ -71,6 +71,8 @@ def build(s: Settings, room: Room | None, apps: list[App] | None = None, role: s
     if s.wallpaper:
         # Only the hash: the image itself is fetched from /api/agent/wallpaper when it changes.
         cfg["wallpaper"] = {"sha256": file_sha256(s.wallpaper)}
+    if s.language:
+        cfg["language"] = s.language
     if apps:
         # Installers are fetched from /api/agent/apps/<sha256>; the agent checks the hash.
         cfg["apps"] = [{k: v for k, v in {"id": a.id, "name": a.name, "version": a.version, "sha256": a.sha256,

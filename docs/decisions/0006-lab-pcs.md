@@ -92,6 +92,7 @@ users.
   4. **Wi-Fi lock** (below).
   5. **Veyon configuration** (above).
   6. **Desktop wallpaper** (below).
+  7. **Windows language** (below).
 
 ### Profile wipe
 
@@ -222,6 +223,23 @@ users.
 - **Not possible on Pro:** replacing the first sign-in screens ("Hi", "We're getting things ready")
   or setting the lock screen image by Group Policy. The first needs patched system files; the
   second needs Enterprise or Education.
+
+### Windows language
+
+- **Every PC, lab and teacher, in the school's language** (`MLAB_PCS_LANGUAGE`, e.g. `tr-TR`;
+  agent 0.8.0). Empty leaves PCs as they are.
+- **How it's set:** once per change, the agent runs Windows' own cmdlets as SYSTEM:
+  `Install-Language` (from Windows Update, so the first run takes minutes and needs the
+  internet), then the system display language, the locale for non-Unicode programs, the region,
+  and SYSTEM's settings copied to the sign-in screen and to new profiles
+  (`Copy-UserInternationalSettingsToSystem`). A failure is retried later.
+- **Who gets it:** every new profile, which means every student at every sign-in, since profiles
+  are wiped. Existing profiles, such as a local admin's, keep their own language.
+- **When:** fully after the next restart; new profiles get it at once.
+- **Not undone:** clearing the setting, or uninstalling the agent, leaves the language as it is.
+- **Why not Group Policy:** a GPO can't install a language, set the system locale or set new
+  profiles' formats, and a Local Experience Pack alone isn't enough for the system language.
+  Tested on the trial laptop (en-GB to tr-TR, 2026-12-19).
 
 ### Teacher PCs and the room list (tested 2026-12-14)
 

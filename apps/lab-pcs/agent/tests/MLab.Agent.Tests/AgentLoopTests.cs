@@ -35,6 +35,7 @@ public class AgentLoopTests
         public readonly FakeWallpaper Wallpaper = new();
         public readonly FakeApps Apps = new();
         public readonly FakeActivity Activity = new();
+        public readonly FakeLanguage Language = new();
         public readonly AgentLoop Loop;
         public bool ShuttingDown;
 
@@ -42,7 +43,7 @@ public class AgentLoopTests
         {
             Store.State.Config = saved;
             Wifi.Account = Account;
-            Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store, Shared, Wallpaper, Apps, Activity),
+            Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store, Shared, Wallpaper, Apps, Activity, Language),
                 NullLogger.Instance, Time, "0.1.0") { WakeSettle = TimeSpan.Zero, SystemShutdown = () => ShuttingDown };
             Loop.Start();
         }
@@ -547,6 +548,38 @@ public class AgentLoopTests
     static readonly string ImageHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Image));
 
     [Fact]
+    public async Task Sets_the_language_once_and_leaves_windows_alone_without_one()
+    {
+        var none = new Fakes(Config);
+        await none.Steps(10);
+        Assert.Empty(none.Language.Set);
+
+        var f = new Fakes(Config with { Language = "tr-TR" });
+        await f.Steps(10);
+        Assert.Equal(["tr-TR"], f.Language.Set);
+        Assert.Equal("tr-TR", f.Loop.State.AppliedLanguage);
+        var e = Assert.Single(f.Server.Reports.SelectMany(r => r.Events).Concat(f.Loop.State.PendingEvents), e => e.Kind == "language");
+        Assert.Equal("tr-TR", e.Data["language"]);
+    }
+
+    [Fact]
+    public async Task A_language_that_fails_is_tried_again_later()
+    {
+        var f = new Fakes(Config with { Language = "tr-TR" });
+        f.Language.Fails = true;
+        await f.Steps(12); // 1 minute
+        Assert.Equal(["tr-TR"], f.Language.Set);
+        Assert.Null(f.Loop.State.AppliedLanguage);
+        Assert.Contains(f.Server.Reports.SelectMany(r => r.Events).Concat(f.Loop.State.PendingEvents),
+            e => e.Kind == "error" && e.Data["what"] == "set the language");
+
+        f.Language.Fails = false;
+        await f.Steps(60); // past ApplyRetry
+        Assert.Equal(["tr-TR", "tr-TR"], f.Language.Set);
+        Assert.Equal("tr-TR", f.Loop.State.AppliedLanguage);
+    }
+
+    [Fact]
     public async Task Puts_windows_default_wallpaper_in_place_when_the_server_sets_none()
     {
         var f = new Fakes();
@@ -1032,6 +1065,18 @@ public class AgentLoopTests
         public readonly List<string> Installed = [];
         public void Install(byte[] jpeg) => Installed.Add(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(jpeg)));
         public void InstallDefault() => Installed.Add("default");
+    }
+
+    sealed class FakeLanguage : ILanguage
+    {
+        public readonly List<string> Set = [];
+        public bool Fails;
+
+        public Task SetAsync(string tag, CancellationToken ct)
+        {
+            Set.Add(tag);
+            return Fails ? Task.FromException(new InvalidOperationException("no Windows Update")) : Task.CompletedTask;
+        }
     }
 
     sealed class FakeApps : IApps

@@ -14,7 +14,8 @@ public sealed record Platform(
     ISharedFolders Shared,
     IWallpaper Wallpaper,
     IApps Apps,
-    IActivitySource Activity);
+    IActivitySource Activity,
+    ILanguage Language);
 
 public interface IDcProbe
 {
@@ -186,6 +187,16 @@ public interface IWallpaper
     void InstallDefault();
 }
 
+/// <summary>Windows' language for the whole PC.</summary>
+public interface ILanguage
+{
+    /// <summary>Installs the language from Windows Update if it's missing (minutes, the first
+    /// time) and makes it the system's: display language, non-Unicode programs' locale, region,
+    /// and the settings of the sign-in screen and of new profiles. Existing profiles keep theirs.
+    /// Fully in effect after a restart.</summary>
+    Task SetAsync(string tag, CancellationToken ct);
+}
+
 public interface IStateStore
 {
     AgentState Load();
@@ -208,6 +219,8 @@ public sealed class AgentState
     public string? AppliedVeyonRooms { get; set; }
     /// <summary>The SHA-256 of the wallpaper in place, or <c>default</c> for Windows' own.</summary>
     public string? AppliedWallpaper { get; set; }
+    /// <summary>The language last made Windows' own.</summary>
+    public string? AppliedLanguage { get; set; }
     /// <summary>Apps of the catalog this PC has, by ID, with the installer hash that put them there.</summary>
     public Dictionary<string, string> InstalledApps { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Resolved SIDs of the wipe keep list, so the wipe works with no DC.</summary>

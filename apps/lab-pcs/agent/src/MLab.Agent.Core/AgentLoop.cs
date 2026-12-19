@@ -5,8 +5,8 @@ namespace MLab.Agent.Core;
 
 /// <summary>
 /// The agent's main loop (ADR 0006). Every tick it looks at sessions, DC reachability and Wi-Fi,
-/// drives the offline unlock, the profile wipe, the Wi-Fi lock, Veyon's config, the wallpaper and
-/// app installs (ADR 0007), and checks in with the server when due. Each part fails on its own: one broken feature never stops the rest.
+/// drives the offline unlock, the profile wipe, the Wi-Fi lock, Veyon's config, the wallpaper,
+/// Windows' language and app installs (ADR 0007), and checks in with the server when due. Each part fails on its own: one broken feature never stops the rest.
 /// A step never waits on the network: the DC probe and the check-in run in the background, and a
 /// step picks up their results. So a Wi-Fi change that wakes the loop is handled at once.
 /// </summary>
@@ -47,6 +47,9 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
     private Task<byte[]>? _wallpaperDownload;
     private string? _wallpaperTried;
     private DateTimeOffset _nextWallpaper = DateTimeOffset.MinValue;
+    private Task? _languageSet;
+    private string? _languageTried;
+    private DateTimeOffset _nextLanguage = DateTimeOffset.MinValue;
     private IReadOnlyList<InstalledApp>? _installed;
     private DateTimeOffset _nextInventory = DateTimeOffset.MinValue;
     private string? _appsAcked;
@@ -227,6 +230,7 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
         RunWifi(cfg, interfaces, now);
         RunVeyon(cfg, now);
         RunWallpaper(cfg, now, ct);
+        RunLanguage(cfg, now, ct);
         RunApps(cfg, now, ct);
         RunActivity(cfg, sessions, now);
         if (_checkIn is null && now >= _nextCheckIn) BeginCheckIn(sessions, interfaces, now, ct);
@@ -686,6 +690,43 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
         _state.AppliedWallpaper = applied;
         _dirty = true;
         AddEvent(AgentEvent.Create("wallpaper", now, ("image", applied == DefaultWallpaper ? applied : applied[..16])));
+    }
+
+    // --- Language ----------------------------------------------------------------------------
+
+    /// <summary>
+    /// Makes the config's language Windows' own, once per change. The first time it downloads the
+    /// language, so it runs in the background; a failure is tried again after ApplyRetry. A config
+    /// without a language leaves Windows as it is: nothing is undone.
+    /// </summary>
+    void RunLanguage(AgentConfig? cfg, DateTimeOffset now, CancellationToken ct)
+    {
+        if (_languageSet is { IsCompleted: true } done)
+        {
+            _languageSet = null;
+            if (done.IsCompletedSuccessfully)
+            {
+                _state.AppliedLanguage = _languageTried;
+                _dirty = true;
+                AddEvent(AgentEvent.Create("language", now, ("language", _languageTried)));
+            }
+            else if (!ct.IsCancellationRequested)
+            {
+                var error = done.Exception?.GetBaseException().Message ?? "canceled";
+                log.LogWarning("Couldn't set the language: {Error}", error);
+                Report("language", AgentEvent.Create("error", now, ("what", "set the language"), ("error", error)), now);
+            }
+        }
+        var wanted = cfg?.Language;
+        if (wanted is null || wanted == _state.AppliedLanguage || _languageSet is not null || ct.IsCancellationRequested) return;
+        if (wanted == _languageTried && now < _nextLanguage) return;
+        _languageTried = wanted;
+        _nextLanguage = now + ApplyRetry;
+        _languageSet = Begin(async () =>
+        {
+            await p.Language.SetAsync(wanted, ct);
+            return true;
+        });
     }
 
     // --- Apps (ADR 0007) ---------------------------------------------------------------------

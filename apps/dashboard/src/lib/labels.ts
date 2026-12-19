@@ -36,6 +36,40 @@ export function actionLabel(action: string): string {
   return ACTIONS[action] ?? action
 }
 
+// What lab PC agents report (the PC panel's events). Their details stay as sent.
+const EVENTS: Record<string, string> = {
+  "agent-stopped": "Ajan durdu",
+  "app-installing": "Uygulama kuruluyor",
+  "app-installed": "Uygulama kuruldu",
+  "app-failed": "Uygulama kurulamadı",
+  command: "Komut",
+  "unknown-command": "Bilinmeyen komut",
+  "config-rejected": "Ayarlar reddedildi",
+  error: "Hata",
+  language: "Dil ayarlandı",
+  "offline-mode-on": "Çevrimdışı mod açıldı",
+  "offline-mode-off": "Çevrimdışı mod kapandı",
+  "offline-session-start": "Çevrimdışı oturum açıldı",
+  "offline-session-end": "Çevrimdışı oturum kapandı",
+  "shared-closed": "Ortak klasörler kapatıldı",
+  "shared-reopened": "Ortak klasörler açıldı",
+  "shared-sweep": "Ortak klasör temizliği",
+  "veyon-config": "Veyon ayarları",
+  "veyon-rooms": "Veyon derslik listesi",
+  wallpaper: "Duvar kağıdı",
+  wifi: "Wi-Fi",
+  "wifi-profile": "Wi-Fi profili",
+  "wifi-locked": "Wi-Fi kilitlendi",
+  "wifi-unlocked": "Wi-Fi kilidi açıldı",
+  wipe: "Profil silme",
+  "wipe-skipped": "Profil silme atlandı",
+  "wipe-gave-up": "Profil silinemedi",
+}
+
+export function eventLabel(kind: string): string {
+  return EVENTS[kind] ?? kind
+}
+
 export const JOB_STATES: Record<string, string> = {
   queued: "sırada",
   running: "sürüyor",

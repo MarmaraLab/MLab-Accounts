@@ -23,6 +23,9 @@ public sealed record AgentConfig
     public VeyonRoomsConfig? VeyonRooms { get; init; }
     /// <summary>The activity log's parts that are on (ADR 0008). Absent: nothing is recorded.</summary>
     public ActivityConfig? Activity { get; init; }
+    /// <summary>Windows' language, as a tag such as <c>tr-TR</c>: the display language, regional
+    /// format and region of the sign-in screen and of every new profile. Absent: left as it is.</summary>
+    public string? Language { get; init; }
 }
 
 /// <summary>Which parts of the activity log (ADR 0008) the server has switched on.</summary>

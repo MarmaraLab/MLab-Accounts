@@ -7,6 +7,7 @@ import { PlusIcon } from "lucide-react"
 
 import { send, type AgentEvent, type InstalledApp, type Job, type Pc } from "@/lib/api"
 import { ago, formatTime } from "@/lib/format"
+import { eventLabel } from "@/lib/labels"
 import { useMe } from "@/components/session"
 import { SimpleSelect } from "@/components/simple-select"
 import { LoadError, StatusDot, TableSkeleton } from "@/components/states"
@@ -198,7 +199,7 @@ function Events({ pc }: { pc: string }) {
         <li key={e.id} className="grid grid-cols-[7.5rem_1fr] gap-3 py-2">
           <span className="text-muted-foreground tabular-nums">{formatTime(e.at)}</span>
           <div className="min-w-0">
-            <div className="font-medium">{e.kind}</div>
+            <div className="font-medium">{eventLabel(e.kind)}</div>
             <div className="text-muted-foreground text-xs break-words">
               {Object.entries(e.data)
                 .filter(([, v]) => v !== null && v !== "")

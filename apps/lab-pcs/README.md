@@ -25,6 +25,9 @@ screen monitoring. Our agent handles the rest:
 - **Wallpaper:** downloads the school wallpaper set on the server and keeps it where the lab PC
   GPO's wallpaper policy points (`C:\ProgramData\MLab\Wallpaper\wallpaper.jpg`). Without one,
   it puts Windows' default image there.
+- **Language:** makes the server's language (`MLAB_PCS_LANGUAGE`, e.g. `tr-TR`) Windows' own:
+  installs it from Windows Update if needed, then sets it for the system, the sign-in screen and
+  new profiles. It's fully in effect after a restart.
 - **Apps (ADR 0007):** installs the server's app catalog silently as SYSTEM, from installers the
   server downloaded from winget's catalog and checked by SHA-256. It reports its installed-programs
   list, so an admin can pick an app from one PC for all of them.

@@ -19,6 +19,8 @@ public static partial class ConfigRules
             errors.Add("wallpaper.sha256 must be 64 lowercase hex digits");
         ValidateApps(c.Apps, errors);
         if (c.VeyonRooms is { } rooms) ValidateRooms(rooms, errors);
+        if (c.Language is { } language && !LanguageTag().IsMatch(language))
+            errors.Add("language must be a language tag such as tr-TR");
         if (c.Activity is { } activity)
         {
             if (activity.IgnoreSites.Count > 100) errors.Add("activity.ignoreSites may list at most 100 domains");
@@ -39,6 +41,10 @@ public static partial class ConfigRules
 
     [GeneratedRegex("^[0-9a-f]{64}$")]
     private static partial Regex Sha256Hex();
+
+    /// <summary>Also keeps the tag safe to put in the script that applies it.</summary>
+    [GeneratedRegex("^[a-z]{2,3}-[A-Z]{2}$")]
+    public static partial Regex LanguageTag();
 
     static void ValidateRooms(VeyonRoomsConfig rooms, List<string> errors)
     {

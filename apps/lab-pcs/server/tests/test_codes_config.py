@@ -143,6 +143,16 @@ def test_open_network_has_no_key(settings: Settings) -> None:
     assert "key" not in cfg["wifi"]
 
 
+def test_language_goes_to_every_pc_and_must_be_a_tag(settings: Settings) -> None:
+    assert "language" not in agentconfig.build(settings, None)
+    s = replace(settings, language="tr-TR")
+    assert s.problems() == []
+    assert agentconfig.build(s, None)["language"] == "tr-TR"
+    assert agentconfig.build(s, None, role="teacher")["language"] == "tr-TR"
+    for bad in ("turkish", "tr", "tr-TR'; calc", "TR-tr"):
+        assert any("MLAB_PCS_LANGUAGE" in p for p in replace(settings, language=bad).problems()), bad
+
+
 def test_wallpaper_must_be_a_jpeg_file(settings: Settings, tmp_path) -> None:
     good, png, big = tmp_path / "a.jpg", tmp_path / "b.png", tmp_path / "c.jpg"
     good.write_bytes(b"\xff\xd8\xff\xe0 synthetic")
