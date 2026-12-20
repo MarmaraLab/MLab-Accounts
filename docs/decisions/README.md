@@ -18,6 +18,7 @@ the old one `Superseded by NNNN`.
 | 0008 | Lab PC activity log: built, off until the school approves it      | Proposed |
 | 0009 | Lab PC dashboard: a Next.js app served by the PC server           | Proposed |
 | 0010 | Account management in the dashboard, via a registry service     | Proposed |
+| 0011 | Server setup: containers, one bootstrap script, subnet firewall  | Proposed |
 
 ## Template
 

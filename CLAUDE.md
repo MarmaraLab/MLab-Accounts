@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0004 are accepted; 0005–0010 are proposed. The first code, the school registry (`registry/`), is in progress.
+ADRs 0001–0004 are accepted; 0005–0011 are proposed. The first code, the school registry (`registry/`), is in progress.
 
 1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
@@ -58,7 +58,12 @@ ADRs 0001–0004 are accepted; 0005–0010 are proposed. The first code, the sch
    a student and reset their password; account admins (a new AD group) import student lists,
    edit students, settle decisions and manage staff accounts (`name.surname`, never reused). The
    PC server passes `/api/accounts/...` on to `mlab-registry serve`, which listens on loopback
-   only and holds the AD-write credentials. Tested on the trial (2026-12-19).
+   only and holds the AD-write credentials. Tested on the trial (2026-12-19). Account admins can
+   tick many students to reset, move, disable or re-enable them together.
+11. **Server setup**: ADR 0011 (proposed, not built yet). Docker Compose with host networking
+   (DC, registry, PC server), one idempotent `deploy/bootstrap.sh` with one `.env`, an nftables
+   firewall that allows the school subnets (`MLAB_LAN_SUBNETS`), an internal CA pushed to PCs by
+   GPO, and nightly restic backups. It settles ADR 0003's open items.
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 
