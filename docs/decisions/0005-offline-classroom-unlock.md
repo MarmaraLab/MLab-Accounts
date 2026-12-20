@@ -97,5 +97,7 @@ handing out a password that keeps working afterwards.
     `MaxNegPhaseCorrection` are `0xFFFFFFFF` on the trial laptop), so a PC whose clock battery
     died still corrects itself once it reaches the DC.
 - A PC that has never been online since it was imaged has no secret and no offline mode.
-- Still open: which teachers get which labs' secrets. That needs staff accounts and roles
-  (ADR 0001).
+- Who gets which room's codes: the room's teachers (set by admins in the dashboard, ADR 0009) and
+  admins. The dashboard's Derslikler and Bilgisayarlar pages show the code and, behind a button,
+  the QR code. The server checks the room for every request, and records each look in the change
+  log, without the code.

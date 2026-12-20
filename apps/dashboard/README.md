@@ -2,7 +2,8 @@
 
 The web dashboard for teachers and admins. Two sections:
 - **Lab PCs** (ADR 0009): PCs and who's signed in, the app catalog (ADR 0007), rooms and their
-  teachers, the activity log and its switch (ADR 0008), and the record of changes.
+  teachers, each room's offline code and its QR code (ADR 0005), the activity log and its switch
+  (ADR 0008), and the record of changes.
 - **Accounts** (ADR 0010): everyone signed in can find a student and reset their password;
   account admins also import the school's student list, edit students (one at a time or many
   ticked at once), settle the import's decisions, manage staff accounts and read the history.

@@ -63,6 +63,26 @@ export interface Person {
   role: Role
 }
 
+/** A room's offline code now (ADR 0005): students sign in as .\account with it while the DC is out of reach. */
+export interface OfflineCode {
+  room: string
+  /** The prefix and the digits, typed together. */
+  code: string
+  prefix: string
+  secondsLeft: number
+  step: number
+  account: string
+}
+
+/** What an authenticator app scans to show a room's codes: holds the room's secret. */
+export interface OfflineEnrollment {
+  room: string
+  uri: string
+  /** The QR code, as a data: URI of an SVG. */
+  svg: string
+  step: number
+}
+
 export interface CatalogApp {
   id: string
   name: string
@@ -330,6 +350,14 @@ export const send = <T,>(method: "POST" | "PUT" | "PATCH" | "DELETE", path: stri
 /** Sends a file as the request's body. */
 export const upload = <T,>(path: string, file: File) =>
   api<T>(path, { method: "POST", body: file, headers: { "Content-Type": file.type || "application/octet-stream" } })
+
+/**
+ * A room's offline code and its QR code. They open the room's PCs, so they're fetched when shown and
+ * kept only while shown: not in SWR. The server records each look.
+ */
+export const offlineCode = (room: string) => api<OfflineCode>(`/rooms/${encodeURIComponent(room)}/code`)
+export const offlineEnrollment = (room: string) =>
+  api<OfflineEnrollment>(`/rooms/${encodeURIComponent(room)}/enroll`)
 
 /** A PC's screen now, as a JPEG; `tick` makes each refresh a new address. */
 export const screenUrl = (pc: string, width: number, tick: number) =>

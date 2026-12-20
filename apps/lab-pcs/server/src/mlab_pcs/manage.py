@@ -33,11 +33,11 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from mlab_pcs import agentconfig, catalog, winget
+from mlab_pcs import agentconfig, catalog, codes, winget
 from mlab_pcs.accounts import Proxy
 from mlab_pcs.auth import Authenticator
 from mlab_pcs.config import ACTIVITY_KINDS, ROLE_NAMES, Settings, activity_kinds, activity_text, valid_room
-from mlab_pcs.db import Database, Pc, WebSession, iso
+from mlab_pcs.db import Database, Pc, Room, WebSession, iso
 from mlab_pcs.oidc import Oidc, OidcError, safe_next
 from mlab_pcs.screens import Screens, ScreenError, VeyonKey, key_for
 from mlab_pcs.staff import ADMIN, TEACHER, Directory, DirectoryError, Person
@@ -480,6 +480,53 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         await run_in_threadpool(changed, session, "room's teachers set", f"{room}: {', '.join(accounts) or 'yok'}")
         return JSONResponse({"name": room, "teachers": accounts})
 
+    # --- Offline unlock (ADR 0005) ----------------------------------------------------------
+
+    def offline_room(session: WebSession, name: str) -> Room | None:
+        """The room, if this user may have its offline codes: admins any room, teachers their own."""
+        if not valid_room(name):
+            return None
+        if session.role != ADMIN and name not in db.teacher_rooms(session.account):
+            return None
+        return db.room(name)
+
+    async def room_code(request: Request, session: WebSession) -> Response:
+        """The room's offline code now, and the seconds until it changes. Each look is recorded,
+        without the code."""
+        name = request.path_params["room"]
+
+        def collect() -> dict[str, Any] | None:
+            room = offline_room(session, name)
+            if room is None:
+                return None
+            o = settings.offline
+            code, left = codes.current(room.secret, o.step, o.digits, o.prefix, at=now().timestamp())
+            changed(session, "offline code shown", room.name)
+            return {"room": room.name, "code": code, "prefix": o.prefix, "secondsLeft": left, "step": o.step,
+                    "account": o.account}
+        result = await run_in_threadpool(collect)
+        return JSONResponse(result) if result else error(f"böyle bir derslik yok: {name}", 404)
+
+    async def room_enroll(request: Request, session: WebSession) -> Response:
+        """The QR code (and its otpauth:// URI) that puts the room's codes in an authenticator app.
+        It holds the room's secret, so each look is recorded."""
+        import segno
+
+        name = request.path_params["room"]
+
+        def collect() -> dict[str, Any] | None:
+            room = offline_room(session, name)
+            if room is None:
+                return None
+            o = settings.offline
+            uri = codes.provisioning_uri(room.secret, room.name, settings.issuer, o.step, o.digits, o.prefix)
+            # A white background, so it scans in the dark theme too; no size, so the page sizes it.
+            svg = segno.make(uri, error="m").svg_data_uri(omitsize=True, border=2, light="#fff")
+            changed(session, "offline QR shown", room.name)
+            return {"room": room.name, "uri": uri, "svg": svg, "step": o.step}
+        result = await run_in_threadpool(collect)
+        return JSONResponse(result) if result else error(f"böyle bir derslik yok: {name}", 404)
+
     async def list_staff(request: Request, session: WebSession) -> Response:
         if directory is None:
             return JSONResponse({"staff": []})
@@ -638,6 +685,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/pcs/{{pc}}/events", guard(pc_events, admin=True), methods=["GET"]),
         Route(f"{p}/rooms", guard(list_rooms), methods=["GET"]),
         Route(f"{p}/rooms/{{room}}/teachers", guard(set_teachers, admin=True, write=True), methods=["PUT"]),
+        Route(f"{p}/rooms/{{room}}/code", guard(room_code), methods=["GET"]),
+        Route(f"{p}/rooms/{{room}}/enroll", guard(room_enroll), methods=["GET"]),
         Route(f"{p}/staff", guard(list_staff, admin=True), methods=["GET"]),
         Route(f"{p}/apps", guard(list_apps), methods=["GET"]),
         Route(f"{p}/apps", guard(add_app, admin=True, write=True), methods=["POST"]),

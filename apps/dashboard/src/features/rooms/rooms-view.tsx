@@ -3,7 +3,7 @@
 import { useState } from "react"
 import useSWR, { useSWRConfig } from "swr"
 import { toast } from "sonner"
-import { PencilIcon } from "lucide-react"
+import { KeyRoundIcon, PencilIcon } from "lucide-react"
 
 import { send, type Person, type Room } from "@/lib/api"
 import { useMe } from "@/components/session"
@@ -21,12 +21,14 @@ import {
 } from "@/components/ui/dialog"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { OfflineCodeDialog } from "./offline-code"
 
 export function RoomsView() {
   const me = useMe()
   const admin = me.role === "admin"
   const { data, error, isLoading } = useSWR<{ rooms: Room[] }>("/rooms")
   const [editing, setEditing] = useState<Room | null>(null)
+  const [code, setCode] = useState<string | null>(null)
 
   return (
     <>
@@ -50,13 +52,13 @@ export function RoomsView() {
                 <TableHead>Derslik</TableHead>
                 <TableHead>Bilgisayar</TableHead>
                 <TableHead>Öğretmenler</TableHead>
-                {admin && <TableHead className="w-0" />}
+                <TableHead className="w-0" />
               </TableRow>
             </TableHeader>
             <TableBody>
               {data.rooms.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={admin ? 4 : 3} className="text-muted-foreground h-24 text-center">
+                  <TableCell colSpan={4} className="text-muted-foreground h-24 text-center">
                     {admin ? "Derslik yok." : "Size verilmiş derslik yok."}
                   </TableCell>
                 </TableRow>
@@ -78,13 +80,18 @@ export function RoomsView() {
                       )}
                     </div>
                   </TableCell>
-                  {admin && (
-                    <TableCell>
-                      <Button variant="ghost" size="icon-sm" aria-label={`${room.name} öğretmenleri`} onClick={() => setEditing(room)}>
-                        <PencilIcon />
+                  <TableCell>
+                    <div className="flex justify-end gap-1">
+                      <Button variant="ghost" size="icon-sm" aria-label={`${room.name} kodu`} title="Derslik kodu" onClick={() => setCode(room.name)}>
+                        <KeyRoundIcon />
                       </Button>
-                    </TableCell>
-                  )}
+                      {admin && (
+                        <Button variant="ghost" size="icon-sm" aria-label={`${room.name} öğretmenleri`} onClick={() => setEditing(room)}>
+                          <PencilIcon />
+                        </Button>
+                      )}
+                    </div>
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -92,6 +99,9 @@ export function RoomsView() {
         </div>
       )}
       {admin && editing && <TeachersDialog room={editing} onClose={() => setEditing(null)} />}
+      {code && data && (
+        <OfflineCodeDialog rooms={data.rooms.map((r) => r.name)} room={code} onClose={() => setCode(null)} />
+      )}
     </>
   )
 }

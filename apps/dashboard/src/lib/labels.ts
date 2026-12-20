@@ -11,6 +11,8 @@ const ACTIONS: Record<string, string> = {
   "room removed": "Derslik silindi",
   "room's offline secret replaced": "Derslik kodu yenilendi",
   "room's teachers set": "Derslik öğretmenleri",
+  "offline code shown": "Derslik kodu gösterildi",
+  "offline QR shown": "Derslik karekodu gösterildi",
   "app added": "Uygulama eklendi",
   "app removed": "Uygulama çıkarıldı",
   "activity log switched": "Etkinlik kaydı",

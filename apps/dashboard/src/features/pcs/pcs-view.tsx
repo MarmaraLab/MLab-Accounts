@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react"
 import useSWR from "swr"
-import { LockIcon, SearchIcon, WifiIcon, WifiOffIcon } from "lucide-react"
+import { KeyRoundIcon, LockIcon, SearchIcon, WifiIcon, WifiOffIcon } from "lucide-react"
 
 import type { Pc } from "@/lib/api"
 import { ago, plural } from "@/lib/format"
@@ -10,9 +10,11 @@ import { useMe } from "@/components/session"
 import { SimpleSelect } from "@/components/simple-select"
 import { LoadError, PageHeader, StatusDot, TableSkeleton } from "@/components/states"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { OfflineCodeDialog } from "@/features/rooms/offline-code"
 import { PcSheet } from "./pc-sheet"
 
 const ALL = "__all"
@@ -24,6 +26,7 @@ export function PcsView() {
   const [room, setRoom] = useState(ALL)
   const [query, setQuery] = useState("")
   const [selected, setSelected] = useState<string | null>(null)
+  const [codeOpen, setCodeOpen] = useState(false)
 
   const pcs = useMemo(() => {
     const q = query.trim().toLocaleLowerCase("tr")
@@ -52,7 +55,13 @@ export function PcsView() {
         description={
           me.role === "admin" ? undefined : `Dersliklerim: ${me.rooms.join(", ") || "henüz yok, yöneticiye başvurun"}`
         }
-      />
+      >
+        {me.rooms.length > 0 && (
+          <Button variant="outline" onClick={() => setCodeOpen(true)}>
+            <KeyRoundIcon /> Derslik kodu
+          </Button>
+        )}
+      </PageHeader>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Stat title="Çevrimiçi" value={`${online} / ${all.length}`} hint="son iki dakikada bağlanan" />
         <Stat title="Oturum açık" value={String(signedIn)} hint="çevrimiçi bilgisayarlarda" />
@@ -126,6 +135,13 @@ export function PcsView() {
         </div>
       )}
       <PcSheet pc={current} onClose={() => setSelected(null)} />
+      {codeOpen && (
+        <OfflineCodeDialog
+          rooms={me.rooms}
+          room={me.rooms.includes(room) ? room : me.rooms[0]}
+          onClose={() => setCodeOpen(false)}
+        />
+      )}
     </>
   )
 }
