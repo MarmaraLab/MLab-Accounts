@@ -2,9 +2,9 @@
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react"
 import useSWR, { useSWRConfig } from "swr"
-import { LockKeyholeIcon, LogInIcon, MonitorXIcon, RefreshCwIcon } from "lucide-react"
+import { KeyRoundIcon, LockKeyholeIcon, LogInIcon, MonitorXIcon, RefreshCwIcon } from "lucide-react"
 
-import { ApiError, fetcher, signIn, signOut, type Me } from "@/lib/api"
+import { ApiError, fetcher, passwordSignIn, signIn, signOut, type Me } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Spinner } from "@/components/ui/spinner"
@@ -14,6 +14,16 @@ type State =
   | { status: "in" }
   | { status: "failed"; error: unknown }
   | { status: "signed-out" }
+  | { status: "returned"; problem: string }
+
+/** What the server's ?giris=<code> means, after a password sign-in that didn't finish (ADR 0012). */
+const PROBLEMS: Record<string, { title: string; text: string }> = {
+  mfa: { title: "Doğrulama kodu gerekli", text: "Yöneticiler şifreyle girerken doğrulama kodu da girer." },
+  denied: { title: "Bu hesapla girilemez", text: "Panel öğretmen ve yöneticiler içindir." },
+  cancelled: { title: "Giriş yapılmadı", text: "Giriş iptal edildi." },
+  unavailable: { title: "Şu an giriş yapılamıyor", text: "Biraz sonra tekrar deneyin." },
+  failed: { title: "Giriş tamamlanamadı", text: "Tekrar deneyin." },
+}
 
 const SignOutContext = createContext<() => Promise<void>>(async () => {})
 
@@ -31,6 +41,7 @@ export function useSignOut() {
 /**
  * Signs in with the browser's Windows sign-in (Kerberos) before showing anything. School PCs'
  * browsers do it without asking, once the server is in their sign-in allow-list (ADR 0009).
+ * Elsewhere, when the server offers it, a button goes to Authelia for a password (ADR 0012).
  */
 export function SessionGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State>({ status: "loading" })
@@ -54,8 +65,15 @@ export function SessionGate({ children }: { children: ReactNode }) {
   }, [mutate])
 
   useEffect(() => {
+    // Back from a password sign-in that didn't finish: say why, and take the code out of the address.
+    const problem = new URLSearchParams(window.location.search).get("giris")
+    if (problem) {
+      window.history.replaceState(null, "", window.location.pathname)
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setState({ status: "returned", problem })
+      return
+    }
     // Sign in once the page has loaded in the browser.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     void start()
   }, [start])
 
@@ -64,11 +82,21 @@ export function SessionGate({ children }: { children: ReactNode }) {
     <div className="flex min-h-svh items-center justify-center p-6">
       {state.status === "loading" ? (
         <div className="text-muted-foreground flex items-center gap-3 text-sm">
-          <Spinner /> Windows hesabınızla giriş yapılıyor…
+          <Spinner /> Giriş yapılıyor…
         </div>
       ) : state.status === "signed-out" ? (
         <Gate icon={<LogInIcon />} title="Çıkış yaptınız" action="Yeniden giriş yap" onAction={start}>
           Okul bilgisayarında Windows hesabınız kullanılır.
+        </Gate>
+      ) : state.status === "returned" ? (
+        <Gate
+          icon={<KeyRoundIcon />}
+          title={(PROBLEMS[state.problem] ?? PROBLEMS.failed).title}
+          action={state.problem === "denied" ? "Başka hesapla giriş" : "Şifreyle giriş"}
+          onAction={passwordSignIn}
+          alt={{ label: "Tekrar dene", onClick: start }}
+        >
+          {(PROBLEMS[state.problem] ?? PROBLEMS.failed).text}
         </Gate>
       ) : (
         <Failure error={state.error} retry={start} />
@@ -79,6 +107,19 @@ export function SessionGate({ children }: { children: ReactNode }) {
 
 function Failure({ error, retry }: { error: unknown; retry: () => void }) {
   const status = error instanceof ApiError ? error.status : 0
+  const password = error instanceof ApiError && error.password
+  if (status === 401 && password)
+    return (
+      <Gate
+        icon={<LogInIcon />}
+        title="Giriş yapın"
+        action="Şifreyle giriş"
+        onAction={passwordSignIn}
+        alt={{ label: "Tekrar dene", onClick: retry }}
+      >
+        Okul bilgisayarında giriş otomatiktir.
+      </Gate>
+    )
   if (status === 401)
     return (
       <Gate icon={<MonitorXIcon />} title="Okul bilgisayarından girin" action="Tekrar dene" onAction={retry}>
@@ -87,7 +128,13 @@ function Failure({ error, retry }: { error: unknown; retry: () => void }) {
     )
   if (status === 403)
     return (
-      <Gate icon={<LockKeyholeIcon />} title="Bu hesapla girilemez" action="Tekrar dene" onAction={retry}>
+      <Gate
+        icon={<LockKeyholeIcon />}
+        title="Bu hesapla girilemez"
+        action="Tekrar dene"
+        onAction={retry}
+        alt={password ? { label: "Başka hesapla giriş", onClick: passwordSignIn } : undefined}
+      >
         {error instanceof Error ? error.message : ""}
       </Gate>
     )
@@ -98,7 +145,14 @@ function Failure({ error, retry }: { error: unknown; retry: () => void }) {
   )
 }
 
-function Gate(props: { icon: ReactNode; title: string; action: string; onAction: () => void; children: ReactNode }) {
+function Gate(props: {
+  icon: ReactNode
+  title: string
+  action: string
+  onAction: () => void
+  alt?: { label: string; onClick: () => void }
+  children: ReactNode
+}) {
   return (
     <Empty className="max-w-md border">
       <EmptyHeader>
@@ -106,8 +160,13 @@ function Gate(props: { icon: ReactNode; title: string; action: string; onAction:
         <EmptyTitle>{props.title}</EmptyTitle>
         <EmptyDescription>{props.children}</EmptyDescription>
       </EmptyHeader>
-      <EmptyContent>
+      <EmptyContent className="flex-row flex-wrap justify-center gap-2">
         <Button onClick={props.onAction}>{props.action}</Button>
+        {props.alt && (
+          <Button variant="outline" onClick={props.alt.onClick}>
+            {props.alt.label}
+          </Button>
+        )}
       </EmptyContent>
     </Empty>
   )

@@ -33,7 +33,7 @@ Docker with the Compose plugin, nftables, xfsprogs and restic.
 | `dc` | `mlab-dc`: Ubuntu LTS with its Samba packages, as in the trial | AD DC: DNS, Kerberos, LDAP, SMB (`H:` and SYSVOL), signed time |
 | `registry` | `mlab-dc` plus the registry | `mlab-registry serve` on loopback (ADR 0010) |
 | `pcs` | `mlab-pcs`: Python and MIT Kerberos, with the dashboard built in a Node stage | the PC server and the dashboard on port 8443 |
-| `authelia` | later, with the public web entry (paused) | web sign-in (ADR 0002) |
+| `authelia` | the upstream `authelia/authelia` image, pinned | password sign-in for the dashboard on port 9091 (ADRs 0002, 0012) |
 
 - **Containers, not distribution packages,** so any Linux with Docker runs the same Samba.
   - RHEL and its rebuilds don't ship the AD DC at all, and other distributions ship different
@@ -55,7 +55,7 @@ Docker with the Compose plugin, nftables, xfsprogs and restic.
   host-network behaviour are less proven, and the trial runs on Docker. Revisit Podman if RAM
   runs short.
 - **RAM, measured on the trial:** DC 236 MB, registry 41 MB, PC server 77 MB, Docker's daemons
-  about 180 MB. That totals about 540 MB, before Authelia's 50–80 MB.
+  about 180 MB, Authelia 50–80 MB. That totals about 600 MB.
 - **Upgrades:**
   - Check out a newer release and run the script again.
   - Containers don't get the host's unattended upgrades, so a weekly night-time timer rebuilds
@@ -87,7 +87,9 @@ changed setting and upgrades. In order:
 4. **Home partition:** added to `fstab` and mounted. The script formats it only when given
    `--format-homes <device>`, and only if the device is blank.
 5. **Secrets**, generated once into `secrets/`: the domain Administrator's password, the service
-   accounts' passwords, the registry token, the internal CA and its certificates.
+   accounts' passwords, the registry token, the internal CA and its certificates, and Authelia's
+   keys and the dashboard's client secret. Let's Encrypt's certificates are requested here too
+   (ADR 0012).
 6. **Domain:**
    - Provisioned only on the first run, when there's no Samba database:
      - realm `ad.<domain>`, NetBIOS `MLAB`;
@@ -99,15 +101,18 @@ changed setting and upgrades. In order:
      - the `users` share;
      - `mlab-registry-svc`, with rights over `OU=MLab` only, replacing the Administrator
        account that ADR 0004 uses until then;
-     - `mlab-pcs-svc`, with the SPN `HTTP/pcs.ad.<domain>` and its keytab;
+     - `mlab-pcs-svc`, with the SPNs `HTTP/pcs.ad.<domain>` and `HTTP/panel.<domain>`, and its
+       keytab;
      - the `pcs` DNS record;
      - the GPOs, kept as code in `deploy/gpo/` (moved from the spike), linked where the trial
        linked them, plus the CA's GPO.
-7. **Config:** writes `registry.env` and `pcs.env` into `config/` from `.env` and the secrets.
+7. **Config:** writes `registry.env`, `pcs.env` and Authelia's configuration into `config/` from
+   `.env` and the secrets.
    Derived values (realm, LDAP addresses, CA file, keytab, token) are filled in. `MLAB_PCS_*`
    settings in `.env` (Wi-Fi, wallpaper, language and so on) pass through unchanged.
 8. **Start:** `docker compose up -d --build --wait`.
-9. **Timers:** the nightly backup, the weekly image refresh and a monthly certificate check.
+9. **Timers:** the nightly backup, the weekly image refresh, a monthly check of the internal
+   certificates and a daily Let's Encrypt renewal.
 10. **What's left by hand,** printed at the end:
     - the school's DHCP must give out the DC as the DNS server;
     - joining the PCs and installing the agent;
@@ -115,7 +120,8 @@ changed setting and upgrades. In order:
 
 `deploy/.env.example` documents the new settings:
 - `MLAB_DOMAIN`, `MLAB_SERVER_IP`, `MLAB_SERVER_IFACE`;
-- `MLAB_LAN_SUBNETS`, `MLAB_ADMIN_SSH_FROM`, `MLAB_DNS_FORWARDER`;
+- `MLAB_LAN_SUBNETS`, `MLAB_WEB_SUBNETS`, `MLAB_ADMIN_SSH_FROM`, `MLAB_DNS_FORWARDER`;
+- `MLAB_ACME_DNS`: the DNS provider and its token, for Let's Encrypt;
 - `MLAB_HOMES_DEVICE`, `MLAB_BACKUP_REPO`, `MLAB_BACKUP_PASSWORD`;
 - alongside the existing `MLAB_PCS_*`, `MLAB_SCHOOL_NAME` and `MLAB_WEB_URL`.
 
@@ -146,6 +152,10 @@ From `MLAB_LAN_SUBNETS` only:
 | 464 TCP/UDP | password changes, as at a student's first sign-in |
 | 3268 TCP | global catalog |
 | 8443 TCP | the PC server and the dashboard |
+| 9091 TCP | Authelia, for password sign-in |
+
+From `MLAB_WEB_SUBNETS` (staff or guest Wi-Fi, for personal devices, ADR 0012): 8443 and 9091
+only.
 
 Other rules:
 - **SSH:** port 22 only from `MLAB_ADMIN_SSH_FROM` (an admin's address or a VPN).
@@ -155,13 +165,14 @@ Other rules:
   - The script refuses to apply rules that don't allow the SSH connection it runs over.
   - It rolls the rules back after 60 seconds unless that connection confirms it still works,
     as `netplan try` does.
-- **Guest and phone networks** are left out of `MLAB_LAN_SUBNETS`.
+- **Guest and phone networks** are left out of `MLAB_LAN_SUBNETS`. Teachers' own devices there
+  reach the dashboard only if that network is in `MLAB_WEB_SUBNETS`.
 
 ### Certificates
 
 - **An internal CA**, made once, valid for 10 years, kept in `secrets/`. It issues 2-year
   certificates for:
-  - `dc1.ad.<domain>`: LDAPS, for the registry, the PC server and, later, Authelia;
+  - `dc1.ad.<domain>`: LDAPS, for the registry, the PC server and Authelia;
   - `pcs.ad.<domain>`: the PC server and the dashboard.
 - **Renewal:** the monthly timer renews a certificate with fewer than 60 days left and restarts
   the container that uses it.
@@ -174,9 +185,9 @@ Other rules:
   - Internal names would come to depend on internet access, a DNS provider's API and renewals
     every 90 days, soon fewer, each restarting the DC.
   - Every name would be published in Certificate Transparency logs.
-  - Let's Encrypt remains the plan for public web names (ADR 0003), decided with the relay.
-- **Personal devices won't trust the CA.** The dashboard is for domain PCs anyway: it signs in
-  with Kerberos (ADR 0009).
+  - Let's Encrypt is for the names personal devices open, `panel.<domain>` and `auth.<domain>`
+    (ADR 0012), whose renewals restart nothing on the DC.
+- **Personal devices won't trust the CA,** so they use those names.
 
 ### Backups
 
@@ -186,7 +197,7 @@ Other rules:
 - **Nightly:**
   - `samba-tool domain backup offline`, a consistent copy taken under Samba's locks while it
     runs;
-  - SQLite backups of both databases;
+  - SQLite backups of the three databases (registry, PC server, Authelia);
   - `secrets/`;
   - the home folders, with owners, POSIX ACLs and NT ACLs, all of which restic keeps as extended
     attributes.
@@ -224,7 +235,7 @@ Other rules:
 
 - A fresh VM goes from nothing to running with only the script and `.env`. Then the laptop joins,
   a student signs in and changes the slip password, `H:` shows its quota, the agent checks in and
-  the dashboard signs in.
+  the dashboard signs in, with Windows on the laptop and with a password from a phone.
 - Everything the PCs do works through the firewall: the join, the first sign-in, a Group Policy
   update, `H:` and the agent. From outside the subnets, only SSH from the admin address
   answers.

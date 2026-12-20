@@ -33,4 +33,21 @@ if [ ! -f secrets/dc1.crt ]; then
     -out secrets/dc1.crt 2>/dev/null
   rm -f secrets/dc1.csr
 fi
+# Authelia on the LAN, for the dashboard's password sign-in (ADR 0012): a certificate from the
+# trial CA, and the dashboard's OIDC client secret, whose hash goes into Authelia's config.
+if [ ! -f secrets/auth.crt ]; then
+  openssl req -newkey rsa:2048 -nodes -subj "/CN=auth.ad.mlab.test" \
+    -keyout secrets/auth.key -out secrets/auth.csr 2>/dev/null
+  openssl x509 -req -in secrets/auth.csr -CA secrets/ca.crt -CAkey secrets/ca.key -CAcreateserial \
+    -days 20 -extfile <(printf "subjectAltName=DNS:auth.ad.mlab.test\nextendedKeyUsage=serverAuth") \
+    -out secrets/auth.crt 2>/dev/null
+  rm -f secrets/auth.csr
+  chmod 644 secrets/auth.key   # read by Authelia's non-root user
+fi
+if ! grep -q '^DASHBOARD_OIDC_SECRET=' .env; then
+  secret=$(rand)
+  digest=$(docker run --rm authelia/authelia:4.39.28 authelia crypto hash generate pbkdf2 --variant sha512 \
+    --password "$secret" | sed -n 's/^Digest: //p')
+  printf "DASHBOARD_OIDC_SECRET=%s\nDASHBOARD_OIDC_SECRET_DIGEST='%s'\n" "$secret" "$digest" >> .env
+fi
 echo "secrets ready"

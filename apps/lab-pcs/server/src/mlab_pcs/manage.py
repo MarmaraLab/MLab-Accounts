@@ -1,8 +1,9 @@
 """The dashboard's API (ADR 0009), under /api/manage/.
 
-Sign-in is HTTP Negotiate with the user's own Kerberos ticket, at /api/manage/login; the user's
-role comes from their AD groups. Then a session cookie (HttpOnly, Secure, SameSite=Strict) holds
-a random ID whose hash is in the database. Requests that change something must also carry
+Sign-in is HTTP Negotiate with the user's own Kerberos ticket, at /api/manage/login. Devices
+without one can sign in with a password through Authelia, at /api/manage/oidc/... (ADR 0012).
+Either way the user's role comes from their AD groups, read by this server. Then a session cookie
+(HttpOnly, Secure, SameSite=Strict) holds a random ID whose hash is in the database. Requests that change something must also carry
 `X-MLab-Dashboard: 1`, which a form on another site can't send.
 
 Teachers see only the rooms an admin gave them, and the activity log of those rooms for today.
@@ -23,10 +24,11 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import urlencode
 
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
 from mlab_pcs import agentconfig, catalog, winget
@@ -34,11 +36,13 @@ from mlab_pcs.accounts import Proxy
 from mlab_pcs.auth import Authenticator
 from mlab_pcs.config import ACTIVITY_KINDS, ROLE_NAMES, Settings, activity_kinds, activity_text, valid_room
 from mlab_pcs.db import Database, Pc, WebSession, iso
-from mlab_pcs.staff import ADMIN, TEACHER, Directory, DirectoryError
+from mlab_pcs.oidc import Oidc, OidcError, safe_next
+from mlab_pcs.staff import ADMIN, TEACHER, Directory, DirectoryError, Person
 
 log = logging.getLogger(__name__)
 
 COOKIE = "mlab_pcs_session"
+FLOW_COOKIE = "mlab_pcs_signin"   # binds a password sign-in to the browser that started it (ADR 0012)
 SESSION_LIFETIME = timedelta(hours=1)
 WRITE_HEADER = "x-mlab-dashboard"
 MAX_ACTIVITY = 2000
@@ -51,8 +55,8 @@ _PC = re.compile(r"^[A-Za-z0-9-]{1,15}$")
 Handler = Callable[[Request, WebSession], Awaitable[Response]]
 
 
-def error(message: str, status: int, headers: dict[str, str] | None = None) -> JSONResponse:
-    return JSONResponse({"error": message}, status, headers=headers)
+def error(message: str, status: int, headers: dict[str, str] | None = None, **more: Any) -> JSONResponse:
+    return JSONResponse({"error": message, **more}, status, headers=headers)
 
 
 @dataclass
@@ -112,7 +116,8 @@ class Jobs:
 
 
 def routes(settings: Settings, db: Database, authenticator: Authenticator, directory: Directory | None,
-           now: Callable[[], datetime], registry_transport: Any = None) -> tuple[list[Route], Jobs]:
+           now: Callable[[], datetime], registry_transport: Any = None,
+           oidc: Oidc | None = None) -> tuple[list[Route], Jobs]:
     jobs = Jobs(now)
 
     # --- Sessions --------------------------------------------------------------------------
@@ -163,7 +168,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         auth = await run_in_threadpool(authenticator.authenticate, request.headers.get("authorization"))
         if auth.principal is None:
             return error("okul bilgisayarında okul hesabınızla Windows'a giriş yapın", 401,
-                         {"WWW-Authenticate": "Negotiate"})
+                         {"WWW-Authenticate": "Negotiate"}, password=oidc is not None)
         mutual = {"WWW-Authenticate": f"Negotiate {auth.response_token}"} if auth.response_token else {}
         m = _USER.match(auth.principal)
         if not m or m.group(2).upper() != settings.realm.upper():
@@ -176,26 +181,106 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             return error("gruplarınız şu an okunamıyor; bir dakika sonra tekrar deneyin", 503, mutual)
         if person is None or not person.allowed:
             log.info("Dashboard sign-in refused for %s: not a teacher or admin", m.group(1))
-            return error("panel öğretmen ve yöneticiler içindir", 403, mutual)
+            return error("panel öğretmen ve yöneticiler içindir", 403, mutual, password=oidc is not None)
 
+        token, session = await open_session(request, person, "Windows", password=False)
+        response = JSONResponse(await run_in_threadpool(me, session), headers={**mutual, "Cache-Control": "no-store"})
+        set_session_cookie(response, token)
+        return response
+
+    async def open_session(request: Request, person: Person, how: str, password: bool) -> tuple[str, WebSession]:
         if old := request.cookies.get(COOKIE):
             await run_in_threadpool(db.end_web_session, _hash(old))
         token = secrets.token_urlsafe(32)
         start = now()
         await run_in_threadpool(db.add_web_session, _hash(token), person.account, person.name, person.role, start,
-                                start + SESSION_LIFETIME, person.accounts)
-        session = WebSession(person.account, person.name, person.role, iso(start + SESSION_LIFETIME), person.accounts)
-        log.info("Dashboard sign-in: %s (%s)", person.account,
-                 ", ".join(filter(None, (person.role, "account admin" if person.accounts else None))))
-        response = JSONResponse(await run_in_threadpool(me, session), headers={**mutual, "Cache-Control": "no-store"})
+                                start + SESSION_LIFETIME, person.accounts, password)
+        log.info("Dashboard sign-in: %s (%s), %s", person.account,
+                 ", ".join(filter(None, (person.role, "account admin" if person.accounts else None))), how)
+        return token, WebSession(person.account, person.name, person.role, iso(start + SESSION_LIFETIME),
+                                 person.accounts, password)
+
+    def set_session_cookie(response: Response, token: str) -> None:
         response.set_cookie(COOKIE, token, max_age=int(SESSION_LIFETIME.total_seconds()), path="/", secure=True,
                             httponly=True, samesite="strict")
+
+    # --- Password sign-in through Authelia (ADR 0012) --------------------------------------
+
+    def back(path: str, problem: str | None = None) -> Response:
+        """Sends the browser back to the dashboard; a problem goes as ?giris=<code>, never a name."""
+        target = "/" if problem else path
+        response = RedirectResponse(f"{target}?giris={problem}" if problem else target, 303,
+                                    headers={"Cache-Control": "no-store"})
+        response.delete_cookie(FLOW_COOKIE, path="/api/manage/oidc", secure=True, httponly=True, samesite="lax")
+        return response
+
+    def authelia_signout(rd: str) -> str:
+        # Authelia has no OIDC logout: its own page ends its session, then goes to rd.
+        return f"{settings.oidc_issuer}/logout?" + urlencode({"rd": rd})
+
+    def refuse(problem: str) -> Response:
+        """Authelia signed the user in, but they may not come in. Ending Authelia's session too
+        lets the next try name another account, instead of coming straight back here."""
+        response = back("/", problem)
+        response.headers["location"] = authelia_signout(f"{settings.dashboard_url}/?giris={problem}")
+        return response
+
+    async def oidc_start(request: Request) -> Response:
+        if oidc is None:
+            return error("şifreyle giriş kurulmamış", 404)
+        try:
+            url, state = await oidc.start(request.query_params.get("next"))
+        except OidcError as e:
+            log.error("Password sign-in: Authelia can't be reached: %s", e)
+            return back("/", "unavailable")
+        response = RedirectResponse(url, 303, headers={"Cache-Control": "no-store"})
+        # Lax, not Strict: the browser comes back from Authelia's address, and must bring it.
+        response.set_cookie(FLOW_COOKIE, state, max_age=600, path="/api/manage/oidc", secure=True, httponly=True,
+                            samesite="lax")
+        return response
+
+    async def oidc_callback(request: Request) -> Response:
+        if oidc is None or directory is None:
+            return error("şifreyle giriş kurulmamış", 404)
+        q = request.query_params
+        if q.get("error"):
+            # access_denied: the user turned back at Authelia, or its policy refused them.
+            log.info("Password sign-in ended at Authelia: %s", q.get("error"))
+            return back("/", "cancelled" if q.get("error") == "access_denied" else "failed")
+        try:
+            who, next_path = await oidc.finish(q.get("state", ""), request.cookies.get(FLOW_COOKIE), q.get("code", ""))
+        except OidcError as e:
+            log.warning("Password sign-in failed: %s", e)
+            return back("/", "failed")
+        if not _ACCOUNT.match(who.username):
+            log.warning("Password sign-in refused: Authelia named an odd account %r", who.username[:80])
+            return back("/", "failed")
+        try:
+            person = await run_in_threadpool(directory.lookup, who.username)
+        except DirectoryError as e:
+            log.error("Password sign-in for %s: %s", who.username, e)
+            return back("/", "unavailable")
+        if person is None or not person.allowed:
+            log.info("Password sign-in refused for %s: not a teacher or admin", who.username)
+            return refuse("denied")
+        if settings.needs_second_factor(person.role == ADMIN or person.accounts) and not who.second_factor:
+            log.warning("Password sign-in refused for %s: an admin without a second factor", person.account)
+            return refuse("mfa")
+        token, _ = await open_session(request, person,
+                                      "password and second factor" if who.second_factor else "password", password=True)
+        response = back(safe_next(next_path))
+        set_session_cookie(response, token)
         return response
 
     async def logout(request: Request) -> Response:
+        result: dict[str, Any] = {"ok": True}
         if token := request.cookies.get(COOKIE):
+            session = await run_in_threadpool(session_of, request)
             await run_in_threadpool(db.end_web_session, _hash(token))
-        response = JSONResponse({"ok": True})
+            if session and session.password and oidc is not None:
+                # Without this, the next person on a borrowed laptop would get straight back in.
+                result["signout"] = authelia_signout(settings.dashboard_url + "/")
+        response = JSONResponse(result)
         response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="strict")
         return response
 
@@ -427,6 +512,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
     return [
         Route(f"{p}/login", login, methods=["GET"]),
         Route(f"{p}/logout", logout, methods=["POST"]),
+        Route(f"{p}/oidc/start", oidc_start, methods=["GET"]),
+        Route(f"{p}/oidc/callback", oidc_callback, methods=["GET"]),
         Route(f"{p}/me", guard(whoami, lab=False), methods=["GET"]),
         Route(f"{p}/pcs", guard(list_pcs), methods=["GET"]),
         Route(f"{p}/pcs/{{pc}}", guard(update_pc, admin=True, write=True), methods=["PATCH"]),

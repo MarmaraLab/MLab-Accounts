@@ -37,7 +37,8 @@ To keep it movable, it uses no Next.js server features. Data comes from the serv
 `HTTP/` service principal the agents use. There's no password form. School PCs' browsers need the
 server in their integrated-sign-in list, set by GPO: `AuthServerAllowlist` for Edge and Chrome,
 `network.negotiate-auth.trusted-uris` for Firefox. Devices outside the domain can't sign in until
-Authelia's OIDC (ADR 0002) is running. The dashboard then adds it.
+Authelia's OIDC (ADR 0002) is running. ADR 0012 adds that: a password through Authelia, with the
+same roles.
 
 **Roles** come from AD groups:
 - `MLAB_PCS_ADMINS` and `MLAB_PCS_TEACHERS` name the groups. Nested groups count.

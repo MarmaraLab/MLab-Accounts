@@ -13,6 +13,8 @@ It's built to plain files with `output: "export"`, and the PC server (`mlab-pcs`
 Node.js is needed to build, not to run. All data comes from the server's JSON API on the same
 address: `/api/manage/...` for lab PCs, and `/api/accounts/...`, which the PC server passes on to
 the registry's service (`mlab-registry serve`). Sign-in is the browser's Windows sign-in (Kerberos).
+Where that fails and the server offers it, a button signs in with a password through Authelia
+(ADR 0012); the server then sends the browser back with `?giris=<reason>` if it didn't work.
 
 ```sh
 npm ci

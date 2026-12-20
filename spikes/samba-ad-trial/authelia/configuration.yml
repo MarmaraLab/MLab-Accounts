@@ -1,9 +1,14 @@
 # Authelia trial config (local only). Secrets come from env vars (.env) and /secrets (gitignored).
+# Lab PC dashboard sign-in (ADR 0012): reachable on the LAN as auth.ad.mlab.test:9091 (a DNS record
+# in the trial zone, a certificate from the trial CA). The host firewall decides who gets in.
 server:
-  address: 'tcp://127.0.0.1:9091/'  # host networking: local only
+  address: 'tcp://:9091/'
   tls:
-    certificate: '/secrets/tls.crt'
-    key: '/secrets/tls.key'
+    certificate: '/secrets/auth.crt'
+    key: '/secrets/auth.key'
+
+# The trial CA, so LDAPS to the DC is verified.
+certificates_directory: '/certs'
 
 log:
   level: 'info'
@@ -15,10 +20,11 @@ authentication_backend:
     implementation: 'activedirectory'
     address: 'ldaps://dc1.ad.mlab.test:636'
     tls:
-      skip_verify: true  # trial: Samba's self-signed cert
       server_name: 'dc1.ad.mlab.test'
     base_dn: 'DC=ad,DC=mlab,DC=test'
     user: 'CN=authelia-svc,CN=Users,DC=ad,DC=mlab,DC=test'
+    # Nested groups count (a teacher via "Fen Ogretmenleri"): AD's in-chain matching rule.
+    groups_filter: '(&(member:1.2.840.113556.1.4.1941:={dn})(objectClass=group))'
     attributes:
       extra:
         employeeID:
@@ -31,9 +37,19 @@ authentication_backend:
           value_type: 'string'
 
 session:
+  # No "remember me": the session ends with the browser, as on a borrowed laptop it should.
+  remember_me: -1
   cookies:
-    - domain: 'mlab.test'
-      authelia_url: 'https://auth.mlab.test:9091'
+    - domain: 'ad.mlab.test'
+      authelia_url: 'https://auth.ad.mlab.test:9091'
+
+totp:
+  issuer: 'MLab'
+
+regulation:
+  max_retries: 5
+  find_time: '2m'
+  ban_time: '10m'
 
 storage:
   local:
@@ -60,7 +76,27 @@ identity_providers:
     scopes:
       school:
         claims: ['student_number', 'class']
+    authorization_policies:
+      dashboard:
+        default_policy: 'one_factor'
+        rules:
+          - policy: 'two_factor'
+            subject: ['group:MLab PC Admins']
+          - policy: 'two_factor'
+            subject: ['group:MLab Account Admins']
     clients:
+      - client_id: 'mlab-dashboard'
+        client_name: 'MLab'
+        client_secret: '{{ env "DASHBOARD_OIDC_SECRET_DIGEST" }}'
+        redirect_uris: ['https://pcs.ad.mlab.test:8443/api/manage/oidc/callback']
+        scopes: ['openid', 'profile', 'groups']
+        authorization_policy: 'dashboard'
+        consent_mode: 'implicit'
+        require_pkce: true
+        pkce_challenge_method: 'S256'
+        token_endpoint_auth_method: 'client_secret_basic'
+        response_types: ['code']
+        grant_types: ['authorization_code']
       - client_id: 'trial-app'
         client_name: 'Trial app'
         public: true

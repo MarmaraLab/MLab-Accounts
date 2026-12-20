@@ -16,7 +16,7 @@ from starlette.testclient import TestClient
 from mlab_pcs import winget
 from mlab_pcs.app import create_app
 from mlab_pcs.cli import main
-from mlab_pcs.db import App, Database, InstalledApp
+from mlab_pcs.db import SCHEMA_VERSION, App, Database, InstalledApp
 
 from conftest import REALM, T0
 from test_app import PC, checkin, client, report  # noqa: F401 (client is a fixture)
@@ -251,7 +251,7 @@ def test_version_1_database_is_upgraded(tmp_path: Path) -> None:
     db.set_role("LAB1-PC01", "teacher")
     assert db.pc("LAB1-PC01").role == "teacher"
     assert db.activity() == []
-    assert sqlite3.connect(path).execute("SELECT value FROM meta").fetchone() == ("6",)
+    assert sqlite3.connect(path).execute("SELECT value FROM meta").fetchone() == (str(SCHEMA_VERSION),)
 
 
 # --- CLI -------------------------------------------------------------------------------------
@@ -341,4 +341,4 @@ def test_a_failed_migration_leaves_nothing_behind(tmp_path: Path, monkeypatch: p
     assert "setting" not in tables
     monkeypatch.undo()
     Database(path)  # the fixed migration then runs cleanly
-    assert sqlite3.connect(path).execute("SELECT value FROM meta").fetchone() == ("6",)
+    assert sqlite3.connect(path).execute("SELECT value FROM meta").fetchone() == (str(SCHEMA_VERSION),)

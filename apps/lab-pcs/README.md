@@ -112,7 +112,8 @@ The teacher's private Veyon key isn't sent by the server: import it on each teac
 
 ## Dashboard (ADR 0009)
 
-Teachers and admins sign in with their Windows account (Kerberos); there's no password form.
+Teachers and admins sign in with their Windows account (Kerberos). On other devices they can
+sign in with their password through Authelia, if it's set up (see "Password sign-in" below).
 Admins see and change everything. Teachers see the PCs of the rooms an admin gave them, the app
 catalog, and their rooms' activity for today. Every change is recorded (`mlab-pcs changes`).
 
@@ -135,6 +136,25 @@ To set it up:
    (`registry/README.md`); and set `MLAB_PCS_REGISTRY_URL` and `MLAB_PCS_REGISTRY_TOKEN` to its
    address and token. Everyone who can sign in may then reset a student's password; account
    admins manage the rest. Account admins without a lab PC role see only Accounts.
+
+### Password sign-in (ADR 0012)
+
+For teachers' and admins' own laptops and phones. The server never sees the password: Authelia
+checks it against AD and asks admins for a second factor, and the server takes roles from AD as
+before.
+
+1. Register the server as an OIDC client in Authelia: client ID `mlab-dashboard`, redirect URI
+   `<dashboard address>/api/manage/oidc/callback`, scopes `openid profile groups`, PKCE `S256`,
+   `client_secret_basic`, and a policy that asks the admin groups for `two_factor`. The trial's
+   `spikes/samba-ad-trial/authelia/configuration.yml` is a working example.
+2. Set `MLAB_PCS_OIDC_ISSUER`, `MLAB_PCS_DASHBOARD_URL` and `MLAB_PCS_OIDC_CLIENT_SECRET` (and
+   `MLAB_PCS_OIDC_CA_FILE` if Authelia's certificate is from the internal CA). The sign-in screen
+   then shows "Şifreyle giriş".
+3. `MLAB_PCS_OIDC_MFA` says who must have used a second factor: `admins` (default), `everyone` or
+   `off`.
+
+Accounts that must still change their slip password can't sign in this way yet: they change it
+on a school PC first.
 
 ## Activity log (ADR 0008)
 

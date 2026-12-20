@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -153,6 +153,10 @@ CREATE TABLE web_session (                    -- rebuilt for account admins (ADR
     expires_at TEXT NOT NULL
 );
 """,
+    6: """
+-- 1: signed in with a password through Authelia (ADR 0012), so signing out ends its session too
+ALTER TABLE web_session ADD COLUMN password INTEGER NOT NULL DEFAULT 0;
+""",
 }
 
 
@@ -252,6 +256,7 @@ class WebSession:
     role: str | None                         # admin, teacher, or None: no lab PC role
     expires_at: str
     accounts: bool = False                   # an account admin (ADR 0010)
+    password: bool = False                   # signed in with a password through Authelia (ADR 0012)
 
 
 @dataclass(frozen=True)
@@ -528,16 +533,17 @@ class Database:
         return [row[0] for row in rows]
 
     def add_web_session(self, id_hash: str, account: str, name: str, role: str | None, now: datetime,
-                        expires: datetime, accounts: bool = False) -> None:
+                        expires: datetime, accounts: bool = False, password: bool = False) -> None:
         with self.connect() as conn:
-            conn.execute("INSERT INTO web_session (id_hash, account, name, role, accounts, created_at, expires_at) "
-                         "VALUES (?, ?, ?, ?, ?, ?, ?)", (id_hash, account, name, role, int(accounts), iso(now), iso(expires)))
+            conn.execute("INSERT INTO web_session (id_hash, account, name, role, accounts, password, created_at, "
+                         "expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                         (id_hash, account, name, role, int(accounts), int(password), iso(now), iso(expires)))
 
     def web_session(self, id_hash: str, now: datetime) -> WebSession | None:
         with self.connect() as conn:
-            row = conn.execute("SELECT account, name, role, expires_at, accounts FROM web_session "
+            row = conn.execute("SELECT account, name, role, expires_at, accounts, password FROM web_session "
                                "WHERE id_hash = ? AND expires_at > ?", (id_hash, iso(now))).fetchone()
-        return WebSession(row[0], row[1], row[2], row[3], bool(row[4])) if row else None
+        return WebSession(row[0], row[1], row[2], row[3], bool(row[4]), bool(row[5])) if row else None
 
     def end_web_session(self, id_hash: str) -> None:
         with self.connect() as conn:

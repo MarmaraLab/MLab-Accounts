@@ -415,6 +415,42 @@ After `gpupdate /target:computer /force`, the laptop had `AuthServerAllowlist` f
 Chrome, and Firefox's SPNEGO entry. The agent's browser DNS policies (ADR 0008) remove only their
 own values, so the two don't clash.
 
+### Round 9: password sign-in through Authelia (ADR 0012, 2026-12-20)
+
+Authelia now listens on the LAN as `https://auth.ad.mlab.test:9091`, with a certificate from the
+trial CA (`setup.sh` makes it), and has a second OIDC client, `mlab-dashboard`, for the PC server.
+Other changes to `authelia/configuration.yml`:
+- LDAPS is verified against the trial CA, mounted at `/certs`; `skip_verify` is gone.
+- Groups are looked up with nesting, so a policy can name "MLab PC Admins" and
+  "MLab Account Admins" and ask them for `two_factor`.
+- "Remember me" is off, and 5 wrong passwords within 2 minutes block a user for 10 minutes.
+
+The DC needs a DNS record for the new name:
+
+```sh
+samba-tool dns add 127.0.0.1 ad.mlab.test auth A "$DC_IP" -U Administrator
+```
+
+The PC server's `.env` names Authelia (`MLAB_PCS_OIDC_*`, see `apps/lab-pcs/server/.env.example`),
+with `DASHBOARD_OIDC_SECRET` from this `.env` as its client secret.
+
+Results, in headless Chrome without a Kerberos ticket:
+- A teacher signed in with a password; signing out also ended Authelia's session.
+- An admin was asked for a second factor. Registering an authenticator first needed a one-time
+  code "by email". Staff have no email in AD, so it went to `/data/notification.txt` in the
+  container. Then a QR code, then a code from the app; the admin was back in the dashboard.
+- A student was refused, and Authelia's session ended with it, so the next try could name
+  another account.
+- Authelia's pages came up in Turkish from the browser's language.
+- After several quick tries, Authelia stopped issuing one-time codes for about 8 minutes
+  (`Rate Limit Exceeded`). `docker restart` clears it.
+
+A second factor can be removed so the user enrols again:
+
+```sh
+docker compose exec authelia authelia storage user totp delete <user> --config /config/configuration.yml
+```
+
 ## Per-student quotas (tested 2026-12-11)
 
 Home folders sit on their own XFS filesystem mounted with `prjquota`. `quotas.sh` makes each
@@ -455,7 +491,7 @@ Pitfalls the registry must handle:
 ## Notes for the design
 
 - First login must happen where a password change is possible: the Windows logon screen, or a
-  change page we provide. Authelia can't log in an account that is still flagged
+  change page we provide (still to build, ADR 0012). Authelia can't log in an account that is still flagged
   "must change", and password reset is disabled because students have no email.
 - In production the registry should use a delegated service account limited to the student OUs,
   not Administrator.

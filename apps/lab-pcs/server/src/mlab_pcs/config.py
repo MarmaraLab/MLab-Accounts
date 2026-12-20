@@ -164,6 +164,13 @@ class Settings:
     # The registry's web service, which the Accounts section is passed on to (ADR 0010).
     registry_url: str = ""
     registry_token: str = ""
+    # Password sign-in through Authelia's OIDC, for devices without a Windows sign-in (ADR 0012).
+    dashboard_url: str = ""
+    oidc_issuer: str = ""
+    oidc_client_id: str = "mlab-dashboard"
+    oidc_client_secret: str = ""
+    oidc_ca_file: str = ""
+    oidc_mfa: str = "admins"
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -223,6 +230,12 @@ class Settings:
             dashboard_dir=e("MLAB_PCS_DASHBOARD", "").strip(),
             registry_url=e("MLAB_PCS_REGISTRY_URL", "").strip().rstrip("/"),
             registry_token=e("MLAB_PCS_REGISTRY_TOKEN", ""),
+            dashboard_url=e("MLAB_PCS_DASHBOARD_URL", "").strip().rstrip("/"),
+            oidc_issuer=e("MLAB_PCS_OIDC_ISSUER", "").strip().rstrip("/"),
+            oidc_client_id=e("MLAB_PCS_OIDC_CLIENT_ID", "mlab-dashboard").strip() or "mlab-dashboard",
+            oidc_client_secret=e("MLAB_PCS_OIDC_CLIENT_SECRET", ""),
+            oidc_ca_file=e("MLAB_PCS_OIDC_CA_FILE", "").strip(),
+            oidc_mfa=e("MLAB_PCS_OIDC_MFA", "admins").strip().lower() or "admins",
         )
 
     def activity_on(self, stored: tuple[str, ...]) -> tuple[str, ...]:
@@ -241,6 +254,16 @@ class Settings:
     def dashboard_on(self) -> bool:
         """Whether anyone can sign in to the dashboard: some group is named."""
         return bool(self.admin_groups or self.teacher_groups or self.account_admin_groups)
+
+    @property
+    def password_on(self) -> bool:
+        """Whether devices without a Windows sign-in can sign in with a password (ADR 0012)."""
+        return bool(self.oidc_issuer)
+
+    def needs_second_factor(self, admin: bool) -> bool:
+        """Whether a password sign-in must have used a second factor: `admin` is a PC admin or an
+        account admin."""
+        return self.oidc_mfa == "everyone" or (self.oidc_mfa == "admins" and admin)
 
     @property
     def accounts_on(self) -> bool:
@@ -346,6 +369,23 @@ class Settings:
                 errors.append("MLAB_PCS_SERVICE_ACCOUNT must be the server's AD account name")
             if self.ldap_ca_file and not Path(self.ldap_ca_file).is_file():
                 errors.append(f"MLAB_PCS_LDAP_CA_FILE: no such file: {self.ldap_ca_file}")
+        if self.oidc_issuer:
+            if not re.fullmatch(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?", self.oidc_issuer):
+                errors.append("MLAB_PCS_OIDC_ISSUER must be Authelia's https:// address")
+            if not re.fullmatch(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?", self.dashboard_url):
+                errors.append("MLAB_PCS_DASHBOARD_URL must be the https:// address people open the dashboard at, "
+                              "such as https://pcs.ad.example.org:8443 (password sign-in returns there)")
+            if not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", self.oidc_client_id):
+                errors.append("MLAB_PCS_OIDC_CLIENT_ID must be the client's ID in Authelia")
+            if len(self.oidc_client_secret) < 32:
+                errors.append("MLAB_PCS_OIDC_CLIENT_SECRET must be at least 32 characters, the secret whose "
+                              "hash is in Authelia's client settings")
+            if self.oidc_ca_file and not Path(self.oidc_ca_file).is_file():
+                errors.append(f"MLAB_PCS_OIDC_CA_FILE: no such file: {self.oidc_ca_file}")
+            if self.oidc_mfa not in ("admins", "everyone", "off"):
+                errors.append("MLAB_PCS_OIDC_MFA must be admins, everyone or off")
+            if not self.dashboard_on:
+                errors.append("MLAB_PCS_OIDC_ISSUER needs the dashboard's groups (MLAB_PCS_ADMINS, ...)")
         if self.dashboard_dir and not (Path(self.dashboard_dir) / "index.html").is_file():
             errors.append(f"MLAB_PCS_DASHBOARD has no index.html (build it: cd apps/dashboard && "
                           f"npm ci && npm run build): {self.dashboard_dir}")

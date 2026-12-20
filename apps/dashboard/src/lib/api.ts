@@ -254,6 +254,8 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The server offers password sign-in through Authelia (ADR 0012), on a failed sign-in. */
+    readonly password = false,
   ) {
     super(message)
   }
@@ -267,8 +269,25 @@ export async function signIn(): Promise<Me> {
   return parse<Me>(res)
 }
 
+/**
+ * Signs out. After a password sign-in the server names Authelia's sign-out page, which ends that
+ * session too and comes back here; the browser goes there, and this never returns.
+ */
 export async function signOut(): Promise<void> {
-  await fetch(`${BASE}/logout`, { method: "POST", credentials: "same-origin" })
+  const res = await fetch(`${BASE}/logout`, { method: "POST", credentials: "same-origin" })
+  const body = await res.json().catch(() => ({}))
+  if (typeof body.signout === "string") {
+    window.location.assign(body.signout)
+    await new Promise(() => {})
+  }
+}
+
+/** Goes to Authelia to sign in with a username and password, then back to this page (ADR 0012). */
+export function passwordSignIn(): void {
+  const next = window.location.pathname
+  // A server route, not a page of this app: the browser must really load it to go on to Authelia.
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+  window.location.assign(`${BASE}/oidc/start?${new URLSearchParams({ next })}`)
 }
 
 /**
@@ -314,7 +333,7 @@ async function parse<T>(res: Response): Promise<T> {
   if (!res.ok) {
     // A file that can't be read comes back with each problem listed.
     const details = Array.isArray(body.errors) ? `: ${body.errors.slice(0, 5).join("; ")}` : ""
-    throw new ApiError(res.status, (body.error ?? `${res.status} ${res.statusText}`) + details)
+    throw new ApiError(res.status, (body.error ?? `${res.status} ${res.statusText}`) + details, body.password === true)
   }
   return body as T
 }

@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0004 are accepted; 0005–0011 are proposed. The first code, the school registry (`registry/`), is in progress.
+ADRs 0001–0004 are accepted; 0005–0012 are proposed. The first code, the school registry (`registry/`), is in progress.
 
 1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
@@ -61,9 +61,15 @@ ADRs 0001–0004 are accepted; 0005–0011 are proposed. The first code, the sch
    only and holds the AD-write credentials. Tested on the trial (2026-12-19). Account admins can
    tick many students to reset, move, disable or re-enable them together.
 11. **Server setup**: ADR 0011 (proposed, not built yet). Docker Compose with host networking
-   (DC, registry, PC server), one idempotent `deploy/bootstrap.sh` with one `.env`, an nftables
-   firewall that allows the school subnets (`MLAB_LAN_SUBNETS`), an internal CA pushed to PCs by
-   GPO, and nightly restic backups. It settles ADR 0003's open items.
+   (DC, registry, PC server, Authelia), one idempotent `deploy/bootstrap.sh` with one `.env`, an
+   nftables firewall that allows the school subnets (`MLAB_LAN_SUBNETS`, plus `MLAB_WEB_SUBNETS`
+   for the web ports only), an internal CA pushed to PCs by GPO, and nightly restic backups. It
+   settles ADR 0003's open items.
+12. **Password sign-in**: ADR 0012 (proposed). Teachers and admins can open the dashboard from
+   their own devices on the school network: Authelia checks the password (and a second factor for
+   admins), and the PC server, an OIDC client, still reads roles from AD. School PCs keep the
+   Windows sign-in. Tested on the trial (2026-12-20). Not built yet: a page to change a slip
+   password.
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 
