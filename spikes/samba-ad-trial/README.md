@@ -483,6 +483,26 @@ Things learned on the way:
 Measurements are in ADR 0013. The laptop shows the school's real logo on its lock screen, so
 screenshots from this round stay out of the repository.
 
+### Round 11: a Veyon key pair per room (ADR 0006, agent 0.9.0, 2026-12-20)
+
+The PC server made a key pair for `lab-1` at start, and a second one for a throwaway room. Agent
+0.9.0 on the laptop (a lab PC in `lab-1`) imported `room-lab-1/public` next to the trial's
+`teacher/public`. Signing in through the WebAPI:
+- with lab-1's private key: a picture came back;
+- with the other room's key, under its own name or under `room-lab-1`: `401`, "Authentication
+  failed".
+
+With `MLAB_PCS_VEYON_KEY_GROUP=MLab Teachers` and the laptop made a teacher PC for a minute:
+- the agent imported `room-lab-1/private` and dropped `room-lab-1/public`;
+- `C:\ProgramData\Veyon\keys\private\room-lab-1\key` was readable by Administrators (full
+  control) and MLab Teachers (read) only. Veyon also made MLab Teachers the file's owner, so a teacher
+  could loosen its permissions; they can read the key anyway.
+- Back as a lab PC, the private key folder was gone and the public key back.
+
+Master picks the first private key the signed-in user can read (Veyon's source, `VeyonCore.cpp`),
+or the one named by `VEYON_AUTH_KEY_NAME`. Master isn't installed on the laptop, so that part wasn't
+run.
+
 ## Per-student quotas (tested 2026-12-11)
 
 Home folders sit on their own XFS filesystem mounted with `prjquota`. `quotas.sh` makes each

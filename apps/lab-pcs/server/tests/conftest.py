@@ -5,12 +5,19 @@ from pathlib import Path
 
 import pytest
 
+from mlab_pcs import veyonkeys
 from mlab_pcs.auth import AuthResult
 from mlab_pcs.config import Settings, Wifi
 from mlab_pcs.db import Database
 
 REALM = "AD.MLAB.TEST"
 T0 = datetime(2025, 12, 6, 5, 46, 40, tzinfo=timezone.utc)  # unix 1765000000
+
+
+@pytest.fixture(autouse=True)
+def small_veyon_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rooms' Veyon keys are 4096-bit RSA; tests make small ones, which are quicker."""
+    monkeypatch.setattr(veyonkeys, "KEY_BITS", 1024)
 
 
 @pytest.fixture

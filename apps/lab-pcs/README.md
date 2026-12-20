@@ -107,8 +107,12 @@ disabled features are, in order: screenshots, Wake-on-LAN (the PCs are on Wi-Fi)
 user identification, and "install updates and shut down". Master opens on the teacher's own room
 and hides the teacher's PC.
 
-The teacher's private Veyon key isn't sent by the server: import it on each teacher PC by hand
-(`veyon-cli authkeys import <name>/private <file>`).
+Each room has a Veyon key pair of its own, made by the server. The room's lab PCs trust its public
+half, and its teacher PC gets the private half (agent 0.9.0), so a teacher PC controls its own room
+only. Set `MLAB_PCS_VEYON_KEY_GROUP` to the AD group that may use it (such as MLab Teachers): on the
+teacher PC, only that group can read the key. `mlab-pcs rooms veyon-key lab-1` replaces a room's
+pair, for example after a teacher PC is lost; every PC of the room has the new one at its next
+check-in.
 
 ## Dashboard (ADR 0009)
 

@@ -18,6 +18,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from mlab_pcs import veyonkeys
 from mlab_pcs.config import Settings
 from mlab_pcs.db import App, Pc, Room
 
@@ -59,7 +60,7 @@ def build(s: Settings, room: Room | None, apps: list[App] | None = None, role: s
     cfg["wipe"] = {"enabled": s.wipe_enabled and not teacher, "keep": list(s.wipe_keep),
                    "shared": s.wipe_shared and not teacher, "keepPaths": list(s.wipe_keep_paths)}
     if s.veyon_config:
-        cfg["veyon"] = _veyon(s, teacher)
+        cfg["veyon"] = _veyon(s, room, teacher)
     if activity_parts and not teacher:
         activity: dict[str, Any] = {part: part in activity_parts for part in ("sessions", "apps", "web")}
         if activity["web"]:
@@ -91,6 +92,8 @@ def redacted(cfg: dict[str, Any]) -> dict[str, Any]:
         out["wifi"]["key"] = "***"
     if "veyon" in out:
         out["veyon"]["config"] = f"<{len(cfg['veyon']['config'])} characters>"
+        if "privateKeys" in out["veyon"]:
+            out["veyon"]["privateKeys"] = {name: "***" for name in out["veyon"]["privateKeys"]}
     if "veyonRooms" in out:
         out["veyonRooms"]["objects"] = f"<{len(cfg['veyonRooms']['objects'])} rooms and PCs>"
     return out
@@ -124,13 +127,22 @@ def _veyon_uid(kind: str, name: str) -> str:
     return "{" + str(uuid.uuid5(_VEYON_NAMESPACE, f"{kind}:{name}")) + "}"
 
 
-def _veyon(s: Settings, teacher: bool = False) -> dict[str, Any]:
+def _veyon(s: Settings, room: Room | None = None, teacher: bool = False) -> dict[str, Any]:
     keys: dict[str, str] = {}
     if s.veyon_keys_dir:
         for path in sorted(Path(s.veyon_keys_dir).glob("*.pem")):
-            if not _KEY_NAME.match(path.stem):
-                raise ValueError(f"Veyon key file name must be letters, digits, - or _: {path.name}")
+            if not _KEY_NAME.match(path.stem) or path.stem.startswith(veyonkeys.PREFIX):
+                raise ValueError(f"Veyon key file name must be letters, digits, - or _, not starting with "
+                                 f"{veyonkeys.PREFIX}: {path.name}")
             keys[path.stem] = path.read_text(encoding="utf-8")
+    # The room's own key pair: its lab PCs trust the public half, its teacher PC gets the private
+    # half, readable on that PC by one group only (and the teacher PC doesn't trust its own key).
+    private: dict[str, str] = {}
+    if room is not None and room.veyon_key:
+        if not teacher:
+            keys[veyonkeys.key_name(room.name)] = veyonkeys.public_key(room.veyon_key)
+        elif s.veyon_key_group:
+            private[veyonkeys.key_name(room.name)] = room.veyon_key
     config = Path(s.veyon_config).read_text(encoding="utf-8")
     if teacher and s.veyon_master_config:
         # Section by section: Master's settings win where both set the same key.
@@ -141,7 +153,10 @@ def _veyon(s: Settings, teacher: bool = False) -> dict[str, Any]:
             else:
                 merged[section] = values
         config = json.dumps(merged, ensure_ascii=False, indent=4)
-    veyon = {"config": config, "publicKeys": keys}
+    veyon: dict[str, Any] = {"config": config, "publicKeys": keys}
+    if private:
+        veyon["privateKeys"] = private
+        veyon["keyGroup"] = s.veyon_key_group
     veyon["version"] = _fingerprint(veyon)[:16]
     return veyon
 

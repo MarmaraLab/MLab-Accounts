@@ -42,7 +42,18 @@ users.
   LDAP integration. One list on our server means no OUs to keep in step with the rooms, and no
   directory credentials on teacher PCs.
 - **Access:**
-  - Authentication by key file. The private key is readable only by the teachers' AD group.
+  - Authentication by key file, with **one key pair per room** (agent 0.9.0). The server makes
+    each room's pair and keeps it in its database. The room's lab PCs trust the public half
+    (`room-<room>`), and the room's teacher PC gets the private half, readable on that PC by one AD
+    group only (`MLAB_PCS_VEYON_KEY_GROUP`, such as MLab Teachers). Master uses the one private key
+    it can read.
+  - A leaked key opens one room. `mlab-pcs rooms veyon-key <room>` replaces the pair, and every PC
+    of the room has the new one at its next check-in.
+  - Keys in `MLAB_PCS_VEYON_KEYS_DIR` are trusted by every PC: the server's own key for screens in
+    the dashboard (ADR 0013).
+  - Tested on the trial (2026-12-20): lab-1's key opened the laptop, another room's key was refused
+    (under its own name and under lab-1's), and as a teacher PC the laptop got lab-1's private key,
+    readable by MLab Teachers and Administrators, which it lost again as a lab PC.
   - Access-control rules allow teachers only, and only for PCs in the room they're in.
 - **Configuration:** Veyon's settings are kept on our server, and our agent applies them with
   `veyon-cli config import`. No PC is configured by hand.
@@ -276,7 +287,7 @@ Tested with agent 0.6.0 on the trial laptop:
   listed a PC newly assigned to its room within 30 s, without a restart.
 
 Not covered yet:
-- How the teacher's private key reaches teacher PCs. For now it's imported by hand.
+- How the teacher's private key reaches teacher PCs: settled with room keys (above), agent 0.9.0.
 - The Turkish wording. Veyon's own translation is used until ours is agreed.
 - Access rules by room run on the lab PC, which would then need the room list too.
 - Matching teachers rather than PCs to rooms needs staff accounts (ADR 0001).
@@ -310,5 +321,5 @@ it finds it's on Education. The trial is in `spikes/samba-ad-trial/README.md`, r
   serves signed NTP (ADR 0005).
 - A wrong Wi-Fi lock can cut a PC off the network. On the trial laptop, the first test must allow
   the network it's actually on.
-- Still open: Veyon's Turkish UI, how the teacher key reaches teacher PCs, and how teachers are
-  matched to rooms (needs staff accounts, ADR 0001).
+- Still open: Veyon's Turkish UI, and how teachers are matched to rooms (needs staff accounts,
+  ADR 0001).

@@ -18,6 +18,7 @@ public static partial class ConfigRules
         if (c.Wallpaper is { } wallpaper && !Sha256Hex().IsMatch(wallpaper.Sha256))
             errors.Add("wallpaper.sha256 must be 64 lowercase hex digits");
         ValidateApps(c.Apps, errors);
+        if (c.Veyon is { } veyon) ValidateVeyon(veyon, errors);
         if (c.VeyonRooms is { } rooms) ValidateRooms(rooms, errors);
         if (c.Language is { } language && !LanguageTag().IsMatch(language))
             errors.Add("language must be a language tag such as tr-TR");
@@ -45,6 +46,26 @@ public static partial class ConfigRules
     /// <summary>Also keeps the tag safe to put in the script that applies it.</summary>
     [GeneratedRegex("^[a-z]{2,3}-[A-Z]{2}$")]
     public static partial Regex LanguageTag();
+
+    static void ValidateVeyon(VeyonConfig v, List<string> errors)
+    {
+        // The names and the group go on veyon-cli command lines.
+        if (v.PublicKeys.Keys.Concat(v.PrivateKeys.Keys).Any(name => !VeyonKeyName().IsMatch(name)))
+            errors.Add("veyon key names must be 1-64 letters, digits, - or _");
+        if (v.PublicKeys.Values.Any(pem => !pem.StartsWith("-----BEGIN PUBLIC KEY-----", StringComparison.Ordinal)))
+            errors.Add("veyon.publicKeys must be PEM public keys");
+        if (v.PrivateKeys.Values.Any(pem => !pem.StartsWith("-----BEGIN PRIVATE KEY-----", StringComparison.Ordinal)))
+            errors.Add("veyon.privateKeys must be PEM private keys");
+        if (v.PrivateKeys.Count > 0 && (v.KeyGroup is null || !GroupName().IsMatch(v.KeyGroup)))
+            errors.Add("veyon.keyGroup must name the group that may read the private keys");
+    }
+
+    [GeneratedRegex("^[A-Za-z0-9_-]{1,64}$")]
+    public static partial Regex VeyonKeyName();
+
+    /// <summary>A Windows group, optionally DOMAIN\group, with nothing that could leave its quotes.</summary>
+    [GeneratedRegex(@"^[^""\x00-\x1f/\[\]:;|=,+*?<>]{1,256}(?<!\\)$")]
+    public static partial Regex GroupName();
 
     static void ValidateRooms(VeyonRoomsConfig rooms, List<string> errors)
     {

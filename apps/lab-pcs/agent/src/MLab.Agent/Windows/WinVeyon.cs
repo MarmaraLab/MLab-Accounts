@@ -1,13 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Text.RegularExpressions;
 using MLab.Agent.Core;
 
 namespace MLab.Agent.Windows;
 
 /// <summary>Applies Veyon's config, teacher public keys and (on a teacher PC) Master's room list
 /// with veyon-cli (ADR 0006).</summary>
-internal sealed partial class WinVeyon(string workDir) : IVeyon
+internal sealed class WinVeyon(string workDir) : IVeyon
 {
     static string Cli => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Veyon", "veyon-cli.exe");
 
@@ -15,8 +14,10 @@ internal sealed partial class WinVeyon(string workDir) : IVeyon
 
     public void Apply(VeyonConfig config)
     {
-        foreach (var name in config.PublicKeys.Keys)
-            if (!KeyName().IsMatch(name)) throw new ArgumentException($"bad Veyon key name: {name}");
+        foreach (var name in config.PublicKeys.Keys.Concat(config.PrivateKeys.Keys))
+            if (!ConfigRules.VeyonKeyName().IsMatch(name)) throw new ArgumentException($"bad Veyon key name: {name}");
+        if (config.PrivateKeys.Count > 0 && (config.KeyGroup is null || !ConfigRules.GroupName().IsMatch(config.KeyGroup)))
+            throw new ArgumentException("bad Veyon key group");
         var configFile = Path.Combine(workDir, "veyon-config.json");
         try
         {
@@ -29,19 +30,17 @@ internal sealed partial class WinVeyon(string workDir) : IVeyon
             Run($"config import \"{configFile}\"");
             // The server's keys are the whole set: a key it no longer sends (a teacher who left) goes,
             // and veyon-cli won't import over a key that already exists.
-            foreach (var name in PublicKeys()) Run($"authkeys delete {name}/public");
-            foreach (var (name, pem) in config.PublicKeys)
+            foreach (var name in Keys("public")) Run($"authkeys delete {name}/public");
+            foreach (var (name, pem) in config.PublicKeys) Import(name, "public", pem);
+            // A teacher PC's room key (ADR 0006). A PC that stops being one loses it. workDir is
+            // readable by SYSTEM and Administrators only, so the key file passes through it safely;
+            // Veyon's import makes its own copy readable by the same, and the access group adds the
+            // teachers.
+            foreach (var name in Keys("private")) Run($"authkeys delete {name}/private");
+            foreach (var (name, pem) in config.PrivateKeys)
             {
-                var keyFile = Path.Combine(workDir, $"veyon-{name}.pem");
-                File.WriteAllText(keyFile, pem);
-                try
-                {
-                    Run($"authkeys import {name}/public \"{keyFile}\"");
-                }
-                finally
-                {
-                    File.Delete(keyFile);
-                }
+                Import(name, "private", pem);
+                Run($"authkeys setaccessgroup {name}/private \"{config.KeyGroup}\"");
             }
             Run("service restart");
         }
@@ -68,11 +67,25 @@ internal sealed partial class WinVeyon(string workDir) : IVeyon
         }
     }
 
-    /// <summary>The names of the public keys installed, from <c>authkeys list</c> ("name/public" lines).</summary>
-    static List<string> PublicKeys() =>
+    void Import(string name, string type, string pem)
+    {
+        var keyFile = Path.Combine(workDir, $"veyon-{name}-{type}.pem");
+        File.WriteAllText(keyFile, pem);
+        try
+        {
+            Run($"authkeys import {name}/{type} \"{keyFile}\"");
+        }
+        finally
+        {
+            File.Delete(keyFile);
+        }
+    }
+
+    /// <summary>The names of the keys of one type installed, from <c>authkeys list</c> ("name/type" lines).</summary>
+    static List<string> Keys(string type) =>
         Run("authkeys list").Split('\n').Select(line => line.Trim())
-            .Where(line => line.EndsWith("/public", StringComparison.Ordinal))
-            .Select(line => line[..^"/public".Length]).Where(name => KeyName().IsMatch(name)).ToList();
+            .Where(line => line.EndsWith("/" + type, StringComparison.Ordinal))
+            .Select(line => line[..^(type.Length + 1)]).Where(name => ConfigRules.VeyonKeyName().IsMatch(name)).ToList();
 
     static string Run(string arguments)
     {
@@ -80,7 +93,4 @@ internal sealed partial class WinVeyon(string workDir) : IVeyon
         if (code != 0) throw new InvalidOperationException($"veyon-cli {arguments} failed ({code}): {output.Trim()}");
         return output;
     }
-
-    [GeneratedRegex("^[A-Za-z0-9_-]{1,32}$")]
-    private static partial Regex KeyName();
 }

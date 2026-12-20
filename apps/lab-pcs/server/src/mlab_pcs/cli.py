@@ -11,7 +11,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from mlab_pcs import agentconfig, catalog, codes, winget
+from mlab_pcs import agentconfig, catalog, codes, veyonkeys, winget
 from mlab_pcs.config import (ACTIVITY_KINDS, ROLE_NAMES, ConfigError, Settings, activity_kinds, activity_text,
                              load_env_file, valid_room)
 from mlab_pcs.db import Database, Pc, utc_now
@@ -26,8 +26,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("serve", help="run the HTTPS server agents check in with")
 
-    rooms = sub.add_parser("rooms", help="list, add, rotate or remove rooms")
-    rooms.add_argument("action", nargs="?", choices=["list", "add", "rotate", "remove"], default="list")
+    rooms = sub.add_parser("rooms", help="list, add, rotate or remove rooms, or replace a room's Veyon key")
+    rooms.add_argument("action", nargs="?", choices=["list", "add", "rotate", "veyon-key", "remove"], default="list")
     rooms.add_argument("name", nargs="?")
 
     assign = sub.add_parser("assign", help="put PCs in a room (room 'none' takes them out)")
@@ -159,7 +159,7 @@ def cmd_rooms(args: argparse.Namespace, settings: Settings, db: Database) -> int
     if args.action == "add":
         if db.room(name):
             raise UserError(f"room {name} already exists")
-        db.add_room(name, codes.new_secret(), utc_now())
+        db.add_room(name, codes.new_secret(), utc_now(), veyonkeys.new_private_key())
         _changed(db, "room added", name)
         print(f"Room {name} created. Put PCs in it with `mlab-pcs assign {name} PC...` and give its")
         print(f"teachers the codes with `mlab-pcs enroll {name}`.")
@@ -169,6 +169,13 @@ def cmd_rooms(args: argparse.Namespace, settings: Settings, db: Database) -> int
         _changed(db, "room's offline secret replaced", name)
         print(f"Room {name} has a new secret. PCs pick it up at their next check-in; teachers must scan")
         print(f"the new QR code (`mlab-pcs enroll {name}`). Until a PC checks in it keeps the old one.")
+    elif args.action == "veyon-key":
+        if not db.room(name):
+            raise UserError(f"no room {name}")
+        db.set_room_veyon_key(name, veyonkeys.new_private_key())
+        _changed(db, "room's Veyon key replaced", name)
+        print(f"Room {name} has a new Veyon key pair. Its PCs trust only the new one from their next check-in,")
+        print("and its teacher PC gets the new private key then.")
     elif args.action == "remove":
         if not db.remove_room(name):
             raise UserError(f"no room {name}")

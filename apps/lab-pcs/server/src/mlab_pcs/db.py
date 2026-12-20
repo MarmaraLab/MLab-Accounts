@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -157,6 +157,10 @@ CREATE TABLE web_session (                    -- rebuilt for account admins (ADR
 -- 1: signed in with a password through Authelia (ADR 0012), so signing out ends its session too
 ALTER TABLE web_session ADD COLUMN password INTEGER NOT NULL DEFAULT 0;
 """,
+    7: """
+-- The room's Veyon private key, PEM (ADR 0006). The server makes one for each room
+ALTER TABLE room ADD COLUMN veyon_key TEXT;
+""",
 }
 
 
@@ -174,6 +178,7 @@ class Room:
     secret: str
     created_at: str
     rotated_at: str | None
+    veyon_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -321,9 +326,18 @@ class Database:
 
     # --- Rooms ---------------------------------------------------------------------------
 
-    def add_room(self, name: str, secret: str, now: datetime) -> None:
+    def add_room(self, name: str, secret: str, now: datetime, veyon_key: str | None = None) -> None:
         with self.connect() as conn:
-            conn.execute("INSERT INTO room (name, secret, created_at) VALUES (?, ?, ?)", (name, secret, iso(now)))
+            conn.execute("INSERT INTO room (name, secret, created_at, veyon_key) VALUES (?, ?, ?, ?)",
+                         (name, secret, iso(now), veyon_key))
+
+    def set_room_veyon_key(self, name: str, private_pem: str) -> bool:
+        with self.connect() as conn:
+            return conn.execute("UPDATE room SET veyon_key = ? WHERE name = ?", (private_pem, name)).rowcount == 1
+
+    def rooms_without_veyon_key(self) -> list[str]:
+        with self.connect() as conn:
+            return [r[0] for r in conn.execute("SELECT name FROM room WHERE veyon_key IS NULL ORDER BY name")]
 
     def rotate_room(self, name: str, secret: str, now: datetime) -> bool:
         with self.connect() as conn:
@@ -345,7 +359,7 @@ class Database:
             rows = conn.execute(
                 "SELECT room.*, (SELECT count(*) FROM pc WHERE pc.room = room.name) AS pcs "
                 "FROM room ORDER BY name").fetchall()
-        return [(Room(r["name"], r["secret"], r["created_at"], r["rotated_at"]), r["pcs"]) for r in rows]
+        return [(Room(r["name"], r["secret"], r["created_at"], r["rotated_at"], r["veyon_key"]), r["pcs"]) for r in rows]
 
     # --- PCs -----------------------------------------------------------------------------
 

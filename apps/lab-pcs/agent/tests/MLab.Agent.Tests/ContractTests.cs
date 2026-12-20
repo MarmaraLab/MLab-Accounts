@@ -15,6 +15,21 @@ public class ContractTests
         {"commands": [{"id": "c1", "kind": "maintenance", "until": "2026-12-13T15:00:00Z"}], "config": {"checkInSeconds": 30, "offline": {"account": "ogrenci", "prefix": "Lab", "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "stepSeconds": 600, "digits": 6, "enterAfterSeconds": 120, "leaveAfterSeconds": 30, "room": "lab-1"}, "wifi": {"ssid": "Okul", "security": "wpa2-psk", "hidden": false, "allowed": ["Okul", "Okul-5G"], "lock": true, "key": "synthetic-pass-123"}, "wipe": {"enabled": true, "keep": ["MLAB\\yonetici"], "shared": true, "keepPaths": ["C:\\ProgramData\\Vendor"]}, "wallpaper": {"sha256": "6c8e3f1b2a4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7"}, "apps": [{"id": "Example.Zipper", "name": "Zipper", "version": "2.1", "sha256": "1b3694f6f1449fb5ee98cbdae5b3dcce4a86e7f4929e8543dc28b89b55b89187", "type": "msi", "args": "ALLUSERS=1", "detect": "{11111111-2222-3333-4444-555555555555}"}, {"id": "Example.Editor", "name": "Editor", "version": "8.9", "sha256": "2b3694f6f1449fb5ee98cbdae5b3dcce4a86e7f4929e8543dc28b89b55b89187", "type": "exe", "args": "/S"}], "veyonRooms": {"version": "9f1c0a2b3c4d5e6f", "objects": [{"Type": 2, "Uid": "{11111111-2222-3333-4444-555555555555}", "Name": "lab-1"}, {"Type": 3, "Uid": "{11111111-2222-3333-4444-666666666666}", "Name": "LAB1-PC01", "HostAddress": "10.0.0.11", "ParentUid": "{11111111-2222-3333-4444-555555555555}"}]}, "activity": {"sessions": true, "apps": false, "web": true, "ignoreSites": ["ad.mlab.test", "msftconnecttest.com"]}, "language": "tr-TR", "version": "1c8288cdc0a27a2c"}}
         """;
 
+    /// <summary>A teacher PC's Veyon part, as agentconfig.build makes it (keys shortened).</summary>
+    const string TeacherVeyon = """
+        {"config": "{}", "publicKeys": {"server": "-----BEGIN PUBLIC KEY-----\nsynthetic\n-----END PUBLIC KEY-----\n"}, "privateKeys": {"room-lab-1": "-----BEGIN PRIVATE KEY-----\nsynthetic\n-----END PRIVATE KEY-----\n"}, "keyGroup": "MLab Teachers", "version": "0a1b2c3d4e5f6071"}
+        """;
+
+    [Fact]
+    public void Parses_a_teacher_pcs_room_key()
+    {
+        var v = JsonSerializer.Deserialize<VeyonConfig>(TeacherVeyon, Json.Options)!;
+        Assert.Equal(["server"], v.PublicKeys.Keys);
+        Assert.StartsWith("-----BEGIN PRIVATE KEY-----", v.PrivateKeys["room-lab-1"]);
+        Assert.Equal("MLab Teachers", v.KeyGroup);
+        Assert.Empty(ConfigRules.Validate(new AgentConfig { Veyon = v }));
+    }
+
     [Fact]
     public void Parses_the_servers_response()
     {

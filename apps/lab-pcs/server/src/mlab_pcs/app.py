@@ -29,7 +29,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from mlab_pcs import agentconfig, catalog, manage
+from mlab_pcs import agentconfig, catalog, manage, veyonkeys
 from mlab_pcs.auth import Authenticator, computer_name
 from mlab_pcs.config import Settings, activity_kinds
 from mlab_pcs.oidc import Oidc
@@ -150,6 +150,13 @@ class SecurityHeaders:
         await self.app(scope, receive, send_with_headers)
 
 
+def ensure_room_keys(db: Database) -> None:
+    """Rooms from before room keys (schema 8) get theirs; new rooms get one when they're added."""
+    for name in db.rooms_without_veyon_key():
+        db.set_room_veyon_key(name, veyonkeys.new_private_key())
+        log.info("Made a Veyon key pair for room %s", name)
+
+
 def create_app(settings: Settings, db: Database, authenticator: Authenticator,
                now: Callable[[], datetime] = utc_now, directory: Directory | None = None,
                registry_transport: Any = None, oidc: Oidc | None = None,
@@ -240,6 +247,8 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
         oidc = Oidc(settings)
     if screens is None and settings.screens_on:
         screens = Screens(settings)
+    if settings.veyon_config:
+        ensure_room_keys(db)
     dashboard_routes, jobs = manage.routes(settings, db, authenticator, directory, now, registry_transport, oidc,
                                            screens)
     routes = [Route("/api/agent/checkin", checkin, methods=["POST"]),

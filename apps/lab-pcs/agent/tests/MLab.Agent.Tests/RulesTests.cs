@@ -236,6 +236,42 @@ public class PasswordsTests
     }
 }
 
+public class VeyonKeyRulesTests
+{
+    const string Public = "-----BEGIN PUBLIC KEY-----\nsynthetic\n-----END PUBLIC KEY-----\n";
+    const string Private = "-----BEGIN PRIVATE KEY-----\nsynthetic\n-----END PRIVATE KEY-----\n";
+
+    static IReadOnlyList<string> Check(VeyonConfig v) => ConfigRules.Validate(new AgentConfig { Veyon = v });
+
+    static VeyonConfig Teacher(string? group = "MLab Teachers") => new()
+    {
+        Version = "v1", Config = "{}", PublicKeys = new Dictionary<string, string> { ["server"] = Public },
+        PrivateKeys = new Dictionary<string, string> { ["room-lab-1"] = Private }, KeyGroup = group,
+    };
+
+    [Fact]
+    public void A_teacher_pcs_room_key_is_accepted()
+    {
+        Assert.Empty(Check(Teacher()));
+        Assert.Empty(Check(Teacher(@"MLAB\Fen Öğretmenleri")));
+    }
+
+    [Fact]
+    public void Bad_keys_and_groups_are_refused()
+    {
+        const string group = "veyon.keyGroup must name the group that may read the private keys";
+        Assert.Contains(group, Check(Teacher(null)));
+        Assert.Contains(group, Check(Teacher("Teachers\" evil")));
+        Assert.Contains(group, Check(Teacher(@"MLAB\")));  // would escape its closing quote
+        Assert.Contains("veyon key names must be 1-64 letters, digits, - or _",
+            Check(Teacher() with { PrivateKeys = new Dictionary<string, string> { ["room lab"] = Private } }));
+        Assert.Contains("veyon.privateKeys must be PEM private keys",
+            Check(Teacher() with { PrivateKeys = new Dictionary<string, string> { ["room-lab-1"] = Public } }));
+        Assert.Contains("veyon.publicKeys must be PEM public keys",
+            Check(Teacher() with { PublicKeys = new Dictionary<string, string> { ["server"] = Private } }));
+    }
+}
+
 public class RoomRulesTests
 {
     static readonly VeyonNetworkObject Room = new() { Type = 2, Uid = "{11111111-2222-3333-4444-555555555555}", Name = "lab-1" };

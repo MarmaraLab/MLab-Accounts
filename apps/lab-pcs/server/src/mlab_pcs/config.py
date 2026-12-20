@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from mlab_pcs import veyonkeys
 
 MAX_WALLPAPER = 20 * 1024 * 1024
 
@@ -73,6 +74,11 @@ def valid_ssid(ssid: str) -> bool:
     """1-32 bytes, and nothing that could break out of a quoted netsh argument."""
     return (bool(ssid) and len(ssid.encode("utf-8")) <= 32
             and not any(c == '"' or unicodedata.category(c) == "Cc" for c in ssid))
+
+
+# A Windows group name, optionally DOMAIN\group: no characters Windows refuses in one, and nothing that
+# could leave its quotes on the agent's veyon-cli command line.
+_GROUP_NAME = re.compile(r'^[^"\x00-\x1f/\[\]:;|=,+*?<>]{1,256}(?<!\\)$')
 
 
 def valid_room(name: str) -> bool:
@@ -144,6 +150,7 @@ class Settings:
     veyon_config: str = ""
     veyon_keys_dir: str = ""
     veyon_master_config: str = ""
+    veyon_key_group: str = ""
     wallpaper: str = ""
     language: str = ""
     apps_dir: Path = Path("data/apps")
@@ -217,6 +224,7 @@ class Settings:
             veyon_config=e("MLAB_PCS_VEYON_CONFIG", "").strip(),
             veyon_keys_dir=e("MLAB_PCS_VEYON_KEYS_DIR", "").strip(),
             veyon_master_config=e("MLAB_PCS_VEYON_MASTER_CONFIG", "").strip(),
+            veyon_key_group=e("MLAB_PCS_VEYON_KEY_GROUP", "").strip(),
             wallpaper=e("MLAB_PCS_WALLPAPER", "").strip(),
             language=e("MLAB_PCS_LANGUAGE", "").strip(),
             apps_dir=Path(e("MLAB_PCS_APPS_DIR", "data/apps").strip() or "data/apps"),
@@ -330,6 +338,16 @@ class Settings:
                 errors.append("MLAB_PCS_VEYON_MASTER_CONFIG needs MLAB_PCS_VEYON_CONFIG")
             elif (problem := _json_object_problem(Path(self.veyon_master_config))):
                 errors.append(f"MLAB_PCS_VEYON_MASTER_CONFIG {problem}")
+        if self.veyon_key_group:
+            if not self.veyon_config:
+                errors.append("MLAB_PCS_VEYON_KEY_GROUP needs MLAB_PCS_VEYON_CONFIG")
+            elif not _GROUP_NAME.match(self.veyon_key_group):
+                errors.append("MLAB_PCS_VEYON_KEY_GROUP must be one group name, such as MLab Teachers")
+        if self.veyon_keys_dir and Path(self.veyon_keys_dir).is_dir():
+            for path in Path(self.veyon_keys_dir).glob("*.pem"):
+                if path.stem.startswith(veyonkeys.PREFIX):
+                    errors.append(f"MLAB_PCS_VEYON_KEYS_DIR: {path.name} would clash with a room's key "
+                                  f"(names starting with {veyonkeys.PREFIX} are the rooms')")
         if self.wallpaper and (problem := wallpaper_problem(Path(self.wallpaper))):
             errors.append(f"MLAB_PCS_WALLPAPER {problem}")
         if self.language and not _LANGUAGE.match(self.language):

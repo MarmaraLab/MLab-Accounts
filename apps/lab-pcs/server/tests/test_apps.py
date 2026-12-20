@@ -241,6 +241,7 @@ def test_version_1_database_is_upgraded(tmp_path: Path) -> None:
     conn.execute("DROP TABLE activity_lookup")
     for table in ("setting", "room_teacher", "web_session", "change"):
         conn.execute(f"DROP TABLE {table}")
+    conn.execute("ALTER TABLE room DROP COLUMN veyon_key")
     conn.execute("UPDATE meta SET value = '1'")
     conn.commit()
     conn.close()
@@ -330,6 +331,7 @@ def test_a_failed_migration_leaves_nothing_behind(tmp_path: Path, monkeypatch: p
     conn.execute("DROP TABLE room_teacher")
     conn.execute("DROP TABLE web_session")
     conn.execute("DROP TABLE change")
+    conn.execute("ALTER TABLE room DROP COLUMN veyon_key")
     conn.execute("UPDATE meta SET value = '4'")
     conn.commit()
     conn.close()

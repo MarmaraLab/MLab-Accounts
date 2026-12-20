@@ -141,6 +141,11 @@ public sealed record VeyonConfig
     public string Config { get; init; } = "";
     /// <summary>Public keys by name, applied with <c>veyon-cli authkeys import name/public</c>.</summary>
     public IReadOnlyDictionary<string, string> PublicKeys { get; init; } = new Dictionary<string, string>();
+    /// <summary>Teacher PCs only: their room's private key by name, applied with
+    /// <c>veyon-cli authkeys import name/private</c>. Like the public keys, the whole set.</summary>
+    public IReadOnlyDictionary<string, string> PrivateKeys { get; init; } = new Dictionary<string, string>();
+    /// <summary>The group allowed to read <see cref="PrivateKeys"/> on this PC, such as MLab Teachers.</summary>
+    public string? KeyGroup { get; init; }
 }
 
 public static class Json
