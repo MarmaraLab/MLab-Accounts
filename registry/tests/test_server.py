@@ -73,6 +73,7 @@ def test_an_import_is_previewed_then_applied_with_slips(setup):
     assert {p["username"]: p["password"] for p in out["passwords"]} == {
         u: directory.users[u]["password"] for u in out["created"]}
     assert directory.users["26-663"]["password"] in out["slips"]
+    assert "sekmeyi kapatın" in out["slips"] and "dosyayı" not in out["slips"]
     assert not cfg.slips_dir.exists()  # nothing written to disk
     assert client.post(f"/api/accounts/import/{plan['id']}/apply", json={}, headers=ADMIN).status_code == 404
 

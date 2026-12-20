@@ -203,7 +203,7 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
             # Shown once in the browser, never stored (ADR 0010).
             "passwords": [{"username": s.username, "name": f"{s.given} {s.surname}", "class": s.klass,
                            "password": s.password} for s in out.issued],
-            "slips": slips.render(out.issued, cfg.school_name, cfg.web_url) if out.issued else None,
+            "slips": slips.render(out.issued, cfg.school_name, cfg.web_url, file=False) if out.issued else None,
         }
         if out.staff:
             result["staff"] = _staff_json(out.staff)

@@ -45,15 +45,18 @@ td { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 13pt; font
 """
 
 
-def render(slips: list[Slip], school: str = "", web_url: str = "") -> str:
+def render(slips: list[Slip], school: str = "", web_url: str = "", file: bool = True) -> str:
+    """The slips as a printable page. `file`: saved to disk by the command line, so the note on
+    screen says to delete it; the dashboard opens it in a tab instead."""
     ordered = sorted(slips, key=lambda s: (class_order(s.klass), s.klass, sort_key(s.surname), sort_key(s.given)))
     meta_school = f"{escape(school)} · " if school else ""
     web = (f'<p class="note">Okul web uygulamaları: <b>{escape(web_url)}</b></p>' if web_url else "")
     parts = [
         '<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8">',
         f"<title>Giriş kartları</title><style>{_CSS}</style></head><body>",
-        '<p class="screen">Bu sayfayı yazdırın, kartları sınıflara dağıtın, sonra bu dosyayı silin. '
-        "Geçici şifreler başka hiçbir yerde saklanmıyor.</p>",
+        '<p class="screen">Bu sayfayı yazdırın, kartları sınıflara dağıtın, sonra '
+        + ("bu dosyayı silin. " if file else "sekmeyi kapatın. ")
+        + "Geçici şifreler başka hiçbir yerde saklanmıyor.</p>",
     ]
     for klass, group in groupby(ordered, key=lambda s: s.klass):
         group = list(group)
