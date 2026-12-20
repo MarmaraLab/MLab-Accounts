@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0004 are accepted; 0005–0012 are proposed. The first code, the school registry (`registry/`), is in progress.
+ADRs 0001–0004 are accepted; 0005–0013 are proposed. The first code, the school registry (`registry/`), is in progress.
 
 1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
@@ -70,6 +70,10 @@ ADRs 0001–0004 are accepted; 0005–0012 are proposed. The first code, the sch
    admins), and the PC server, an OIDC client, still reads roles from AD. School PCs keep the
    Windows sign-in. Tested on the trial (2026-12-20). Not built yet: a page to change a slip
    password.
+13. **Screens in the dashboard**: ADR 0013 (proposed). "Ekranlar": a room's thumbnails, a live
+   view of one PC (MJPEG) and its screen lock, through Veyon's WebAPI in a container next to the
+   PC server, which signs in to PCs with the Veyon key. About 17 MB per watched PC (550 MB for a
+   room of 30). Veyon Master stays for remote control. Tested on the trial (2026-12-20).
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 

@@ -451,6 +451,38 @@ A second factor can be removed so the user enrols again:
 docker compose exec authelia authelia storage user totp delete <user> --config /config/configuration.yml
 ```
 
+### Round 10: screens in the dashboard through Veyon's WebAPI (ADR 0013, 2026-12-20)
+
+[`veyon-master/webapi.sh`](veyon-master/webapi.sh) runs `veyon-cli webapi runserver` from the
+same image as Master, on `127.0.0.1:11080` only. The PC server's trial `.env` names it, with the
+trial teacher key's private half copied out of the `mlab-veyon-keys` volume into its gitignored
+data folder.
+
+What the WebAPI does, seen from `curl`:
+- **Sign-in:** `POST /api/v1/authentication/<address>` with the key's name and PEM gives a
+  connection UID. Sign-in to a PC that's off fails after 15 s (`408`, "Connection timed out");
+  `GET /api/v1/hoststate/<address>` says `down` at once.
+- **Pictures:** the first picture comes a moment after sign-in (`503`, "Framebuffer not yet
+  available"). Then `GET /api/v1/framebuffer?format=jpeg&width=…` answers in 2–20 ms.
+- **The lock:** a screen lock started with `PUT /api/v1/feature/<ScreenLock UID>` shows as
+  active in the feature list about a second later.
+- **Expiry:** an unknown or expired UID gives `401`, "Invalid connection".
+
+In Chrome (headless), signed in as `ogretmen1` with a password: Ekranlar showed the laptop's
+screen and `FAKE-PC01` as off, the live view played, and the lock and unlock worked.
+
+Things learned on the way:
+- **Chrome shows a part of an MJPEG stream only once the next part starts.** A stream that skips
+  unchanged screens left the first picture invisible, so the server sends each new picture twice.
+- **The WebAPI kept the memory of closed connections** (about 17 MB each) until it ran with
+  `MALLOC_ARENA_MAX=2`; `webapi.sh` sets it.
+- **The laptop at the Windows lock screen** looked the same while Veyon reported its lock on,
+  probably because Windows' lock screen is a separate desktop that Veyon doesn't draw over. The
+  lock is still to be seen on a signed-in session.
+
+Measurements are in ADR 0013. The laptop shows the school's real logo on its lock screen, so
+screenshots from this round stay out of the repository.
+
 ## Per-student quotas (tested 2026-12-11)
 
 Home folders sit on their own XFS filesystem mounted with `prjquota`. `quotas.sh` makes each

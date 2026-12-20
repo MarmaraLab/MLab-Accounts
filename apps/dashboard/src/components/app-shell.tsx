@@ -13,6 +13,7 @@ import {
   GraduationCapIcon,
   HistoryIcon,
   LaptopIcon,
+  MonitorPlayIcon,
   LogOutIcon,
   MonitorIcon,
   MoonIcon,
@@ -62,6 +63,7 @@ interface NavItem {
 
 const lab = (me: Me) => me.role !== null
 const labAdmin = (me: Me) => me.role === "admin"
+const screens = (me: Me) => me.role !== null && me.screens
 const accounts = (me: Me) => me.accounts.on
 const accountAdmin = (me: Me) => me.accounts.on && me.accounts.admin
 
@@ -70,6 +72,7 @@ const NAV: { label: string; items: NavItem[] }[] = [
     label: "Laboratuvar",
     items: [
       { href: "/", label: "Bilgisayarlar", icon: LaptopIcon, show: lab },
+      { href: "/screens/", label: "Ekranlar", icon: MonitorPlayIcon, show: screens },
       { href: "/apps/", label: "Uygulamalar", icon: AppWindowIcon, show: lab },
       { href: "/activity/", label: "Etkinlik", icon: ScrollTextIcon, show: lab },
       { href: "/rooms/", label: "Derslikler", icon: DoorOpenIcon, show: lab },

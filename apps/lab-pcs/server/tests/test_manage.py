@@ -103,7 +103,7 @@ def test_sign_in_asks_for_kerberos_and_sets_a_strict_cookie(client: TestClient) 
     assert r.status_code == 200
     assert r.json() == {"account": "ogretmen1", "name": "Deneme Öğretmen", "role": "teacher", "rooms": ["lab-1"],
                         "activity": {"on": [], "allowed": ["sessions", "apps", "web"], "days": 14},
-                        "accounts": {"on": False, "admin": False}}
+                        "accounts": {"on": False, "admin": False}, "screens": False}
     cookie = r.headers["set-cookie"]
     assert all(flag in cookie for flag in ("HttpOnly", "Secure", "SameSite=strict", "Max-Age=3600"))
     assert r.headers["www-authenticate"] == "Negotiate bXV0dWFs"  # mutual authentication

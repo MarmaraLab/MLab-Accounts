@@ -12,6 +12,7 @@ Every change is recorded with who made it; every read of the activity log is too
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import itertools
 import json
@@ -28,7 +29,7 @@ from urllib.parse import urlencode
 
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import JSONResponse, RedirectResponse, Response
+from starlette.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from mlab_pcs import agentconfig, catalog, winget
@@ -37,6 +38,7 @@ from mlab_pcs.auth import Authenticator
 from mlab_pcs.config import ACTIVITY_KINDS, ROLE_NAMES, Settings, activity_kinds, activity_text, valid_room
 from mlab_pcs.db import Database, Pc, WebSession, iso
 from mlab_pcs.oidc import Oidc, OidcError, safe_next
+from mlab_pcs.screens import Screens, ScreenError
 from mlab_pcs.staff import ADMIN, TEACHER, Directory, DirectoryError, Person
 
 log = logging.getLogger(__name__)
@@ -117,7 +119,7 @@ class Jobs:
 
 def routes(settings: Settings, db: Database, authenticator: Authenticator, directory: Directory | None,
            now: Callable[[], datetime], registry_transport: Any = None,
-           oidc: Oidc | None = None) -> tuple[list[Route], Jobs]:
+           oidc: Oidc | None = None, screens: Screens | None = None) -> tuple[list[Route], Jobs]:
     jobs = Jobs(now)
 
     # --- Sessions --------------------------------------------------------------------------
@@ -150,7 +152,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         return {"account": session.account, "name": session.name, "role": session.role, "rooms": rooms,
                 "activity": activity_state(),
                 # ADR 0010: everyone signed in may reset students' passwords; account admins do the rest.
-                "accounts": {"on": settings.accounts_on, "admin": session.accounts}}
+                "accounts": {"on": settings.accounts_on, "admin": session.accounts},
+                "screens": screens is not None and session.role is not None}
 
     def activity_state() -> dict[str, Any]:
         return {"on": list(settings.activity_on(db.activity_parts())), "allowed": list(settings.activity_allowed),
@@ -326,6 +329,90 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         if done:
             await run_in_threadpool(changed, session, "PC changed", f"{name}: {', '.join(done)}")
         return JSONResponse(_pc_json(await run_in_threadpool(db.pc, name), settings, now()))
+
+    # --- Screens, through Veyon's WebAPI (spike) -------------------------------------------
+
+    def screen_host(session: WebSession, name: str) -> Pc | Response:
+        """The PC to show, if this user may see it and it's on; otherwise the refusal."""
+        if screens is None:
+            return error("ekranlar kurulmamış", 404)
+        pc = may_see(session, name.upper()) if _PC.match(name) else None
+        if pc is None:
+            return error(f"bilinmeyen bilgisayar: {name}", 404)
+        if not pc.address or not settings.is_online(pc.last_seen, now()):
+            return error("bilgisayar kapalı", 409)
+        return pc
+
+    async def pc_screen(request: Request, session: WebSession) -> Response:
+        pc = await run_in_threadpool(screen_host, session, request.path_params["pc"])
+        if isinstance(pc, Response):
+            return pc
+        assert screens is not None and pc.address
+        try:
+            jpeg = await screens.frame(pc.address, _width(request, 320), SCREEN_QUALITY)
+        except ScreenError as e:
+            return error(str(e), e.status)
+        return Response(jpeg, media_type="image/jpeg")
+
+    async def pc_live(request: Request, session: WebSession) -> Response:
+        """The screen as it changes, as one long multipart response that an <img> plays (MJPEG)."""
+        pc = await run_in_threadpool(screen_host, session, request.path_params["pc"])
+        if isinstance(pc, Response):
+            return pc
+        assert screens is not None and pc.address
+        host, width = pc.address, _width(request, 1280)
+        try:
+            first = await screens.frame(host, width, LIVE_QUALITY)
+        except ScreenError as e:
+            return error(str(e), e.status)
+        log.info("Screens: %s watches %s live", session.account, pc.name)
+
+        async def frames():
+            started = last_check = loop.time()
+            sent, previous = 0, b""
+            jpeg = first
+            try:
+                yield b"--frame\r\n"
+                while True:
+                    if jpeg != previous:   # an unchanged screen sends nothing
+                        # Twice: a browser shows a part only once the next one starts, so the copy brings the
+                        # picture up now instead of when the screen next changes.
+                        part = (b"Content-Type: image/jpeg\r\nContent-Length: " + str(len(jpeg)).encode()
+                                + b"\r\n\r\n" + jpeg + b"\r\n--frame\r\n")
+                        yield part + part
+                        previous, sent = jpeg, sent + 1
+                    await asyncio.sleep(1 / LIVE_FPS)
+                    if loop.time() - last_check > 30:   # signed out, or the session ran out: stop
+                        last_check = loop.time()
+                        if await run_in_threadpool(session_of, request) is None:
+                            break
+                    jpeg = await screens.frame(host, width, LIVE_QUALITY)
+            except ScreenError as e:
+                log.info("Screens: live view of %s ended: %s", pc.name, e)
+            finally:
+                log.info("Screens: %s stopped watching %s after %d s (%d pictures)", session.account, pc.name,
+                         loop.time() - started, sent)
+
+        loop = asyncio.get_running_loop()
+        return StreamingResponse(frames(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+    async def pc_lock(request: Request, session: WebSession) -> Response:
+        pc = await run_in_threadpool(screen_host, session, request.path_params["pc"])
+        if isinstance(pc, Response):
+            return pc
+        assert screens is not None and pc.address
+        try:
+            if request.method == "PUT":
+                body = await _body(request)
+                if body is None or not isinstance(body.get("locked"), bool):
+                    return error("bad request", 400)
+                locked = await screens.set_locked(pc.address, body["locked"])
+                await run_in_threadpool(changed, session, "Screen locked" if body["locked"] else "Screen unlocked",
+                                        pc.name)
+                return JSONResponse({"locked": locked})
+            return JSONResponse({"locked": await screens.locked(pc.address)})
+        except ScreenError as e:
+            return error(str(e), e.status)
 
     async def pc_apps(request: Request, session: WebSession) -> Response:
         name = request.path_params["pc"].upper()
@@ -518,6 +605,10 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/pcs", guard(list_pcs), methods=["GET"]),
         Route(f"{p}/pcs/{{pc}}", guard(update_pc, admin=True, write=True), methods=["PATCH"]),
         Route(f"{p}/pcs/{{pc}}/apps", guard(pc_apps), methods=["GET"]),
+        Route(f"{p}/pcs/{{pc}}/screen", guard(pc_screen), methods=["GET"]),
+        Route(f"{p}/pcs/{{pc}}/live", guard(pc_live), methods=["GET"]),
+        Route(f"{p}/pcs/{{pc}}/lock", guard(pc_lock), methods=["GET"]),
+        Route(f"{p}/pcs/{{pc}}/lock", guard(pc_lock, write=True), methods=["PUT"]),
         Route(f"{p}/pcs/{{pc}}/events", guard(pc_events, admin=True), methods=["GET"]),
         Route(f"{p}/rooms", guard(list_rooms), methods=["GET"]),
         Route(f"{p}/rooms/{{room}}/teachers", guard(set_teachers, admin=True, write=True), methods=["PUT"]),
@@ -558,6 +649,19 @@ def _time(text: str | None) -> datetime | None:
         return None
     t = datetime.fromisoformat(text.strip().replace("Z", "+00:00"))
     return (t if t.tzinfo else t.astimezone()).astimezone(timezone.utc)
+
+
+SCREEN_QUALITY = 60
+LIVE_QUALITY = 70
+LIVE_FPS = 6
+
+
+def _width(request: Request, default: int) -> int:
+    """The picture width asked for (?w=), kept between a small thumbnail and a large screen."""
+    try:
+        return min(max(int(request.query_params.get("w", default)), 160), 1920)
+    except ValueError:
+        return default
 
 
 def _pc_json(pc: Pc, settings: Settings, now: datetime) -> dict[str, Any]:

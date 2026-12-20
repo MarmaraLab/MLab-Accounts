@@ -34,6 +34,7 @@ Docker with the Compose plugin, nftables, xfsprogs and restic.
 | `registry` | `mlab-dc` plus the registry | `mlab-registry serve` on loopback (ADR 0010) |
 | `pcs` | `mlab-pcs`: Python and MIT Kerberos, with the dashboard built in a Node stage | the PC server and the dashboard on port 8443 |
 | `authelia` | the upstream `authelia/authelia` image, pinned | password sign-in for the dashboard on port 9091 (ADRs 0002, 0012) |
+| `veyon-webapi` | `mlab-veyon`: Ubuntu LTS with Veyon's own package | screens for the dashboard, on loopback only, when they're set up (ADR 0013) |
 
 - **Containers, not distribution packages,** so any Linux with Docker runs the same Samba.
   - RHEL and its rebuilds don't ship the AD DC at all, and other distributions ship different
@@ -55,7 +56,8 @@ Docker with the Compose plugin, nftables, xfsprogs and restic.
   host-network behaviour are less proven, and the trial runs on Docker. Revisit Podman if RAM
   runs short.
 - **RAM, measured on the trial:** DC 236 MB, registry 41 MB, PC server 77 MB, Docker's daemons
-  about 180 MB, Authelia 50–80 MB. That totals about 600 MB.
+  about 180 MB, Authelia 50–80 MB. That totals about 600 MB. Watching a room's screens adds about
+  550 MB while it lasts (ADR 0013).
 - **Upgrades:**
   - Check out a newer release and run the script again.
   - Containers don't get the host's unattended upgrades, so a weekly night-time timer rebuilds

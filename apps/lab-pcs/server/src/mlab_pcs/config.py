@@ -171,6 +171,10 @@ class Settings:
     oidc_client_secret: str = ""
     oidc_ca_file: str = ""
     oidc_mfa: str = "admins"
+    # Screens in the dashboard, through Veyon's WebAPI (spike): its address, and the key it signs in to PCs with.
+    veyon_webapi: str = ""
+    veyon_key_name: str = "teacher"
+    veyon_private_key: str = ""
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -236,6 +240,9 @@ class Settings:
             oidc_client_secret=e("MLAB_PCS_OIDC_CLIENT_SECRET", ""),
             oidc_ca_file=e("MLAB_PCS_OIDC_CA_FILE", "").strip(),
             oidc_mfa=e("MLAB_PCS_OIDC_MFA", "admins").strip().lower() or "admins",
+            veyon_webapi=e("MLAB_PCS_VEYON_WEBAPI", "").strip().rstrip("/"),
+            veyon_key_name=e("MLAB_PCS_VEYON_KEY_NAME", "teacher").strip() or "teacher",
+            veyon_private_key=e("MLAB_PCS_VEYON_PRIVATE_KEY", "").strip(),
         )
 
     def activity_on(self, stored: tuple[str, ...]) -> tuple[str, ...]:
@@ -264,6 +271,11 @@ class Settings:
         """Whether a password sign-in must have used a second factor: `admin` is a PC admin or an
         account admin."""
         return self.oidc_mfa == "everyone" or (self.oidc_mfa == "admins" and admin)
+
+    @property
+    def screens_on(self) -> bool:
+        """Whether the dashboard can show PCs' screens, through Veyon's WebAPI."""
+        return bool(self.veyon_webapi)
 
     @property
     def accounts_on(self) -> bool:
@@ -386,6 +398,19 @@ class Settings:
                 errors.append("MLAB_PCS_OIDC_MFA must be admins, everyone or off")
             if not self.dashboard_on:
                 errors.append("MLAB_PCS_OIDC_ISSUER needs the dashboard's groups (MLAB_PCS_ADMINS, ...)")
+        if self.veyon_webapi:
+            # The private key travels in every sign-in to a PC, so plain HTTP only on this machine.
+            m = re.fullmatch(r"(https?)://(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?", self.veyon_webapi)
+            if not m:
+                errors.append("MLAB_PCS_VEYON_WEBAPI must be the WebAPI's address, such as http://127.0.0.1:11080")
+            elif m.group(1) == "http" and m.group(2) not in ("127.0.0.1", "localhost", "[::1]"):
+                errors.append("MLAB_PCS_VEYON_WEBAPI must be https:// unless it's on this machine")
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", self.veyon_key_name):
+                errors.append("MLAB_PCS_VEYON_KEY_NAME must be the Veyon key's name, such as teacher")
+            if not Path(self.veyon_private_key or "/nonexistent").is_file():
+                errors.append("MLAB_PCS_VEYON_PRIVATE_KEY must be the Veyon key's private PEM file")
+            if not self.dashboard_on:
+                errors.append("MLAB_PCS_VEYON_WEBAPI needs the dashboard's groups (MLAB_PCS_ADMINS, ...)")
         if self.dashboard_dir and not (Path(self.dashboard_dir) / "index.html").is_file():
             errors.append(f"MLAB_PCS_DASHBOARD has no index.html (build it: cd apps/dashboard && "
                           f"npm ci && npm run build): {self.dashboard_dir}")

@@ -59,6 +59,8 @@ users.
   other way for broadcast). Test it at school before relying on it. If the Wi-Fi blocks
   device-to-device traffic, room control and monitoring move into our agent, which needs a new
   ADR.
+- **In the dashboard too:** ADR 0013 shows screens and the screen lock in the dashboard, through
+  Veyon's WebAPI on the server.
 
 ### Our agent: `mlab-agent`
 

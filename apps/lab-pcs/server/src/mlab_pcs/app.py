@@ -33,6 +33,7 @@ from mlab_pcs import agentconfig, catalog, manage
 from mlab_pcs.auth import Authenticator, computer_name
 from mlab_pcs.config import Settings, activity_kinds
 from mlab_pcs.oidc import Oidc
+from mlab_pcs.screens import Screens
 from mlab_pcs.staff import Directory
 from mlab_pcs.db import Activity, Database, Event, InstalledApp, iso, utc_now
 
@@ -151,7 +152,8 @@ class SecurityHeaders:
 
 def create_app(settings: Settings, db: Database, authenticator: Authenticator,
                now: Callable[[], datetime] = utc_now, directory: Directory | None = None,
-               registry_transport: Any = None, oidc: Oidc | None = None) -> Starlette:
+               registry_transport: Any = None, oidc: Oidc | None = None,
+               screens: Screens | None = None) -> Starlette:
     async def authenticate(request: Request) -> tuple[str, str, dict[str, str]] | Response:
         """(PC name, principal, mutual-auth headers) for a computer of our realm, or the refusal."""
         auth = await run_in_threadpool(authenticator.authenticate, request.headers.get("authorization"))
@@ -231,10 +233,15 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
             yield
         finally:
             task.cancel()
+            if screens is not None:
+                await screens.aclose()
 
     if oidc is None and settings.password_on:
         oidc = Oidc(settings)
-    dashboard_routes, jobs = manage.routes(settings, db, authenticator, directory, now, registry_transport, oidc)
+    if screens is None and settings.screens_on:
+        screens = Screens(settings)
+    dashboard_routes, jobs = manage.routes(settings, db, authenticator, directory, now, registry_transport, oidc,
+                                           screens)
     routes = [Route("/api/agent/checkin", checkin, methods=["POST"]),
               Route("/api/agent/wallpaper", wallpaper, methods=["GET"]),
               Route("/api/agent/apps/{sha256}", installer, methods=["GET"]),

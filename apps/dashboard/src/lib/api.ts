@@ -21,6 +21,8 @@ export interface Me {
   activity: ActivityState
   /** on: the Accounts section is set up. Everyone signed in may reset students' passwords; admins do the rest. */
   accounts: { on: boolean; admin: boolean }
+  /** The server can show PCs' screens, through Veyon. */
+  screens: boolean
 }
 
 export interface WifiStatus {
@@ -324,6 +326,13 @@ export const send = <T,>(method: "POST" | "PUT" | "PATCH" | "DELETE", path: stri
 /** Sends a file as the request's body. */
 export const upload = <T,>(path: string, file: File) =>
   api<T>(path, { method: "POST", body: file, headers: { "Content-Type": file.type || "application/octet-stream" } })
+
+/** A PC's screen now, as a JPEG; `tick` makes each refresh a new address. */
+export const screenUrl = (pc: string, width: number, tick: number) =>
+  `${BASE}/pcs/${encodeURIComponent(pc)}/screen?w=${width}&t=${tick}`
+
+/** A PC's screen as it changes (MJPEG), for an <img>. */
+export const liveUrl = (pc: string, width: number) => `${BASE}/pcs/${encodeURIComponent(pc)}/live?w=${width}`
 
 /** The Accounts section's API (ADR 0010). */
 export const ACCOUNTS = "/api/accounts"

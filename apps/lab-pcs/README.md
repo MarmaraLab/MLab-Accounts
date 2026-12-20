@@ -156,6 +156,20 @@ before.
 Accounts that must still change their slip password can't sign in this way yet: they change it
 on a school PC first.
 
+### Screens (ADR 0013)
+
+"Ekranlar" in the dashboard: a room's thumbnails, a live view of one PC and its screen lock, for
+the same people who see those PCs. The server gets the pictures from Veyon's WebAPI, which keeps
+the Veyon connection to each PC being watched (about 17 MB each while someone watches).
+
+1. Run the WebAPI on the server, listening on loopback only, with `MALLOC_ARENA_MAX=2` so memory
+   goes back after watching. The trial's `spikes/samba-ad-trial/veyon-master/webapi.sh` runs it
+   in Docker from Veyon's Ubuntu package.
+2. Set `MLAB_PCS_VEYON_WEBAPI` (such as `http://127.0.0.1:11080`), `MLAB_PCS_VEYON_KEY_NAME`
+   and `MLAB_PCS_VEYON_PRIVATE_KEY`: the private half of the key pair the PCs trust. Keep that
+   file readable by the server's user only.
+3. If the PCs' Veyon access rules allow only teacher PCs, allow the server's address too.
+
 ## Activity log (ADR 0008)
 
 Off until an admin turns parts on: in the dashboard (Activity > On / off), or with

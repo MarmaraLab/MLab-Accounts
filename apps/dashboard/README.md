@@ -15,6 +15,8 @@ address: `/api/manage/...` for lab PCs, and `/api/accounts/...`, which the PC se
 the registry's service (`mlab-registry serve`). Sign-in is the browser's Windows sign-in (Kerberos).
 Where that fails and the server offers it, a button signs in with a password through Authelia
 (ADR 0012); the server then sends the browser back with `?giris=<reason>` if it didn't work.
+"Ekranlar" (ADR 0013) shows a room's screens, a live view and the screen lock, when the server has
+Veyon's WebAPI set up.
 
 ```sh
 npm ci
