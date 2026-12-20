@@ -79,12 +79,13 @@ fi
 step "Secrets"
 make_secrets
 step "Settings"
-changed=$(write_config)
-[ -n "$changed" ] && note "changed: $(echo $changed)"
+# shellcheck disable=SC2207  # service names, one per line
+restart=($(write_config))
 step "Domain"
 setup_domain
-restart=()
 [ "$KEYTAB_CHANGED" = 1 ] && restart+=(pcs)
+# shellcheck disable=SC2207
+restart=($(printf '%s\n' "${restart[@]}" | sort -u))
 start_all "${restart[@]}"
 if [ -f "$PENDING" ]; then  # set by run_restore; kept until these steps succeed
   step "After the restore"

@@ -7,9 +7,10 @@
 dashboard_url() { echo "https://pcs.$(realm):8443"; }
 auth_url() { echo "https://auth.$(realm):9091"; }
 
-# Prints the services whose settings changed.
+# Prints the services to restart: those whose mounted settings files changed. (A changed env file
+# needs nothing more: Compose recreates the container when its environment differs.)
 write_config() {
-  local r base changed=()
+  local r base restart=()
   r=$(realm)
   base="DC=${r//./,DC=}"
   install -d -m 750 "$CONFIG"
@@ -31,7 +32,7 @@ MLAB_REALM=$r
 MLAB_DOMAIN=${MLAB_DOMAIN,,}
 EOF
 
-  write_if_changed "$CONFIG/dc.env" 600 root:root <<EOF && changed+=(dc)
+  write_if_changed "$CONFIG/dc.env" 600 root:root <<EOF || true
 $(envline MLAB_REALM "$r")
 $(envline MLAB_DOMAIN "${MLAB_DOMAIN,,}")
 $(envline MLAB_SERVER_IP "$MLAB_SERVER_IP")
@@ -40,7 +41,7 @@ EOF
 
   local quota_default=${MLAB_QUOTA_DEFAULT:-1g} quota_staff=${MLAB_QUOTA_STAFF:-5g}
   [ "$MLAB_HOMES_DEVICE" = none ] && quota_default=none quota_staff=none
-  write_if_changed "$CONFIG/registry.env" 600 root:root <<EOF && changed+=(registry)
+  write_if_changed "$CONFIG/registry.env" 600 root:root <<EOF || true
 $(envline MLAB_REALM "$r")
 $(envline MLAB_LDAP_URL "ldaps://dc1.$r")
 $(envline MLAB_LDAP_CA_FILE "$SECRETS/ca.crt")
@@ -66,7 +67,7 @@ EOF
   for f in pcs.crt pcs.key ca.crt; do
     install -m 400 -o "$PCS_UID" -g "$PCS_UID" "$SECRETS/$f" "$CONFIG/pcs/$f"
   done
-  write_if_changed "$CONFIG/pcs/krb5.conf" 444 root:root <<EOF || true
+  write_if_changed "$CONFIG/pcs/krb5.conf" 444 root:root <<EOF && restart+=(pcs)
 [libdefaults]
   default_realm = ${r^^}
   dns_lookup_kdc = false
@@ -107,13 +108,21 @@ EOF
   local name
   for name in $(compgen -e | grep '^MLAB_PCS_' || true); do pcs[$name]=${!name}; done
   for name in $(printf '%s\n' "${!pcs[@]}" | sort); do envline "$name" "${pcs[$name]}"; done \
-    | write_if_changed "$CONFIG/pcs.env" 600 root:root && changed+=(pcs)
+    | write_if_changed "$CONFIG/pcs.env" 600 root:root || true
 
   for f in auth.crt auth.key oidc-jwk.pem; do
     install -m 400 -o "$AUTHELIA_UID" -g "$AUTHELIA_UID" "$SECRETS/$f" "$CONFIG/authelia/$f"
   done
   install -m 444 "$SECRETS/ca.crt" "$CONFIG/authelia/certs/ca.crt"
-  write_if_changed "$CONFIG/authelia.env" 600 root:root <<EOF && changed+=(authelia)
+  # The sign-in page's own text (deploy/authelia/locales: only the keys listed replace Authelia's)
+  # and, if MLAB_LOGO is set, the school's logo in place of Authelia's.
+  rm -rf "$CONFIG/authelia/assets"
+  cp -r "$DEPLOY/authelia" "$CONFIG/authelia/assets"
+  [ -n "${MLAB_LOGO:-}" ] && cp "$MLAB_LOGO" "$CONFIG/authelia/assets/logo.png"
+  chmod -R a+rX,go-w "$CONFIG/authelia/assets"
+  (cd "$CONFIG/authelia/assets" && find . -type f -exec sha256sum {} + | sort -k2) \
+    | write_if_changed "$CONFIG/authelia/assets.sha256" 444 root:root && restart+=(authelia)
+  write_if_changed "$CONFIG/authelia.env" 600 root:root <<EOF || true
 $(envline AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET "$(cat "$SECRETS/authelia-jwt")")
 $(envline AUTHELIA_SESSION_SECRET "$(cat "$SECRETS/authelia-session")")
 $(envline AUTHELIA_STORAGE_ENCRYPTION_KEY "$(cat "$SECRETS/authelia-storage")")
@@ -122,8 +131,8 @@ $(envline AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET "$(cat "$SECRETS/authelia
 $(envline DASHBOARD_OIDC_SECRET_DIGEST "$(cat "$SECRETS/dashboard-oidc.digest")")
 EOF
   authelia_config "$r" "$base" | write_if_changed "$CONFIG/authelia/configuration.yml" 444 root:root \
-    && changed+=(authelia)
-  printf '%s\n' "${changed[@]}" | sort -u
+    && restart+=(authelia)
+  [ ${#restart[@]} -eq 0 ] || printf '%s\n' "${restart[@]}" | sort -u
 }
 
 authelia_config() {
@@ -133,11 +142,15 @@ authelia_config() {
 # authelia.env and the files beside this one.
 server:
   address: 'tcp://:9091/'
+  asset_path: '/config/assets/'
   tls:
     certificate: '/config/auth.crt'
     key: '/config/auth.key'
 
 certificates_directory: '/config/certs'
+
+# Light or dark, as the device is set.
+theme: 'auto'
 
 log:
   level: 'info'

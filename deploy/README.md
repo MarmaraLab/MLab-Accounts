@@ -85,3 +85,4 @@ until an admin runs `Test-ComputerSecureChannel -Repair -Credential MLAB\<admin>
 | `compose.yml` | the containers |
 | `images/` | their Dockerfiles; `images/dc/domain.py` keeps the domain's OUs, groups, accounts and GPOs in shape |
 | `gpo/` | the GPOs, as code |
+| `authelia/` | the password sign-in page's own text (`MLAB_LOGO` adds the school's logo) |
