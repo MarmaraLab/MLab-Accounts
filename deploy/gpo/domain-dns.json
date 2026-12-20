@@ -1,0 +1,37 @@
+[
+  {
+    "keyname": "Software\\Policies\\Microsoft\\Windows NT\\DNSClient\\DnsPolicyConfig\\MLab",
+    "valuename": "Name",
+    "class": "MACHINE",
+    "type": "REG_MULTI_SZ",
+    "data": [".@REALM@", "@REALM@"]
+  },
+  {
+    "keyname": "Software\\Policies\\Microsoft\\Windows NT\\DNSClient\\DnsPolicyConfig\\MLab",
+    "valuename": "GenericDNSServers",
+    "class": "MACHINE",
+    "type": "REG_SZ",
+    "data": "@SERVER_IP@"
+  },
+  {
+    "keyname": "Software\\Policies\\Microsoft\\Windows NT\\DNSClient\\DnsPolicyConfig\\MLab",
+    "valuename": "ConfigOptions",
+    "class": "MACHINE",
+    "type": "REG_DWORD",
+    "data": 8
+  },
+  {
+    "keyname": "Software\\Policies\\Microsoft\\Windows NT\\DNSClient\\DnsPolicyConfig\\MLab",
+    "valuename": "IPSECCARestriction",
+    "class": "MACHINE",
+    "type": "REG_SZ",
+    "data": ""
+  },
+  {
+    "keyname": "Software\\Policies\\Microsoft\\Windows NT\\DNSClient\\DnsPolicyConfig\\MLab",
+    "valuename": "Version",
+    "class": "MACHINE",
+    "type": "REG_DWORD",
+    "data": 2
+  }
+]

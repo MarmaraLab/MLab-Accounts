@@ -22,6 +22,7 @@ the old one `Superseded by NNNN`.
 | 0012 | Dashboard sign-in with a password, through Authelia             | Accepted |
 | 0013 | Screens in the dashboard, through Veyon's WebAPI                | Accepted |
 | 0014 | A teacher program on stock Veyon                                | Accepted |
+| 0015 | PCs find the domain through an NRPT rule, not DHCP              | Accepted |
 
 ## Template
 

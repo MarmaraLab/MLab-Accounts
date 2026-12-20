@@ -52,6 +52,7 @@ GPOS = [
     ("MLab lab PC Education", "lab-pc-education.json", LAB_PCS, True),
     ("MLab lab PC folders", "folders.ini", LAB_PCS, True),
     ("MLab browser sign-in", "browser-sign-in.json", MLAB_OU, False),
+    ("MLab domain DNS", "domain-dns.json", MLAB_OU, False),
 ]
 CA_GPO = "MLab CA"
 ROOT_STORE = "Software\\Policies\\Microsoft\\SystemCertificates\\Root\\Certificates"
@@ -215,7 +216,7 @@ def ensure_homes_root() -> None:
 # --- GPOs --------------------------------------------------------------------------------------
 
 def render(text: str) -> str:
-    return text.replace("@REALM@", REALM).replace("@DOMAIN@", DOMAIN)
+    return text.replace("@REALM@", REALM).replace("@DOMAIN@", DOMAIN).replace("@SERVER_IP@", SERVER_IP)
 
 
 def gpos_by_name() -> dict[str, str]:

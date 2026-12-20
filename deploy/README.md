@@ -24,14 +24,30 @@ sudo deploy/bootstrap.sh --format-homes /dev/disk/by-id/<the homes disk>
 ```
 
 The first run takes a while: it builds the images (the dashboard needs about 1.5 GB of free
-memory while it builds). At the end it prints what's left by hand: DHCP, joining the PCs and
-installing the agent, and the first admin:
+memory while it builds). At the end it prints what's left by hand: putting the PCs on the domain,
+and the first admin:
 
 ```sh
 sudo mlab first-admin ayse.yilmaz "Ayşe Yılmaz"   # prints a one-time password
 ```
 
 Keep a copy of `deploy/.env` away from the server: it holds the backup password.
+
+## Putting a PC on the domain
+
+Copy `deploy/pc/join-pc.ps1` and the agent (`mlab-agent.exe`) to a USB stick. On each PC, from
+an administrator PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File join-pc.ps1 -Domain ad.example.org -Server 10.0.0.10 -Restart
+```
+
+It sends the domain's names to the server (the PC keeps the school's DNS for everything else,
+ADR 0015), installs the agent and joins the PC into `OU=LabPCs` (`-Role teacher`:
+`OU=TeacherPCs`). It asks for `MLAB\Administrator`, whose password is in
+`/var/lib/mlab/secrets/admin.pw`. After the restart the GPOs and the internal CA arrive, and the
+agent checks in. The agent can go on a PC before the server exists (`mlab-agent install --server
+https://pcs.ad.<domain>:8443`): it waits, doing nothing, until it reaches the server.
 
 ## Day to day
 
@@ -85,4 +101,5 @@ until an admin runs `Test-ComputerSecureChannel -Repair -Credential MLAB\<admin>
 | `compose.yml` | the containers |
 | `images/` | their Dockerfiles; `images/dc/domain.py` keeps the domain's OUs, groups, accounts and GPOs in shape |
 | `gpo/` | the GPOs, as code |
+| `pc/join-pc.ps1` | puts a school PC on the domain (ADR 0015) |
 | `authelia/` | the password sign-in page's own text (`MLAB_LOGO` adds the school's logo) |

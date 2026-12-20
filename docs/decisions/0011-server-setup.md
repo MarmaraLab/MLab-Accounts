@@ -1,6 +1,6 @@
 # 0011: Server setup: containers, one bootstrap script, a subnet firewall
 
-- Status: Accepted (2026-12-20). Not built yet: Let's Encrypt for the public names. Not tested yet: a Windows PC joining a domain set up by the script.
+- Status: Accepted (2026-12-20). Not built yet: Let's Encrypt for the public names. Not tested yet: a Windows PC joining a domain set up by the script. PCs find the domain by ADR 0015, not DHCP.
 - Date: 2026-12-20
 
 ## Context

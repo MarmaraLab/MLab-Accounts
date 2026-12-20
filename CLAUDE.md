@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0014 are accepted.
+ADRs 0001–0015 are accepted.
 
 1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
@@ -82,6 +82,9 @@ ADRs 0001–0014 are accepted.
    keys) runs only on Windows. The agent installs Veyon (pinned: `MLAB_PCS_VEYON_INSTALLER`) on every
    PC and the program (`MLAB_PCS_TEACHER_APP`) on teacher PCs. On staff's own PCs it's downloaded
    from the dashboard and finds its server from the download (0.2.0). Tested on the trial (2026-12-20).
+15. **How PCs find the domain**: ADR 0015. Each PC keeps the school's DNS and gets an NRPT rule
+   for `ad.<domain>` (set by `deploy/pc/join-pc.ps1`, kept by the "MLab domain DNS" GPO); no
+   DHCP change on the school network.
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 

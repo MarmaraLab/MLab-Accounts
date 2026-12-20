@@ -98,8 +98,8 @@ step "Timers"
 install_timers
 
 step "Done. Left to do by hand:"
-note "- The school's DHCP must give out $MLAB_SERVER_IP as the DNS server (or PCs need an NRPT rule for $(realm))."
-note "- Join PCs to $(realm) and install the agent: mlab-agent install --server $(dashboard_url)"
-note "  (the internal CA is $SECRETS/ca.crt; PCs get it by Group Policy after joining)."
-note "- Put lab PCs in OU=LabPCs,OU=MLab and teacher PCs in OU=TeacherPCs,OU=MLab."
+note "- On each PC, as an administrator, with mlab-agent.exe beside it (ADR 0015):"
+note "    powershell -ExecutionPolicy Bypass -File join-pc.ps1 -Domain $(realm) -Server $MLAB_SERVER_IP -Restart"
+note "  (deploy/pc/join-pc.ps1; add -Role teacher for a teacher's PC). It sets the DNS rule for $(realm),"
+note "  installs the agent and joins the domain; the internal CA reaches the PC by Group Policy."
 note "- Make the first admin: mlab first-admin <name.surname> \"<Full name>\""
