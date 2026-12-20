@@ -46,7 +46,9 @@ says who the user is and what they may do:
 - **reset:** everyone signed in to the dashboard (teachers, PC admins, account admins) can find an
   active student, at most 20 results, and reset their password.
 - **accounts:** account admins (`MLAB_PCS_ACCOUNT_ADMINS` on the PC server) also get the student
-  list and pages, imports, decisions, student edits, staff and the history.
+  list and pages, imports, decisions, student edits (also `POST /students/bulk`: one action on up
+  to 1,000 students, each done on its own, with the ones that failed listed), staff and the
+  history.
 
 New passwords go back to the browser once, with a printable slip page; nothing is written to
 `MLAB_SLIPS_DIR`. The service keeps no access log, since searches carry student names. Every

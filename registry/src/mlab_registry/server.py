@@ -30,7 +30,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from mlab_registry import slips
-from mlab_registry.apply import Outcome, Registry
+from mlab_registry.apply import BULK_ACTIONS, Outcome, Registry
 from mlab_registry.classes import class_order, normalize_class
 from mlab_registry.config import Config, ConfigError
 from mlab_registry.db import Database, HistoryItem, Person, StaffMember
@@ -47,6 +47,9 @@ PREVIEW_LIFETIME = 30 * 60      # seconds an import preview can be applied
 MAX_UPLOAD = 10 * 1024 * 1024   # an e-Okul export is far smaller
 TEACHER_RESULTS = 20            # ADR 0010: a short search, not the student list
 FULL_RESULTS = 5000
+# Students per bulk action. A reset sets each password in AD one by one, and the PC server waits
+# at most 10 minutes for an answer.
+BULK_LIMIT = 1000
 _ACCOUNT = re.compile(r"[^@/\\$\s]{1,64}")
 
 
@@ -299,6 +302,22 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
         return outcome_json(out)
 
     @endpoint(ACCOUNTS)
+    async def bulk_students(request: Request, caller: Caller) -> dict[str, Any]:
+        data, year = await body(request), year_of(request)
+        action, usernames, klass = data.get("action"), data.get("usernames"), data.get("class")
+        if action not in BULK_ACTIONS:
+            raise ApiError("işlem: reset, move, disable veya enable")
+        if not isinstance(usernames, list) or not 0 < len(usernames) <= BULK_LIMIT \
+                or not all(isinstance(u, str) and 0 < len(u) <= 64 for u in usernames):
+            raise ApiError(f"1-{BULK_LIMIT} öğrenci seçin")
+        if klass is not None and not isinstance(klass, str):
+            raise ApiError("sınıf adı girin, ör. 9-A")
+        out, failed = await with_registry(caller, lambda registry, db: registry.bulk(action, usernames, year, klass),
+                                          students=action != "reset")
+        log.info("Bulk %s: %d students by %s, %d failed", action, len(usernames), caller.account, len(failed))
+        return {**outcome_json(out), "failed": [{"username": u, "error": e} for u, e in failed]}
+
+    @endpoint(ACCOUNTS)
     async def classes(request: Request, caller: Caller) -> dict[str, Any]:
         year = year_of(request)
         members = await worker.run(caller, lambda db: db.class_members(year))
@@ -442,6 +461,7 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
     base = "/api/accounts"
     app = Starlette(lifespan=lifespan, routes=[
         Route(f"{base}/students", students),
+        Route(f"{base}/students/bulk", bulk_students, methods=["POST"]),
         Route(f"{base}/students/{{username}}", student),
         Route(f"{base}/students/{{username}}", edit_student, methods=["PATCH"]),
         Route(f"{base}/students/{{username}}/reset", reset_student, methods=["POST"]),

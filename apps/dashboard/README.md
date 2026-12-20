@@ -4,8 +4,8 @@ The web dashboard for teachers and admins. Two sections:
 - **Lab PCs** (ADR 0009): PCs and who's signed in, the app catalog (ADR 0007), rooms and their
   teachers, the activity log and its switch (ADR 0008), and the record of changes.
 - **Accounts** (ADR 0010): everyone signed in can find a student and reset their password;
-  account admins also import the school's student list, edit students, settle the import's
-  decisions, manage staff accounts and read the history.
+  account admins also import the school's student list, edit students (one at a time or many
+  ticked at once), settle the import's decisions, manage staff accounts and read the history.
 
 It's a Next.js app (App Router, TypeScript) with Tailwind, shadcn/ui and SWR.
 

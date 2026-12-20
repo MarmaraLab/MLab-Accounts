@@ -55,6 +55,7 @@ class Outcome:
     staff: StaffMember | None = None
 
 ROLE_LABELS = {"teacher": "Öğretmenler", "admin": "Yöneticiler"}  # slip page titles for staff
+BULK_ACTIONS = ("reset", "move", "disable", "enable")
 
 
 class Registry:
@@ -159,19 +160,64 @@ class Registry:
             people.append(person)
         try:
             for person in people:
-                password = passwords.generate(person.username, person.full_name)
-                self.dir.reset_password(person.username, password)
-                # This school year's class, or the latest one if they aren't enrolled this year.
-                current = self.db.person(id=person.id, year=current_school_year())
-                if not current.klass:
-                    current = self.db.person(id=person.id, year=self.latest_year(person.id))
-                issued.append(slips.Slip(person.username, password, person.given, person.surname,
-                                         current.klass or ""))
-                self.db.log("reset", person.id)
-                out.reset.append(person.username)
+                self._reset_one(person, issued, out)
         finally:
             self._write_slips(issued, "reset", out)
         return out
+
+    def _reset_one(self, person: Person, issued: list[slips.Slip], out: Outcome) -> None:
+        password = passwords.generate(person.username, person.full_name)
+        self.dir.reset_password(person.username, password)
+        # This school year's class, or the latest one if they aren't enrolled this year.
+        current = self.db.person(id=person.id, year=current_school_year())
+        if not current.klass:
+            current = self.db.person(id=person.id, year=self.latest_year(person.id))
+        issued.append(slips.Slip(person.username, password, person.given, person.surname, current.klass or ""))
+        self.db.log("reset", person.id)
+        out.reset.append(person.username)
+
+    def bulk(self, action: str, usernames: list[str], year: int,
+             klass: str | None = None) -> tuple[Outcome, list[tuple[str, str]]]:
+        """One action for many students (ADR 0010): "reset", "move" (to `klass`), "disable", or
+        "enable" (in `klass`, or their class this year). Each student succeeds or fails alone, so
+        a refusal halfway never loses the passwords already set; the failures come back with
+        their reasons. Class groups and home folders are synced once, at the end."""
+        from ldap3.core.exceptions import LDAPException
+
+        if action not in BULK_ACTIONS:
+            raise ValueError(f"bilinmeyen işlem: {action!r}")
+        if action == "move" and not klass:
+            raise ValueError("sınıf adı girin, ör. 9-A")
+        klass = normalize_class(klass) if klass else None
+        out, issued, jobs, failed = Outcome(), [], [], []
+        try:
+            for username in dict.fromkeys(usernames):
+                try:
+                    person = self._student(username, year)
+                    if action == "reset":
+                        if person.status != "active":
+                            raise ValueError(f"{username}: aktif öğrenci değil")
+                        self._reset_one(person, issued, out)
+                    elif action == "move":
+                        if person.klass != klass:
+                            self.move(username, klass, year, sync=False)
+                            out.moved.append(username)
+                    elif action == "disable":
+                        if person.status == "active":
+                            self._disable(person, out)
+                    elif person.status != "active":
+                        jobs.append(self._enable(person, klass, year, out))
+                except (ValueError, LDAPException) as e:
+                    failed.append((username, str(e)))
+        finally:
+            try:
+                if out.moved or out.disabled or out.reactivated:
+                    self.sync_groups(year)
+                if jobs:
+                    out.homes_done = len(self.ensure_homes(jobs))
+            finally:
+                self._write_slips(issued, "reset", out)
+        return out, failed
 
     def resolve(self, review_id: int, decision: str) -> Outcome:
         """decision: "same" (the existing student, renamed), "new" (a reused number), "dismiss"."""
@@ -221,7 +267,7 @@ class Registry:
         self.dir.set_name(person.username, given, surname)
         self.db.set_name(person.id, given, surname)
 
-    def move(self, username: str, klass: str, year: int) -> None:
+    def move(self, username: str, klass: str, year: int, *, sync: bool = True) -> None:
         person = self._student(username, year)
         if person.status != "active":
             raise ValueError(f"{username} devre dışı: önce sınıfıyla yeniden etkinleştirin")
@@ -229,7 +275,8 @@ class Registry:
         self.dir.set_class(person.username, klass)
         self.db.enroll(person.id, year, klass)
         self.db.log("class", person.id, f"{year} {klass}")
-        self.sync_groups(year)
+        if sync:
+            self.sync_groups(year)
 
     def set_active(self, username: str, active: bool, year: int, klass: str | None = None) -> Outcome:
         """Disable, or enable again in `klass` (or the class they're already in this year)."""
@@ -240,17 +287,21 @@ class Registry:
                 self._disable(person, out)
                 self.sync_groups(year)
             return out
+        self._finish(year, [self._enable(person, klass, year, out)], out)
+        return out
+
+    def _enable(self, person: Person, klass: str | None, year: int, out: Outcome) -> homes.HomeJob:
+        """Enables the account in `klass` (or its class this year); the home folder job is the caller's."""
         klass = normalize_class(klass) if klass else person.klass
         if not klass:
-            raise ValueError(f"{username} için {year} sınıfı yok: etkinleştirmek için sınıf girin")
+            raise ValueError(f"{person.username} için {year} sınıfı yok: etkinleştirmek için sınıf girin")
         self.dir.set_enabled(person.username, True)
         self.dir.set_class(person.username, klass)
         if person.status != "active":
             self.db.set_status(person.id, "active")
         self.db.enroll(person.id, year, klass)
         out.reactivated.append(person.username)
-        self._finish(year, [self._home_job(person.username, person.ad_sid)], out)
-        return out
+        return self._home_job(person.username, person.ad_sid)
 
     # Staff (ADR 0010) -------------------------------------------------------------------
 

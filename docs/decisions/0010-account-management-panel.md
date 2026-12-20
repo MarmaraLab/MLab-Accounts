@@ -20,7 +20,7 @@ into the school's larger lab app.
 
 | Section | What it does |
 | --- | --- |
-| Students | Search by name, number, username or class. A student's page shows their classes by year and their history; there an account admin fixes the name, changes the class, or disables and re-enables the account. |
+| Students | Search by name, number, username or class. A student's page shows their classes by year and their history; there an account admin fixes the name, changes the class, or disables and re-enables the account. Account admins can also tick students in the list (or a whole class at once) to reset their passwords, move them to a class, or disable and re-enable them together. |
 | Password reset | A new initial password, shown once, to read out or print. The student must change it at the next sign-in. |
 | Import | Upload the school's `.xlsx`, `.xls` or `.csv`. A preview shows who would be created, moved, brought back or disabled, and what needs a decision. Nothing changes until it's confirmed. The new accounts' slips come back as a page to print. Its Decisions tab holds the reused-number cases (ADR 0004) as buttons: the same student, a new one, or ignore the row. |
 | Staff | Add a teacher or admin with their name and role; disable one who leaves; reset their password. |
@@ -33,7 +33,7 @@ into the school's larger lab app.
 | Reset a student's password | Yes | Yes | Yes |
 | Find a student: by name, number or username, at most 20 results, active students only | Yes | Yes | Yes |
 | The full student list, a student's page and history | No | No | Yes |
-| Import, decisions, edit students | No | No | Yes |
+| Import, decisions, edit students, actions on many students at once | No | No | Yes |
 | Staff: add, disable, reset, change role | No | No | Yes |
 
 Teachers can reset any active student's password, not only their own classes': there's no
@@ -81,6 +81,11 @@ server holds neither:
 - Applying a preview is refused if a student changed after it was made, by another import, an
   edit or a decision. Password resets and staff changes don't count: they can't change a plan.
 - Disabling students needs their number typed in, as on the command line.
+
+**Actions on many students** go to the registry as one request, of at most 1,000 students. The
+registry does each student on its own: one that AD refuses is reported with the reason, and the
+others still go through, so a refusal halfway never loses the passwords already set. Class groups
+and home folders are updated once, at the end. Teachers reset one student at a time.
 
 **Every change is recorded** with who made it: from the dashboard, the user's account; from the
 command line, `<user> (command line)`.

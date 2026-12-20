@@ -12,9 +12,11 @@ import { SimpleSelect } from "@/components/simple-select"
 import { LoadError, PageHeader, TableSkeleton } from "@/components/states"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Confirm, PasswordsDialog, errorText, fold, schoolYear } from "@/features/accounts/shared"
+import { BulkActions } from "@/features/accounts/bulk-actions"
 import { StudentSheet } from "@/features/accounts/student-sheet"
 
 export function StudentsView() {
@@ -140,6 +142,7 @@ function AllStudents() {
   const [klass, setKlass] = useState(ALL)
   const [text, setText] = useState("")
   const [open, setOpen] = useState<string | null>(null)
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
   const { reset, dialogs } = useReset()
 
   const params = new URLSearchParams({ status })
@@ -154,6 +157,19 @@ function AllStudents() {
       (s) => fold(s.name).includes(q) || s.username.includes(q) || s.number.includes(q),
     )
   }, [data, text])
+
+  // Only ticked rows on screen count: a filter that hides a row leaves it out of an action.
+  const selected = shown.filter((s) => picked.has(s.username))
+  const allTicked = shown.length > 0 && selected.length === shown.length
+  const pick = (usernames: string[], on: boolean) =>
+    setPicked((old) => {
+      const next = new Set(old)
+      for (const u of usernames) {
+        if (on) next.add(u)
+        else next.delete(u)
+      }
+      return next
+    })
 
   const classOptions = [
     { value: ALL, label: "Tüm sınıflar" },
@@ -188,6 +204,7 @@ function AllStudents() {
         />
         {data && <span className="text-muted-foreground text-sm">{plural(shown.length, "öğrenci")}</span>}
       </div>
+      <BulkActions selected={selected} classes={classes?.classes ?? []} onClear={() => setPicked(new Set())} />
       {error ? (
         <LoadError error={error} />
       ) : isLoading || !data ? (
@@ -197,6 +214,14 @@ function AllStudents() {
           <Table>
             <TableHeader>
               <TableRow>
+                <TableHead className="w-0">
+                  <Checkbox
+                    checked={allTicked}
+                    disabled={shown.length === 0}
+                    onCheckedChange={() => pick(shown.map((s) => s.username), !allTicked)}
+                    aria-label="Hepsini seç"
+                  />
+                </TableHead>
                 <TableHead>Ad Soyad</TableHead>
                 <TableHead>Kullanıcı adı</TableHead>
                 <TableHead>No</TableHead>
@@ -208,13 +233,25 @@ function AllStudents() {
             <TableBody>
               {shown.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-muted-foreground h-24 text-center">
+                  <TableCell colSpan={7} className="text-muted-foreground h-24 text-center">
                     {data.students.length === 0 ? "Henüz öğrenci yok." : "Eşleşen öğrenci yok."}
                   </TableCell>
                 </TableRow>
               )}
               {shown.map((s) => (
-                <TableRow key={s.username} className="cursor-pointer" onClick={() => setOpen(s.username)}>
+                <TableRow
+                  key={s.username}
+                  className="cursor-pointer"
+                  data-state={picked.has(s.username) ? "selected" : undefined}
+                  onClick={() => setOpen(s.username)}
+                >
+                  <TableCell onClick={(e) => e.stopPropagation()}>
+                    <Checkbox
+                      checked={picked.has(s.username)}
+                      onCheckedChange={(on) => pick([s.username], on === true)}
+                      aria-label={`${s.name} seç`}
+                    />
+                  </TableCell>
                   <TableCell className="font-medium">{s.name}</TableCell>
                   <TableCell className="font-mono">{s.username}</TableCell>
                   <TableCell className="tabular-nums">{s.number}</TableCell>

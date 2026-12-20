@@ -183,3 +183,51 @@ def test_a_number_with_a_different_name_waits_for_a_decision(setup):
     assert out["disabled"] == ["26-663"] and out["created"] == ["26-663b"]
     assert out["passwords"][0]["name"] == "Mehmet Demir"
     assert client.get("/api/accounts/reviews", headers=ADMIN).json()["reviews"] == []
+
+
+def test_bulk_actions_go_student_by_student_and_sync_groups_once(setup):
+    from ldap3.core.exceptions import LDAPException
+
+    client, directory, cfg, _ = setup
+    plan = preview(client).json()
+    client.post(f"/api/accounts/import/{plan['id']}/apply", json={}, headers=ADMIN)
+    bulk = "/api/accounts/students/bulk"
+    assert client.post(bulk, json={"action": "reset", "usernames": ["26-1409"]}, headers=TEACHER).status_code == 403
+    for bad in ({"action": "delete", "usernames": ["26-1409"]}, {"action": "reset", "usernames": []},
+                {"action": "move", "usernames": ["26-1409"]}, {"action": "reset", "usernames": "26-1409"}):
+        assert client.post(bulk, json=bad, headers=ADMIN).status_code == 400, bad
+
+    # AD refusing one student doesn't lose the passwords already set for the others.
+    real = directory.reset_password
+
+    def refuse_663(username, password):
+        if username == "26-663":
+            raise LDAPException("refused")
+        real(username, password)
+
+    directory.reset_password = refuse_663
+    out = client.post(bulk, json={"action": "reset", "usernames": ["26-1409", "26-663", "26-100", "nope"]},
+                      headers=ADMIN).json()
+    assert out["reset"] == ["26-1409", "26-100"]
+    assert {p["username"]: p["password"] for p in out["passwords"]} == {
+        u: directory.users[u]["password"] for u in ("26-1409", "26-100")}
+    assert [f["username"] for f in out["failed"]] == ["26-663", "nope"]
+    assert directory.users["26-100"]["password"] in out["slips"]
+    directory.reset_password = real
+
+    syncs = []
+    set_members = directory.set_group_members
+    directory.set_group_members = lambda dn, members: syncs.append(dn) or set_members(dn, members)
+    out = client.post(bulk, json={"action": "move", "usernames": ["26-1409", "26-663", "26-100"], "class": "10b"},
+                      headers=ADMIN).json()
+    assert out["moved"] == ["26-1409", "26-663"] and out["failed"] == []  # 26-100 was in 10-B already
+    assert len(syncs) == 2  # each class group written once, not once per student
+    assert directory.groups["CN=class-10-B,OU=Classes"] == {f"CN={u},OU=Students" for u in ("26-1409", "26-663", "26-100")}
+
+    out = client.post(bulk, json={"action": "disable", "usernames": ["26-1409", "26-663"]}, headers=ADMIN).json()
+    assert out["disabled"] == ["26-1409", "26-663"] and not directory.users["26-663"]["enabled"]
+    out = client.post(bulk, json={"action": "reset", "usernames": ["26-663"]}, headers=ADMIN).json()
+    assert out["reset"] == [] and "aktif öğrenci değil" in out["failed"][0]["error"]
+    out = client.post(bulk, json={"action": "enable", "usernames": ["26-1409", "26-663", "26-100"]}, headers=ADMIN).json()
+    assert out["reactivated"] == ["26-1409", "26-663"] and out["homesDone"] == 2  # in 10-B, their class this year
+    assert directory.users["26-663"]["enabled"] and directory.users["26-663"]["klass"] == "10-B"
