@@ -210,6 +210,8 @@ Other rules:
   - It installs the host packages and restores `/var/lib/mlab` and the home folders.
   - It sets the quota projects again: project IDs aren't extended attributes, so restic doesn't
     keep them.
+    - `mlab-registry homes --apply` does this, in the registry container once the normal run
+      below has started it.
   - Then it continues as a normal run, which finds the domain and doesn't provision it.
   - The DC returns under its old name. `samba-tool domain backup restore` insists on a new name,
     to keep two copies of one DC apart. With a single DC whose old machine is gone, the offline

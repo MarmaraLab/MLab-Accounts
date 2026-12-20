@@ -21,6 +21,7 @@ uv run mlab-registry import students.xlsx --apply    # creates/updates accounts,
 uv run mlab-registry review                          # conflicts that need a human decision
 uv run mlab-registry reset 26-1409                   # new initial password + slip
 uv run mlab-registry list --class 9-A
+uv run mlab-registry homes --apply                   # every account's H: folder and quota again (below)
 uv run mlab-registry serve                           # the web service for the dashboard (below)
 ```
 
@@ -59,6 +60,20 @@ change is recorded with the dashboard user's account; changes from the command l
 `OU=Staff`, with an `H:` folder (`MLAB_QUOTA_STAFF`) and the groups their role needs:
 `MLAB_TEACHERS_GROUP`, `MLAB_ADMINS_GROUP` and `MLAB_ACCOUNT_ADMINS_GROUP`. Those groups must
 exist; they're the ones the PC server's dashboard settings name.
+
+## Home folders after a restore (`homes`)
+
+The nightly backup (ADR 0011) keeps the home folders' files, owners and ACLs, but not their XFS
+quota projects. `mlab-registry homes` (a dry run unless `--apply`) sets them again, and also
+repairs folders and quotas that drifted:
+- **Which accounts:** every student and staff account in the registry's database, disabled ones
+  too (leavers keep their folders). Name usernames to do only those; `-v` lists every account.
+- **What each gets:** what account creation gives it, with the same commands: the folder, its NT
+  ACL (hand changes to the top folder's ACL are undone), and an XFS project with the account's RID
+  as its ID and a hard limit of `MLAB_QUOTA_DEFAULT` (students) or `MLAB_QUOTA_STAFF` (staff).
+  With `none`, no project is set and existing limits stay as they are.
+- It doesn't contact AD: the SIDs come from the database. `xfs_quota` tags every file in a folder,
+  so a restore takes a while; progress shows every 100 folders, and re-running is safe.
 
 ## Where it runs
 

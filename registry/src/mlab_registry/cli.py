@@ -7,7 +7,7 @@ import getpass
 import sys
 from pathlib import Path
 
-from mlab_registry import passwords
+from mlab_registry import homes, passwords
 from mlab_registry.classes import class_order
 from mlab_registry.config import Config, ConfigError, load_env_file
 from mlab_registry.db import Database
@@ -152,6 +152,55 @@ def cmd_list(args, cfg: Config, db: Database) -> int:
     return 0
 
 
+HOMES_BATCH = 100  # folders per script run in `homes`, so a long run shows its progress
+
+
+def cmd_homes(args, cfg: Config, db: Database) -> int:
+    """Folders, NT ACLs and quota projects for the registry's accounts, as account creation makes
+    them: after a restore (restic doesn't keep XFS project IDs, ADR 0011) or when quotas drift."""
+    cfg.require_homes()
+    accounts, no_sid = homes.registry_accounts(cfg, db)
+    if args.usernames:
+        wanted = set(args.usernames)
+        unknown = wanted - {a.job.username for a in accounts} - set(no_sid)
+        if unknown:
+            raise ValueError("not accounts the registry made: " + ", ".join(sorted(unknown)))
+        accounts = [a for a in accounts if a.job.username in wanted]
+        no_sid = [u for u in no_sid if u in wanted]
+    jobs = [a.job for a in accounts]
+    homes.script(cfg, jobs)  # checks every value before anything runs
+    print(f"Home folders in {cfg.homes_path}, with their NT ACL and quota project:")
+    for label, staff, quota, setting in (("students", False, cfg.quota_default, "MLAB_QUOTA_DEFAULT"),
+                                         ("staff", True, cfg.quota_staff, "MLAB_QUOTA_STAFF")):
+        group = [a for a in accounts if a.staff == staff]
+        active = sum(a.active for a in group)
+        limit = f"quota {quota} each" if quota else f"no quota ({setting}=none)"
+        print(f"  {label:<9} {len(group):>5}  ({active} active, {len(group) - active} disabled), {limit}")
+    if no_sid:
+        print(f"  skipped   {len(no_sid):>5}  no AD SID in the registry: {', '.join(no_sid)}")
+    if args.verbose:
+        print()
+        for a in accounts:
+            print(f"  {a.job.username:<21} {'staff' if a.staff else 'student':<8}"
+                  f" {'active' if a.active else 'disabled':<9} {a.job.quota or 'no quota'}")
+    if not args.apply:
+        print("\nDry run: nothing was changed. Add --apply to set them.")
+        return 0
+    if not jobs:
+        print("\nNothing to do.")
+        return 0
+    print()
+    done = 0
+    try:
+        for start in range(0, len(jobs), HOMES_BATCH):
+            done += len(homes.ensure(cfg, jobs[start:start + HOMES_BATCH]))
+            if len(jobs) > HOMES_BATCH:
+                print(f"  {done}/{len(jobs)}", flush=True)
+    finally:
+        print(f"home folders ready: {done} of {len(jobs)}")
+    return 0
+
+
 def cmd_serve(args, cfg: Config, db: Database) -> int:
     """The web service the PC server passes the dashboard's Accounts section to (ADR 0010)."""
     import uvicorn
@@ -204,6 +253,13 @@ def build_parser() -> argparse.ArgumentParser:
     lst.add_argument("--year", type=int, default=current_school_year())
     lst.add_argument("--all", action="store_true", help="include former students")
     lst.set_defaults(func=cmd_list)
+
+    hm = sub.add_parser("homes", help="set every account's home folder, NT ACL and quota again, "
+                                      "e.g. after a restore (dry run unless --apply)")
+    hm.add_argument("usernames", nargs="*", help="only these accounts (default: all, disabled ones too)")
+    hm.add_argument("--apply", action="store_true", help="make the changes")
+    hm.add_argument("-v", "--verbose", action="store_true", help="list every account")
+    hm.set_defaults(func=cmd_homes)
 
     sub.add_parser("serve", help="run the web service for the dashboard's Accounts section").set_defaults(
         func=cmd_serve)

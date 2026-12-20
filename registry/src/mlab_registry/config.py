@@ -93,6 +93,11 @@ class Config:
         if not self.ldap_url.lower().startswith("ldaps://"):
             raise ConfigError("MLAB_LDAP_URL must be ldaps:// (passwords are sent to AD)")
 
+    def require_homes(self) -> None:
+        """Check the settings needed to make home folders (`samba-tool ntacl set` names the share)."""
+        if not self.home_share:
+            raise ConfigError("missing settings: MLAB_HOME_SHARE (see registry/.env.example)")
+
     def require_server(self) -> None:
         """Check the settings `mlab-registry serve` needs, on top of require_directory."""
         self.require_directory()

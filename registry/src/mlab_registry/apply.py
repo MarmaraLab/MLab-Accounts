@@ -73,7 +73,7 @@ class Registry:
     # Building blocks --------------------------------------------------------------------
 
     def _home_job(self, username: str, sid: str) -> homes.HomeJob:
-        return homes.HomeJob(username, sid, self.cfg.quota_default)
+        return homes.student_job(self.cfg, username, sid)
 
     def _create(self, row: Row, year: int, out: Outcome, issued: list[slips.Slip],
                 jobs: list[homes.HomeJob]) -> Person:
@@ -340,7 +340,7 @@ class Registry:
                                           accounts=accounts, ad_guid=guid, ad_sid=sid)
             self.dir.set_member_of(username, groups, self._managed_groups)
             out.created.append(username)
-            out.homes_done = len(self.ensure_homes([homes.HomeJob(username, sid, self.cfg.quota_staff)]))
+            out.homes_done = len(self.ensure_homes([homes.staff_job(self.cfg, username, sid)]))
         finally:
             self._write_slips(issued, "staff", out)
         return out
