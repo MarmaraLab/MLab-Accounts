@@ -28,8 +28,15 @@ Three ways to put screens in a web page were weighed:
 **Where it runs:**
 - The WebAPI is a container next to the PC server (`veyon-cli webapi runserver`), from Veyon's
   own Ubuntu package. It listens on the server's loopback only and holds no keys.
-- The PC server signs in to each PC with the Veyon key pair the PCs already trust (ADR 0006):
-  `MLAB_PCS_VEYON_KEY_NAME` and the private key's file, `MLAB_PCS_VEYON_PRIVATE_KEY`.
+- The PC server signs in to each PC with a Veyon key pair that PC already trusts (ADR 0006):
+  - **A lab PC in a room:** its room's own key pair (`room-<room>`, agent 0.9.0), which the server
+    keeps in its database and hands out with `MLAB_PCS_VEYON_CONFIG`. Then screens need only
+    `MLAB_PCS_VEYON_WEBAPI`.
+  - **Any other PC** (a teacher PC, which doesn't trust its own room's key, or a PC in no room):
+    an optional configured key pair, `MLAB_PCS_VEYON_KEY_NAME` and the private key's file,
+    `MLAB_PCS_VEYON_PRIVATE_KEY`. Without it, those PCs show no screen.
+  - A connection made with a room's old key isn't reused after `mlab-pcs rooms veyon-key`; the
+    server signs in again with the new one, which the PC trusts from its next check-in.
 - The key travels in each sign-in request, so `MLAB_PCS_VEYON_WEBAPI` may be plain HTTP only on
   the same machine.
 - One connection per PC is shared by everyone watching it. The WebAPI drops a connection after a
@@ -92,8 +99,8 @@ screen (1920×1080). Several connections to the one laptop stand in for a room.
   - Several rooms watched at once would need a limit, for example one room per teacher.
   - The WebAPI's default limit is 32 connections: one room of 30 fits, two don't.
   - The WebAPI runs with `MALLOC_ARENA_MAX=2`.
-- **The server holds the Veyon private key,** so whoever controls the server can view every
-  screen. The server can already install software on every PC (ADR 0007).
+- **The server holds every room's Veyon private key,** so whoever controls the server can view
+  every screen. The server can already install software on every PC (ADR 0007).
 - **Veyon's access rules on the PCs** (ADR 0006: teachers, for their own room) must also allow
   the server's address. The trial has no such rules.
 - **The traffic runs from the server to the PCs,** not from a teacher's PC to the PCs. Where the

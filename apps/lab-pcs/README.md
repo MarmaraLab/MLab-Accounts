@@ -180,9 +180,11 @@ the Veyon connection to each PC being watched (about 17 MB each while someone wa
 1. Run the WebAPI on the server, listening on loopback only, with `MALLOC_ARENA_MAX=2` so memory
    goes back after watching. The trial's `spikes/samba-ad-trial/veyon-master/webapi.sh` runs it
    in Docker from Veyon's Ubuntu package.
-2. Set `MLAB_PCS_VEYON_WEBAPI` (such as `http://127.0.0.1:11080`), `MLAB_PCS_VEYON_KEY_NAME`
-   and `MLAB_PCS_VEYON_PRIVATE_KEY`: the private half of the key pair the PCs trust. Keep that
-   file readable by the server's user only.
+2. Set `MLAB_PCS_VEYON_WEBAPI` (such as `http://127.0.0.1:11080`). The server signs in to a lab
+   PC with its room's own key, which the PC gets with `MLAB_PCS_VEYON_CONFIG`. For other PCs
+   (teacher PCs, PCs in no room), also set `MLAB_PCS_VEYON_KEY_NAME` and
+   `MLAB_PCS_VEYON_PRIVATE_KEY`: a key pair those PCs trust (`MLAB_PCS_VEYON_KEYS_DIR`). Keep
+   that file readable by the server's user only.
 3. If the PCs' Veyon access rules allow only teacher PCs, allow the server's address too.
 
 ## Activity log (ADR 0008)

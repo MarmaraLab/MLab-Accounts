@@ -183,7 +183,8 @@ class Settings:
     oidc_client_secret: str = ""
     oidc_ca_file: str = ""
     oidc_mfa: str = "admins"
-    # Screens in the dashboard, through Veyon's WebAPI (spike): its address, and the key it signs in to PCs with.
+    # Screens in the dashboard, through Veyon's WebAPI (ADR 0013): its address, and the key it signs in with to
+    # PCs without a room key of their own (teacher PCs, PCs in no room).
     veyon_webapi: str = ""
     veyon_key_name: str = "teacher"
     veyon_private_key: str = ""
@@ -433,7 +434,7 @@ class Settings:
             if not self.dashboard_on:
                 errors.append("MLAB_PCS_OIDC_ISSUER needs the dashboard's groups (MLAB_PCS_ADMINS, ...)")
         if self.veyon_webapi:
-            # The private key travels in every sign-in to a PC, so plain HTTP only on this machine.
+            # A private key travels in every sign-in to a PC, so plain HTTP only on this machine.
             m = re.fullmatch(r"(https?)://(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?", self.veyon_webapi)
             if not m:
                 errors.append("MLAB_PCS_VEYON_WEBAPI must be the WebAPI's address, such as http://127.0.0.1:11080")
@@ -441,8 +442,13 @@ class Settings:
                 errors.append("MLAB_PCS_VEYON_WEBAPI must be https:// unless it's on this machine")
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", self.veyon_key_name):
                 errors.append("MLAB_PCS_VEYON_KEY_NAME must be the Veyon key's name, such as teacher")
-            if not Path(self.veyon_private_key or "/nonexistent").is_file():
+            # Lab PCs in a room are reached with the room's own key, which they get only with
+            # MLAB_PCS_VEYON_CONFIG; the configured key is for every other PC.
+            if self.veyon_private_key and not Path(self.veyon_private_key).is_file():
                 errors.append("MLAB_PCS_VEYON_PRIVATE_KEY must be the Veyon key's private PEM file")
+            elif not self.veyon_private_key and not self.veyon_config:
+                errors.append("MLAB_PCS_VEYON_WEBAPI needs MLAB_PCS_VEYON_CONFIG (rooms' own keys) or "
+                              "MLAB_PCS_VEYON_PRIVATE_KEY")
             if not self.dashboard_on:
                 errors.append("MLAB_PCS_VEYON_WEBAPI needs the dashboard's groups (MLAB_PCS_ADMINS, ...)")
         if self.dashboard_dir and not (Path(self.dashboard_dir) / "index.html").is_file():

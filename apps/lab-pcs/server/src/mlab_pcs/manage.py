@@ -39,7 +39,7 @@ from mlab_pcs.auth import Authenticator
 from mlab_pcs.config import ACTIVITY_KINDS, ROLE_NAMES, Settings, activity_kinds, activity_text, valid_room
 from mlab_pcs.db import Database, Pc, WebSession, iso
 from mlab_pcs.oidc import Oidc, OidcError, safe_next
-from mlab_pcs.screens import Screens, ScreenError
+from mlab_pcs.screens import Screens, ScreenError, VeyonKey, key_for
 from mlab_pcs.staff import ADMIN, TEACHER, Directory, DirectoryError, Person
 
 log = logging.getLogger(__name__)
@@ -348,10 +348,10 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             await run_in_threadpool(changed, session, "PC changed", f"{name}: {', '.join(done)}")
         return JSONResponse(_pc_json(await run_in_threadpool(db.pc, name), settings, now()))
 
-    # --- Screens, through Veyon's WebAPI (spike) -------------------------------------------
+    # --- Screens, through Veyon's WebAPI (ADR 0013) -----------------------------------------
 
-    def screen_host(session: WebSession, name: str) -> Pc | Response:
-        """The PC to show, if this user may see it and it's on; otherwise the refusal."""
+    def screen_host(session: WebSession, name: str) -> tuple[Pc, VeyonKey] | Response:
+        """The PC to show and the key it trusts, if this user may see it and it's on; otherwise the refusal."""
         if screens is None:
             return error("ekranlar kurulmamış", 404)
         pc = may_see(session, name.upper()) if _PC.match(name) else None
@@ -359,28 +359,33 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             return error(f"bilinmeyen bilgisayar: {name}", 404)
         if not pc.address or not settings.is_online(pc.last_seen, now()):
             return error("bilgisayar kapalı", 409)
-        return pc
+        key = key_for(settings, pc, db.room(pc.room) if pc.room else None)
+        if key is None:
+            return error("bu bilgisayar için Veyon anahtarı yok", 409)
+        return pc, key
 
     async def pc_screen(request: Request, session: WebSession) -> Response:
-        pc = await run_in_threadpool(screen_host, session, request.path_params["pc"])
-        if isinstance(pc, Response):
-            return pc
+        target = await run_in_threadpool(screen_host, session, request.path_params["pc"])
+        if isinstance(target, Response):
+            return target
+        pc, key = target
         assert screens is not None and pc.address
         try:
-            jpeg = await screens.frame(pc.address, _width(request, 320), SCREEN_QUALITY)
+            jpeg = await screens.frame(pc.address, key, _width(request, 320), SCREEN_QUALITY)
         except ScreenError as e:
             return error(str(e), e.status)
         return Response(jpeg, media_type="image/jpeg")
 
     async def pc_live(request: Request, session: WebSession) -> Response:
         """The screen as it changes, as one long multipart response that an <img> plays (MJPEG)."""
-        pc = await run_in_threadpool(screen_host, session, request.path_params["pc"])
-        if isinstance(pc, Response):
-            return pc
+        target = await run_in_threadpool(screen_host, session, request.path_params["pc"])
+        if isinstance(target, Response):
+            return target
+        pc, key = target
         assert screens is not None and pc.address
         host, width = pc.address, _width(request, 1280)
         try:
-            first = await screens.frame(host, width, LIVE_QUALITY)
+            first = await screens.frame(host, key, width, LIVE_QUALITY)
         except ScreenError as e:
             return error(str(e), e.status)
         log.info("Screens: %s watches %s live", session.account, pc.name)
@@ -404,7 +409,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
                         last_check = loop.time()
                         if await run_in_threadpool(session_of, request) is None:
                             break
-                    jpeg = await screens.frame(host, width, LIVE_QUALITY)
+                    jpeg = await screens.frame(host, key, width, LIVE_QUALITY)
             except ScreenError as e:
                 log.info("Screens: live view of %s ended: %s", pc.name, e)
             finally:
@@ -415,20 +420,21 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         return StreamingResponse(frames(), media_type="multipart/x-mixed-replace; boundary=frame")
 
     async def pc_lock(request: Request, session: WebSession) -> Response:
-        pc = await run_in_threadpool(screen_host, session, request.path_params["pc"])
-        if isinstance(pc, Response):
-            return pc
+        target = await run_in_threadpool(screen_host, session, request.path_params["pc"])
+        if isinstance(target, Response):
+            return target
+        pc, key = target
         assert screens is not None and pc.address
         try:
             if request.method == "PUT":
                 body = await _body(request)
                 if body is None or not isinstance(body.get("locked"), bool):
                     return error("bad request", 400)
-                locked = await screens.set_locked(pc.address, body["locked"])
+                locked = await screens.set_locked(pc.address, key, body["locked"])
                 await run_in_threadpool(changed, session, "Screen locked" if body["locked"] else "Screen unlocked",
                                         pc.name)
                 return JSONResponse({"locked": locked})
-            return JSONResponse({"locked": await screens.locked(pc.address)})
+            return JSONResponse({"locked": await screens.locked(pc.address, key)})
         except ScreenError as e:
             return error(str(e), e.status)
 

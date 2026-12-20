@@ -1,24 +1,28 @@
-"""PCs' screens for the dashboard, through Veyon's WebAPI (spike for ADR 0006).
+"""PCs' screens for the dashboard, through Veyon's WebAPI (ADR 0013).
 
 The WebAPI keeps a Veyon connection to each PC someone is watching, and hands out its screen as a
-JPEG, scaled to the size asked for. This module signs in to a PC once with the Veyon key, shares
-that connection between everyone watching it, and leaves it to the WebAPI to drop it after a
-minute without requests. The WebAPI does the Veyon protocol; nothing here speaks it.
+JPEG, scaled to the size asked for. This module signs in to a PC once, with the key that PC
+trusts (key_for: its room's own key, else the configured one), shares that connection between
+everyone watching it, and leaves it to the WebAPI to drop it after a minute without requests. The
+WebAPI does the Veyon protocol; nothing here speaks it.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import httpx2 as httpx
 
+from mlab_pcs import agentconfig, veyonkeys
 from mlab_pcs.config import Settings
+from mlab_pcs.db import Pc, Room
 
 log = logging.getLogger(__name__)
 
@@ -37,10 +41,38 @@ class ScreenError(Exception):
         self.status = status
 
 
+@dataclass(frozen=True)
+class VeyonKey:
+    """A Veyon key pair's name and private half (PEM), to sign in to PCs that trust its public half."""
+    name: str
+    pem: str = field(repr=False)
+
+    @property
+    def id(self) -> str:
+        """Tells keys apart, so a connection made with an old key isn't reused with a new one."""
+        return f"{self.name}:{hashlib.sha256(self.pem.encode()).hexdigest()[:16]}"
+
+
+def key_for(settings: Settings, pc: Pc, room: Room | None) -> VeyonKey | None:
+    """The key a PC trusts: its room's own key pair, for a lab PC in a room (agent 0.9.0), else the
+    configured one (MLAB_PCS_VEYON_KEY_NAME, MLAB_PCS_VEYON_PRIVATE_KEY). Rooms' keys reach PCs only
+    with MLAB_PCS_VEYON_CONFIG, and a teacher PC doesn't trust its own room's key. None: no key we
+    have opens this PC."""
+    if settings.veyon_config and room is not None and room.veyon_key and pc.role != agentconfig.TEACHER:
+        return VeyonKey(veyonkeys.key_name(room.name), room.veyon_key)
+    if settings.veyon_private_key:
+        try:   # read each time, so a replaced file needs no restart
+            return VeyonKey(settings.veyon_key_name, Path(settings.veyon_private_key).read_text())
+        except OSError as e:
+            log.error("Screens: can't read MLAB_PCS_VEYON_PRIVATE_KEY: %s", e)
+    return None
+
+
 @dataclass
 class _Connection:
     uid: str
     fresh: bool          # just signed in: the first picture may not be there yet
+    key: str = ""        # VeyonKey.id of the key it was made with
 
 
 class Screens:
@@ -48,8 +80,6 @@ class Screens:
                  clock: Callable[[], float] = time.monotonic,
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
         self._api = settings.veyon_webapi + "/api/v1"
-        self._key_name = settings.veyon_key_name
-        self._key_file = Path(settings.veyon_private_key)
         self._clock = clock
         self._sleep = sleep
         self._connections: dict[str, _Connection] = {}
@@ -59,10 +89,7 @@ class Screens:
 
     async def aclose(self) -> None:
         for host, c in list(self._connections.items()):
-            try:
-                await self._client.delete(f"{self._api}/authentication/{host}", headers={"Connection-Uid": c.uid})
-            except httpx.HTTPError:
-                pass
+            await self._sign_out(host, c)
         self._connections.clear()
         await self._client.aclose()
 
@@ -71,11 +98,11 @@ class Screens:
         """How many PCs have a connection open."""
         return len(self._connections)
 
-    async def frame(self, host: str, width: int, quality: int) -> bytes:
+    async def frame(self, host: str, key: VeyonKey, width: int, quality: int) -> bytes:
         """The PC's screen now, as a JPEG `width` pixels wide."""
         params = {"format": "jpeg", "quality": str(quality), "width": str(width)}
         for attempt in (1, 2):
-            c = await self._connection(host)
+            c = await self._connection(host, key)
             deadline = self._clock() + READY_SECONDS
             while True:
                 r = await self._call("GET", "framebuffer", c.uid, params=params)
@@ -92,25 +119,25 @@ class Screens:
             raise ScreenError(f"ekran alınamadı ({_message(r)})")
         raise AssertionError("unreachable")
 
-    async def locked(self, host: str) -> bool:
-        feature = await self._feature(host, SCREEN_LOCK)
+    async def locked(self, host: str, key: VeyonKey) -> bool:
+        feature = await self._feature(host, key, SCREEN_LOCK)
         return bool(feature.get("active"))
 
-    async def set_locked(self, host: str, locked: bool) -> bool:
+    async def set_locked(self, host: str, key: VeyonKey, locked: bool) -> bool:
         """Locks or unlocks the screen, and returns whether it's locked once the PC says so."""
-        uid = (await self._feature(host, SCREEN_LOCK))["uid"]
-        c = await self._connection(host)
+        uid = (await self._feature(host, key, SCREEN_LOCK))["uid"]
+        c = await self._connection(host, key)
         r = await self._call("PUT", f"feature/{uid}", c.uid, json={"active": locked})
         if r.status_code != 200:
             raise ScreenError(f"ekran kilidi değiştirilemedi ({_message(r)})")
         deadline = self._clock() + FEATURE_SECONDS
-        while (now := await self.locked(host)) != locked and self._clock() < deadline:
+        while (now := await self.locked(host, key)) != locked and self._clock() < deadline:
             await self._sleep(0.25)
         return now
 
-    async def _feature(self, host: str, name: str) -> dict[str, Any]:
+    async def _feature(self, host: str, key: VeyonKey, name: str) -> dict[str, Any]:
         for attempt in (1, 2):
-            c = await self._connection(host)
+            c = await self._connection(host, key)
             r = await self._call("GET", "feature", c.uid)
             if r.status_code == 401 and attempt == 1:
                 self._connections.pop(host, None)
@@ -123,15 +150,18 @@ class Screens:
             raise ScreenError(f"Veyon'da {name} yok", 502)
         raise AssertionError("unreachable")
 
-    async def _connection(self, host: str) -> _Connection:
+    async def _connection(self, host: str, key: VeyonKey) -> _Connection:
         lock = self._locks.setdefault(host, asyncio.Lock())
         async with lock:   # thirty thumbnails asking at once sign in once
             if (c := self._connections.get(host)) is not None:
-                return c
+                if c.key == key.id:
+                    return c
+                # The PC moved rooms, or its room has a new key: sign in with the key it trusts now.
+                del self._connections[host]
+                await self._sign_out(host, c)
             if self._clock() < self._down.get(host, 0):
                 raise ScreenError("bilgisayara ulaşılamıyor", 504)
-            body = {"method": KEY_SIGN_IN,
-                    "credentials": {"keyname": self._key_name, "keydata": self._key_file.read_text()}}
+            body = {"method": KEY_SIGN_IN, "credentials": {"keyname": key.name, "keydata": key.pem}}
             try:
                 r = await self._client.post(f"{self._api}/authentication/{host}", json=body)
             except httpx.HTTPError as e:
@@ -143,9 +173,15 @@ class Screens:
                 raise ScreenError("bilgisayara ulaşılamıyor" if r.status_code in (408, 504)
                                   else f"bilgisayara bağlanılamadı ({_message(r)})", 504 if r.status_code == 408 else 502)
             self._down.pop(host, None)
-            c = _Connection(r.json()["connection-uid"], fresh=True)
+            c = _Connection(r.json()["connection-uid"], fresh=True, key=key.id)
             self._connections[host] = c
             return c
+
+    async def _sign_out(self, host: str, c: _Connection) -> None:
+        try:
+            await self._client.delete(f"{self._api}/authentication/{host}", headers={"Connection-Uid": c.uid})
+        except httpx.HTTPError:
+            pass
 
     async def _call(self, method: str, path: str, uid: str, **kwargs: Any) -> httpx.Response:
         try:

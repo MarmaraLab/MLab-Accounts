@@ -10,7 +10,7 @@ import httpx2 as httpx
 import pytest
 from starlette.testclient import TestClient
 
-from mlab_pcs import manage
+from mlab_pcs import manage, veyonkeys
 from mlab_pcs.app import create_app
 from mlab_pcs.config import Settings
 from mlab_pcs.db import Database
@@ -22,10 +22,12 @@ KEY = "-----BEGIN PRIVATE KEY-----\nsynthetic\n-----END PRIVATE KEY-----\n"
 
 
 class FakeWebApi:
-    """Sign-in with the key, connections by UID, screens, and the screen lock."""
+    """Sign-in with a key the PCs trust, connections by UID, screens, and the screen lock."""
 
     def __init__(self) -> None:
+        self.trusted = {"teacher": KEY}   # key name: private PEM
         self.attempts: list[str] = []
+        self.keys: list[str] = []         # the key name of each sign-in
         self.connections: dict[str, str] = {}
         self.down: set[str] = set()
         self.not_ready = 0          # 503s after each sign-in, before the first picture
@@ -44,8 +46,12 @@ class FakeWebApi:
                 self.connections.pop(request.headers.get("connection-uid", ""), None)
                 return httpx.Response(200, json={})
             body = json.loads(request.content)
-            assert body == {"method": KEY_SIGN_IN, "credentials": {"keyname": "teacher", "keydata": KEY}}
+            assert body["method"] == KEY_SIGN_IN and set(body["credentials"]) == {"keyname", "keydata"}
+            name, pem = body["credentials"]["keyname"], body["credentials"]["keydata"]
             self.attempts.append(host)
+            self.keys.append(name)
+            if self.trusted.get(name) != pem:
+                return httpx.Response(401, json={"error": {"code": 3, "message": "Authentication failed"}})
             if host in self.down:
                 return httpx.Response(408, json={"error": {"code": 8, "message": "Connection timed out"}})
             uid = f"{{uid-{len(self.attempts)}}}"
@@ -188,4 +194,88 @@ def test_screen_settings_are_checked(screen_settings: Settings) -> None:
     assert any("https://" in p for p in remote.dashboard_problems())
     assert dataclasses.replace(remote, veyon_webapi="https://veyon.example.test:11080").dashboard_problems() == []
     assert any("PRIVATE_KEY" in p for p in dataclasses.replace(screen_settings, veyon_private_key="").dashboard_problems())
+    missing = dataclasses.replace(screen_settings, veyon_private_key=screen_settings.veyon_private_key + ".gone")
+    assert any("PRIVATE_KEY must be" in p for p in missing.dashboard_problems())
     assert any("KEY_NAME" in p for p in dataclasses.replace(screen_settings, veyon_key_name="a b").dashboard_problems())
+
+
+# --- Each room's own key (agent 0.9.0) -------------------------------------------------------
+
+@pytest.fixture
+def room_settings(screen_settings: Settings, tmp_path: Path) -> Settings:
+    """Veyon set up by the server, so rooms' keys reach their PCs; no configured key."""
+    (tmp_path / "veyon.json").write_text("{}")
+    return dataclasses.replace(screen_settings, veyon_config=str(tmp_path / "veyon.json"), veyon_private_key="")
+
+
+@pytest.fixture
+def connect(world: Database, auth, directory: FakeDirectory, clock: Clock, webapi: FakeWebApi):
+    """A client for these settings, with the rooms' keys trusted by the fake WebAPI."""
+    clients: list[TestClient] = []
+
+    def make(settings: Settings) -> TestClient:
+        screens = Screens(settings, transport=httpx.MockTransport(webapi.handle), sleep=no_sleep)
+        # With MLAB_PCS_VEYON_CONFIG the app gives rooms their keys as it starts.
+        client = TestClient(create_app(settings, world, auth, now=clock, directory=directory, screens=screens),
+                            base_url="https://testserver")
+        webapi.trusted.update({veyonkeys.key_name(r.name): r.veyon_key for r, _ in world.rooms() if r.veyon_key})
+        clients.append(client.__enter__())
+        return client
+
+    yield make
+    for client in clients:
+        client.__exit__(None, None, None)
+
+
+def test_screens_need_only_the_webapi_when_rooms_have_keys(room_settings: Settings) -> None:
+    assert room_settings.dashboard_problems() == []
+    neither = dataclasses.replace(room_settings, veyon_config="")
+    assert any("needs MLAB_PCS_VEYON_CONFIG" in p for p in neither.dashboard_problems())
+
+
+def test_lab_pcs_are_reached_with_their_rooms_key(room_settings: Settings, world: Database, connect,
+                                                  webapi: FakeWebApi) -> None:
+    web = connect(room_settings)
+    assert world.room("lab-1").veyon_key != world.room("lab-2").veyon_key
+    sign_in(web, "bt-yonetici")
+    assert web.get("/api/manage/pcs/LAB1-PC01/screen").status_code == 200
+    assert web.get("/api/manage/pcs/LAB1-PC01/lock").json() == {"locked": False}
+    assert web.get("/api/manage/pcs/LAB2-PC01/screen").status_code == 200
+    assert webapi.keys == ["room-lab-1", "room-lab-2"]   # one sign-in each, with its own room's key
+
+
+def test_other_pcs_use_the_configured_key(room_settings: Settings, screen_settings: Settings, world: Database,
+                                          connect, webapi: FakeWebApi) -> None:
+    world.set_role("LAB1-PC01", "teacher")   # a teacher PC doesn't trust its own room's key
+    web = connect(room_settings)
+    sign_in(web, "bt-yonetici")
+    r = web.get("/api/manage/pcs/LAB1-PC01/screen")
+    assert r.status_code == 409 and webapi.keys == []          # no key opens it
+
+    web = connect(dataclasses.replace(room_settings, veyon_private_key=screen_settings.veyon_private_key))
+    sign_in(web, "bt-yonetici")
+    assert web.get("/api/manage/pcs/LAB1-PC01/screen").status_code == 200
+    assert webapi.keys == ["teacher"]
+
+    # Without MLAB_PCS_VEYON_CONFIG the PCs never got their rooms' keys: the configured key for all.
+    web = connect(screen_settings)
+    sign_in(web, "bt-yonetici")
+    assert web.get("/api/manage/pcs/LAB2-PC01/screen").status_code == 200
+    assert webapi.keys == ["teacher", "teacher"]
+
+
+def test_a_new_room_key_means_a_new_sign_in(room_settings: Settings, world: Database, connect,
+                                            webapi: FakeWebApi) -> None:
+    web = connect(room_settings)
+    sign_in(web, "ogretmen1")
+    assert web.get("/api/manage/pcs/LAB1-PC01/screen").status_code == 200
+    assert web.get("/api/manage/pcs/LAB1-PC01/screen").status_code == 200
+    assert webapi.sign_ins == 1
+
+    world.set_room_veyon_key("lab-1", veyonkeys.new_private_key())   # `mlab-pcs rooms veyon-key lab-1`
+    r = web.get("/api/manage/pcs/LAB1-PC01/screen")
+    assert r.status_code == 502 and webapi.sign_ins == 2   # the PC hasn't checked in for the new key yet
+    assert not webapi.connections                          # the old connection was closed
+    webapi.trusted["room-lab-1"] = world.room("lab-1").veyon_key      # now it has
+    assert web.get("/api/manage/pcs/LAB1-PC01/screen").status_code == 200
+    assert webapi.keys == ["room-lab-1"] * 3
