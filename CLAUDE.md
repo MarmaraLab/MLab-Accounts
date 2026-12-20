@@ -61,11 +61,12 @@ ADRs 0001–0004 are accepted; 0005–0014 are proposed. The first code, the sch
    PC server passes `/api/accounts/...` on to `mlab-registry serve`, which listens on loopback
    only and holds the AD-write credentials. Tested on the trial (2026-12-19). Account admins can
    tick many students to reset, move, disable or re-enable them together.
-11. **Server setup**: ADR 0011 (proposed, not built yet). Docker Compose with host networking
-   (DC, registry, PC server, Authelia), one idempotent `deploy/bootstrap.sh` with one `.env`, an
-   nftables firewall that allows the school subnets (`MLAB_LAN_SUBNETS`, plus `MLAB_WEB_SUBNETS`
-   for the web ports only), an internal CA pushed to PCs by GPO, and nightly restic backups. It
-   settles ADR 0003's open items.
+11. **Server setup**: ADR 0011 (proposed), in `deploy/`. Docker Compose with host networking
+   (DC, registry, PC server, Authelia), one idempotent `deploy/bootstrap.sh` with one
+   `deploy/.env`, an nftables firewall that allows the school subnets (`MLAB_LAN_SUBNETS`, plus
+   `MLAB_WEB_SUBNETS` for the web ports only), an internal CA pushed to PCs by GPO, and nightly
+   restic backups. It settles ADR 0003's open items. Built and run in a local test VM
+   (2026-12-20); Let's Encrypt for the public names isn't built yet.
 12. **Password sign-in**: ADR 0012 (proposed). Teachers and admins can open the dashboard from
    their own devices on the school network: Authelia checks the password (and a second factor for
    admins), and the PC server, an OIDC client, still reads roles from AD. School PCs keep the
@@ -96,7 +97,7 @@ This folder is a monorepo: the core auth service plus the systems that connect t
 | `apps/lab-pcs/`    | Lab PC management (ADR 0006): the `mlab-agent` Windows service, the `mlab-pcs` server it checks in with, and the `mlab-teacher` program (ADR 0014). |
 | `apps/dashboard/`  | The web dashboard (ADRs 0009, 0010) that `mlab-pcs` serves: lab PCs and accounts. |
 | `apps/<name>/` (planned) | Each system that authenticates against the core. Each has its own README, plus its own `CLAUDE.md` when it has its own rules. |
-| `deploy/` (planned) | Compose files, bootstrap script, ops notes.                          |
+| `deploy/`          | The server setup (ADR 0011): `bootstrap.sh`, Compose file, images, GPOs as code, ops notes. |
 
 Create a planned directory only when there's something to put in it.
 
@@ -113,6 +114,9 @@ Create a planned directory only when there's something to put in it.
   `dotnet publish src/MLab.Agent -c Release -o dist` gives a self-contained `dist/mlab-agent.exe`.
 - PC server tests: `cd apps/lab-pcs/server && uv sync && uv run pytest`. Building `gssapi` needs the MIT Kerberos headers.
 - Dashboard: `cd apps/dashboard && npm ci && npm run lint && npm run build` gives static files in `out/`.
+- Server setup: `sudo deploy/bootstrap.sh` on the server, from `deploy/.env` (see `deploy/README.md`).
+  Locally, `docker compose -f deploy/compose.yml --env-file <file with MLAB_STATE, MLAB_HOMES,
+  MLAB_REALM, MLAB_DOMAIN> config --quiet --no-env-resolution` checks the Compose file.
 
 ## Hard constraints
 

@@ -1,0 +1,87 @@
+# deploy/
+
+The MLab server, set up by one script from one settings file (ADR 0011). It runs the domain
+controller, the school registry, the PC server with the dashboard, Authelia for password sign-in
+and, if wanted, Veyon's WebAPI for screens, as Docker containers built from this checkout.
+
+## What you need
+
+- A machine running Ubuntu LTS or Debian (other Linux: install the packages in
+  `lib/packages.sh` yourself and pass `--no-packages`), with about 2 GB of RAM or more for the
+  stack (6 GB is comfortable), and a fixed address on the school network.
+- A second disk or partition for the home folders (`H:`), and somewhere for backups: a USB disk,
+  or another machine the school controls.
+- From the school: its subnets (and which are guest networks), the server's static address or
+  DHCP reservation, and DHCP handing out the server as the DNS server.
+
+## Install
+
+```sh
+git clone <this repository> /opt/mlab && cd /opt/mlab
+cp deploy/.env.example deploy/.env && chmod 600 deploy/.env
+$EDITOR deploy/.env                      # every setting is explained there
+sudo deploy/bootstrap.sh --format-homes /dev/disk/by-id/<the homes disk>
+```
+
+The first run takes a while: it builds the images (the dashboard needs about 1.5 GB of free
+memory while it builds). At the end it prints what's left by hand: DHCP, joining the PCs and
+installing the agent, and the first admin:
+
+```sh
+sudo mlab first-admin ayse.yilmaz "Ayşe Yılmaz"   # prints a one-time password
+```
+
+Keep a copy of `deploy/.env` away from the server: it holds the backup password.
+
+## Day to day
+
+| Command | Does |
+| --- | --- |
+| `sudo deploy/bootstrap.sh` | applies a changed `.env`; after `git pull`, upgrades |
+| `sudo mlab ps`, `sudo mlab logs pcs` | the containers and their logs |
+| `sudo mlab registry import /var/lib/mlab/registry/import/<file>.xlsx` | a student list, dry run; add `--apply` |
+| `sudo mlab pcs ...`, `sudo mlab samba-tool ...` | the PC server's and Samba's own commands |
+| `sudo deploy/bootstrap.sh backup` | a backup now (the timer runs one every night) |
+
+Timers: `mlab-backup` (nightly, when `MLAB_BACKUP_REPO` is set), `mlab-renew` (daily: renews the
+internal certificates with fewer than 60 days left) and `mlab-refresh` (weekly: rebuilds the
+images on fresh base images). `systemctl list-timers 'mlab-*'` shows them.
+
+Files you give the PC server (wallpaper, Veyon installer, the teacher program) go in
+`/var/lib/mlab/pcs/files/`; point the `MLAB_PCS_*` settings at them there.
+
+## Moving to a new machine
+
+On the new machine, with the same `deploy/.env` and the backup disk attached:
+
+```sh
+sudo deploy/bootstrap.sh restore --format-homes /dev/disk/by-id/<the homes disk>
+```
+
+This puts back `/var/lib/mlab` and the home folders, unpacks the domain under its old name and
+sets the folders' quotas again. The PCs keep their domain membership. If the new machine's address
+differs, change `MLAB_SERVER_IP` first and update DHCP. If the restore stops partway, fix the cause
+and run the same command again: it carries on.
+
+A PC that changed its machine password (every 30 days) after the last backup can't sign anyone in
+until an admin runs `Test-ComputerSecureChannel -Repair -Credential MLAB\<admin>` on it.
+
+## Where things are
+
+| Path | Holds |
+| --- | --- |
+| `/var/lib/mlab/secrets/` | passwords, the internal CA and certificates, Authelia's keys: never copy them elsewhere |
+| `/var/lib/mlab/config/` | each service's settings, written by the script from `.env`: edit `.env`, not these |
+| `/var/lib/mlab/{samba,registry,pcs,authelia}/` | each service's data |
+| `/srv/mlab/homes/` | the home folders (XFS, project quotas) |
+| `/etc/mlab/firewall.nft` | the firewall, loaded by `mlab-firewall.service` |
+
+## Files here
+
+| Path | |
+| --- | --- |
+| `bootstrap.sh`, `lib/` | the script, one file per step |
+| `mlab` | the admin command, linked to `/usr/local/sbin/mlab` |
+| `compose.yml` | the containers |
+| `images/` | their Dockerfiles; `images/dc/domain.py` keeps the domain's OUs, groups, accounts and GPOs in shape |
+| `gpo/` | the GPOs, as code |

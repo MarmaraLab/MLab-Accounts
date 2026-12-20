@@ -1,0 +1,106 @@
+# The MLab server (ADR 0011). Run through bootstrap.sh or the `mlab` command it installs, which
+# pass --env-file /var/lib/mlab/config/compose.env (MLAB_STATE, MLAB_HOMES, MLAB_REALM, MLAB_DOMAIN).
+# Host networking and no published ports, so the host firewall (nftables, `inet mlab`) applies to
+# every service. Veyon's WebAPI is the exception: it listens on the host's loopback only.
+name: mlab
+
+x-service: &service
+  network_mode: host
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+  extra_hosts:
+    - "dc1.${MLAB_REALM}:127.0.0.1"
+    - "auth.${MLAB_REALM}:127.0.0.1"
+    - "auth.${MLAB_DOMAIN}:127.0.0.1"
+    - "panel.${MLAB_DOMAIN}:127.0.0.1"
+
+services:
+  dc:
+    <<: *service
+    image: mlab-dc:local
+    build: { context: .., dockerfile: deploy/images/dc/Dockerfile, target: dc }
+    # SYS_ADMIN: Samba stores NT ACLs in security.* attributes, and xfs_quota needs it too.
+    cap_add: [SYS_ADMIN]
+    env_file: ${MLAB_STATE}/config/dc.env
+    volumes:
+      - ${MLAB_STATE}/samba/etc:/etc/samba
+      - ${MLAB_STATE}/samba/lib:/var/lib/samba
+      - ${MLAB_HOMES}:/srv/users
+      - ${MLAB_STATE}/secrets:/var/lib/mlab/secrets:ro
+      - ./gpo:/opt/mlab/gpo:ro
+    healthcheck:
+      test: [CMD, bash, -c, "exec 3<>/dev/tcp/127.0.0.1/636"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  registry:
+    <<: *service
+    image: mlab-registry:local
+    build: { context: .., dockerfile: deploy/images/dc/Dockerfile, target: registry }
+    cap_add: [SYS_ADMIN]
+    env_file: ${MLAB_STATE}/config/registry.env
+    volumes:
+      - ${MLAB_STATE}/samba/etc:/etc/samba
+      - ${MLAB_STATE}/samba/lib:/var/lib/samba
+      - ${MLAB_HOMES}:/srv/users
+      - ${MLAB_STATE}/secrets:/var/lib/mlab/secrets:ro
+      - ${MLAB_STATE}/registry:/var/lib/mlab/registry
+    depends_on:
+      dc: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, bash, -c, "exec 3<>/dev/tcp/127.0.0.1/8450"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  pcs:
+    <<: *service
+    image: mlab-pcs:local
+    build: { context: .., dockerfile: deploy/images/pcs/Dockerfile }
+    env_file: ${MLAB_STATE}/config/pcs.env
+    environment:
+      KRB5_CONFIG: /var/lib/mlab/config/pcs/krb5.conf
+    volumes:
+      - ${MLAB_STATE}/pcs:/var/lib/mlab/pcs
+      - ${MLAB_STATE}/config/pcs:/var/lib/mlab/config/pcs:ro
+    depends_on:
+      dc: { condition: service_healthy }
+      registry: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, python3, -c, "import socket; socket.create_connection(('127.0.0.1', 8443), 3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  authelia:
+    <<: *service
+    image: authelia/authelia:4.39.28
+    env_file: ${MLAB_STATE}/config/authelia.env
+    environment:
+      X_AUTHELIA_CONFIG: /config/configuration.yml
+      X_AUTHELIA_CONFIG_FILTERS: template
+      PUID: "10002"
+      PGID: "10002"
+    volumes:
+      - ${MLAB_STATE}/config/authelia:/config:ro
+      - ${MLAB_STATE}/authelia:/data
+    depends_on:
+      dc: { condition: service_healthy }
+
+  # Screens (ADR 0013), when MLAB_SCREENS=true. It's handed the room's private key in every
+  # sign-in, over plain HTTP, so it listens on the host's loopback only.
+  veyon-webapi:
+    profiles: [screens]
+    image: mlab-veyon:local
+    build: { context: .., dockerfile: deploy/images/veyon/Dockerfile }
+    restart: unless-stopped
+    ports: ["127.0.0.1:11080:11080"]
+    volumes:
+      - ${MLAB_STATE}/veyon-webapi:/etc/xdg/Veyon Solutions
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }

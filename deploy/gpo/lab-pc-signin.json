@@ -1,0 +1,16 @@
+[
+  {
+    "keyname": "Software\\Policies\\Microsoft\\Windows\\System",
+    "valuename": "DefaultLogonDomain",
+    "class": "MACHINE",
+    "type": "REG_SZ",
+    "data": "MLAB"
+  },
+  {
+    "keyname": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+    "valuename": "DontDisplayLastUserName",
+    "class": "MACHINE",
+    "type": "REG_DWORD",
+    "data": 1
+  }
+]

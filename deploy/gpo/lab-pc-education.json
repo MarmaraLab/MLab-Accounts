@@ -1,0 +1,93 @@
+[
+  {
+    "keyname": "Software\\Policies\\Microsoft\\Windows\\Personalization",
+    "valuename": "LockScreenImage",
+    "class": "MACHINE",
+    "type": "REG_SZ",
+    "data": "C:\\ProgramData\\MLab\\Wallpaper\\wallpaper.jpg"
+  },
+  {
+    "keyname": "Software\\Policies\\Microsoft\\Windows\\Personalization",
+    "valuename": "LockScreenOverlaysDisabled",
+    "class": "MACHINE",
+    "type": "REG_DWORD",
+    "data": 1
+  },
+  {
+    "keyname": "Software\\Policies\\Microsoft\\Windows\\System",
+    "valuename": "DisableAcrylicBackgroundOnLogon",
+    "class": "MACHINE",
+    "type": "REG_DWORD",
+    "data": 1
+  },
+  {
+    "keyname": "Software\\Policies\\Microsoft\\Windows\\DataCollection",
+    "valuename": "AllowTelemetry",
+    "class": "MACHINE",
+    "type": "REG_DWORD",
+    "data": 0
+  },
+  {
+    "keyname": "Software\\Policies\\Microsoft\\Windows\\CloudContent",
+    "valuename": "DisableWindowsConsumerFeatures",
+    "class": "MACHINE",
+    "type": "REG_DWORD",
+    "data": 1
+  },
+  {
+    "keyname": "Software\\Policies\\Microsoft\\Windows\\CloudContent",
+    "valuename": "DisableSoftLanding",
+    "class": "MACHINE",
+    "type": "REG_DWORD",
+    "data": 1
+  },
+  {
+    "keyname": "Software\\Policies\\Microsoft\\Windows\\CloudContent",
+    "valuename": "DisableWindowsSpotlightFeatures",
+    "class": "USER",
+    "type": "REG_DWORD",
+    "data": 1
+  },
+  {
+    "keyname": "Software\\Policies\\Microsoft\\AppV\\Client",
+    "valuename": "Enabled",
+    "class": "MACHINE",
+    "type": "REG_DWORD",
+    "data": 1
+  },
+  {
+    "keyname": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+    "valuename": "EnableFirstLogonAnimation",
+    "class": "MACHINE",
+    "type": "REG_DWORD",
+    "data": 0
+  },
+  {
+    "keyname": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+    "valuename": "DisableStatusMessages",
+    "class": "MACHINE",
+    "type": "REG_DWORD",
+    "data": 1
+  },
+  {
+    "keyname": "Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon",
+    "valuename": "UIVerbosityLevel",
+    "class": "MACHINE",
+    "type": "REG_DWORD",
+    "data": 1
+  },
+  {
+    "keyname": "Software\\Microsoft\\Windows\\CurrentVersion\\Authentication\\LogonUI",
+    "valuename": "AnimationDisabled",
+    "class": "MACHINE",
+    "type": "REG_DWORD",
+    "data": 1
+  },
+  {
+    "keyname": "Software\\Microsoft\\Windows Embedded\\EmbeddedLogon",
+    "valuename": "HideFirstLogonAnimation",
+    "class": "MACHINE",
+    "type": "REG_DWORD",
+    "data": 1
+  }
+]

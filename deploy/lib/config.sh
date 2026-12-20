@@ -1,0 +1,210 @@
+# Step 7: each service's settings, written into $CONFIG from deploy/.env and the secrets.
+# Derived values (realm, LDAP, CA, keytab, tokens) are filled in; MLAB_PCS_* settings in .env
+# (Wi-Fi, wallpaper, language, ...) pass through to the PC server and win over the defaults here.
+
+# Where the PC server and Authelia are reached: the AD names, with the internal CA.
+# (Public names with Let's Encrypt, ADR 0012, aren't built yet.)
+dashboard_url() { echo "https://pcs.$(realm):8443"; }
+auth_url() { echo "https://auth.$(realm):9091"; }
+
+# Prints the services whose settings changed.
+write_config() {
+  local r base changed=()
+  r=$(realm)
+  base="DC=${r//./,DC=}"
+  install -d -m 750 "$CONFIG"
+  install -d -m 755 "$STATE/samba" "$STATE/samba/etc" "$STATE/samba/lib"
+  install -d -m 700 "$STATE/registry"
+  install -d -m 750 -o "$PCS_UID" -g "$PCS_UID" "$STATE/pcs" "$STATE/pcs/apps" "$CONFIG/pcs"
+  # Files given to the PC server (MLAB_PCS_*: wallpaper, installers, Veyon key): its own user reads
+  # them, nobody else.
+  install -d -m 750 -o "$PCS_UID" -g "$PCS_UID" "$STATE/pcs/files"
+  chown -R "$PCS_UID:$PCS_UID" "$STATE/pcs/files"
+  chmod -R go-rwx "$STATE/pcs/files"
+  install -d -m 750 -o "$AUTHELIA_UID" -g "$AUTHELIA_UID" "$STATE/authelia" "$CONFIG/authelia" "$CONFIG/authelia/certs"
+  install -d -m 755 "$STATE/veyon-webapi"
+
+  write_if_changed "$CONFIG/compose.env" 600 root:root <<EOF || true
+MLAB_STATE=$STATE
+MLAB_HOMES=$HOMES
+MLAB_REALM=$r
+MLAB_DOMAIN=${MLAB_DOMAIN,,}
+EOF
+
+  write_if_changed "$CONFIG/dc.env" 600 root:root <<EOF && changed+=(dc)
+$(envline MLAB_REALM "$r")
+$(envline MLAB_DOMAIN "${MLAB_DOMAIN,,}")
+$(envline MLAB_SERVER_IP "$MLAB_SERVER_IP")
+$(envline MLAB_DNS_FORWARDER "${MLAB_DNS_FORWARDER:-1.1.1.1}")
+EOF
+
+  local quota_default=${MLAB_QUOTA_DEFAULT:-1g} quota_staff=${MLAB_QUOTA_STAFF:-5g}
+  [ "$MLAB_HOMES_DEVICE" = none ] && quota_default=none quota_staff=none
+  write_if_changed "$CONFIG/registry.env" 600 root:root <<EOF && changed+=(registry)
+$(envline MLAB_REALM "$r")
+$(envline MLAB_LDAP_URL "ldaps://dc1.$r")
+$(envline MLAB_LDAP_CA_FILE "$SECRETS/ca.crt")
+$(envline MLAB_BIND_USER "mlab-registry-svc@$r")
+$(envline MLAB_BIND_PASSWORD "$(cat "$SECRETS/registry-svc.pw")")
+$(envline MLAB_BASE_OU "OU=MLab")
+$(envline MLAB_HOME_SHARE "\\\\dc1.$r\\users")
+$(envline MLAB_HOME_DRIVE "${MLAB_HOME_DRIVE:-H:}")
+$(envline MLAB_HOMES_PATH /srv/users)
+$(envline MLAB_HOMES_EXEC "")
+$(envline MLAB_QUOTA_DEFAULT "$quota_default")
+$(envline MLAB_QUOTA_STAFF "$quota_staff")
+$(envline MLAB_REGISTRY_LISTEN 127.0.0.1:8450)
+$(envline MLAB_REGISTRY_TOKEN "$(cat "$SECRETS/registry.token")")
+$(envline MLAB_DB "$STATE/registry/registry.sqlite3")
+$(envline MLAB_SLIPS_DIR "$STATE/registry/slips")
+$(envline MLAB_SCHOOL_NAME "${MLAB_SCHOOL_NAME:-}")
+$(envline MLAB_WEB_URL "${MLAB_WEB_URL:-}")
+EOF
+
+  # The PC server runs as its own user: its files are copies it may read.
+  local f
+  for f in pcs.crt pcs.key ca.crt; do
+    install -m 400 -o "$PCS_UID" -g "$PCS_UID" "$SECRETS/$f" "$CONFIG/pcs/$f"
+  done
+  write_if_changed "$CONFIG/pcs/krb5.conf" 444 root:root <<EOF || true
+[libdefaults]
+  default_realm = ${r^^}
+  dns_lookup_kdc = false
+  dns_canonicalize_hostname = false
+  rdns = false
+[realms]
+  ${r^^} = {
+    kdc = 127.0.0.1
+  }
+[domain_realm]
+  .$r = ${r^^}
+EOF
+  declare -A pcs=(
+    [MLAB_PCS_DB]="$STATE/pcs/pcs.sqlite3"
+    [MLAB_PCS_APPS_DIR]="$STATE/pcs/apps"
+    [MLAB_PCS_LISTEN]=0.0.0.0:8443
+    [MLAB_PCS_TLS_CERT]="$CONFIG/pcs/pcs.crt"
+    [MLAB_PCS_TLS_KEY]="$CONFIG/pcs/pcs.key"
+    [MLAB_PCS_KEYTAB]="$CONFIG/pcs/pcs.keytab"
+    [MLAB_PCS_REALM]="${r^^}"
+    [MLAB_PCS_WIPE_KEEP]='MLAB\Administrator'
+    [MLAB_PCS_ADMINS]="MLab PC Admins"
+    [MLAB_PCS_TEACHERS]="MLab Teachers"
+    [MLAB_PCS_ACCOUNT_ADMINS]="MLab Account Admins"
+    [MLAB_PCS_LDAP_URL]="ldaps://dc1.$r"
+    [MLAB_PCS_LDAP_CA_FILE]="$CONFIG/pcs/ca.crt"
+    [MLAB_PCS_SERVICE_ACCOUNT]=mlab-pcs-svc
+    [MLAB_PCS_DASHBOARD]=/opt/mlab-pcs/dashboard
+    [MLAB_PCS_REGISTRY_URL]=http://127.0.0.1:8450
+    [MLAB_PCS_REGISTRY_TOKEN]="$(cat "$SECRETS/registry.token")"
+    [MLAB_PCS_OIDC_ISSUER]="$(auth_url)"
+    [MLAB_PCS_DASHBOARD_URL]="$(dashboard_url)"
+    [MLAB_PCS_OIDC_CLIENT_ID]=mlab-dashboard
+    [MLAB_PCS_OIDC_CLIENT_SECRET]="$(cat "$SECRETS/dashboard-oidc.secret")"
+    [MLAB_PCS_OIDC_CA_FILE]="$CONFIG/pcs/ca.crt"
+  )
+  [ "${MLAB_SCREENS:-false}" = true ] && pcs[MLAB_PCS_VEYON_WEBAPI]=http://127.0.0.1:11080
+  local name
+  for name in $(compgen -e | grep '^MLAB_PCS_' || true); do pcs[$name]=${!name}; done
+  for name in $(printf '%s\n' "${!pcs[@]}" | sort); do envline "$name" "${pcs[$name]}"; done \
+    | write_if_changed "$CONFIG/pcs.env" 600 root:root && changed+=(pcs)
+
+  for f in auth.crt auth.key oidc-jwk.pem; do
+    install -m 400 -o "$AUTHELIA_UID" -g "$AUTHELIA_UID" "$SECRETS/$f" "$CONFIG/authelia/$f"
+  done
+  install -m 444 "$SECRETS/ca.crt" "$CONFIG/authelia/certs/ca.crt"
+  write_if_changed "$CONFIG/authelia.env" 600 root:root <<EOF && changed+=(authelia)
+$(envline AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET "$(cat "$SECRETS/authelia-jwt")")
+$(envline AUTHELIA_SESSION_SECRET "$(cat "$SECRETS/authelia-session")")
+$(envline AUTHELIA_STORAGE_ENCRYPTION_KEY "$(cat "$SECRETS/authelia-storage")")
+$(envline AUTHELIA_AUTHENTICATION_BACKEND_LDAP_PASSWORD "$(cat "$SECRETS/authelia-svc.pw")")
+$(envline AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET "$(cat "$SECRETS/authelia-oidc-hmac")")
+$(envline DASHBOARD_OIDC_SECRET_DIGEST "$(cat "$SECRETS/dashboard-oidc.digest")")
+EOF
+  authelia_config "$r" "$base" | write_if_changed "$CONFIG/authelia/configuration.yml" 444 root:root \
+    && changed+=(authelia)
+  printf '%s\n' "${changed[@]}" | sort -u
+}
+
+authelia_config() {
+  local r=$1 base=$2
+  cat <<EOF
+# Written by deploy/bootstrap.sh (ADR 0012): password sign-in for the dashboard. Secrets come from
+# authelia.env and the files beside this one.
+server:
+  address: 'tcp://:9091/'
+  tls:
+    certificate: '/config/auth.crt'
+    key: '/config/auth.key'
+
+certificates_directory: '/config/certs'
+
+log:
+  level: 'info'
+
+authentication_backend:
+  password_reset:
+    disable: true
+  ldap:
+    implementation: 'activedirectory'
+    address: 'ldaps://dc1.$r:636'
+    tls:
+      server_name: 'dc1.$r'
+    base_dn: '$base'
+    user: 'CN=authelia-svc,CN=Users,$base'
+    # Nested groups count (a teacher through a subject group): AD's in-chain matching rule.
+    groups_filter: '(&(member:1.2.840.113556.1.4.1941:={dn})(objectClass=group))'
+
+session:
+  # No "remember me": the session ends with the browser, as it should on a borrowed laptop.
+  remember_me: -1
+  cookies:
+    - domain: '$r'
+      authelia_url: '$(auth_url)'
+
+totp:
+  issuer: 'MLab'
+
+regulation:
+  max_retries: 5
+  find_time: '2m'
+  ban_time: '10m'
+
+storage:
+  local:
+    path: '/data/db.sqlite3'
+
+notifier:
+  filesystem:
+    filename: '/data/notification.txt'
+
+access_control:
+  default_policy: 'one_factor'
+
+identity_providers:
+  oidc:
+    jwks:
+      - key: {{ secret "/config/oidc-jwk.pem" | mindent 10 "|" | msquote }}
+    authorization_policies:
+      dashboard:
+        default_policy: 'one_factor'
+        rules:
+          - policy: 'two_factor'
+            subject: ['group:MLab PC Admins']
+          - policy: 'two_factor'
+            subject: ['group:MLab Account Admins']
+    clients:
+      - client_id: 'mlab-dashboard'
+        client_name: 'MLab'
+        client_secret: '{{ env "DASHBOARD_OIDC_SECRET_DIGEST" }}'
+        redirect_uris: ['$(dashboard_url)/api/manage/oidc/callback']
+        scopes: ['openid', 'profile', 'groups']
+        authorization_policy: 'dashboard'
+        consent_mode: 'implicit'
+        require_pkce: true
+        pkce_challenge_method: 'S256'
+        token_endpoint_auth_method: 'client_secret_basic'
+        response_types: ['code']
+        grant_types: ['authorization_code']
+EOF
+}

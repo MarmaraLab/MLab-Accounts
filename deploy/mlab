@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Admin commands for the MLab server (ADR 0011); bootstrap.sh links this to /usr/local/sbin/mlab.
+#   mlab ps | logs [service] | restart [service] | compose ...   the containers
+#   mlab registry ...      mlab-registry (e.g. mlab registry import /var/lib/mlab/registry/import/list.xlsx)
+#   mlab pcs ...           mlab-pcs (e.g. mlab pcs rooms list)
+#   mlab samba-tool ...    samba-tool in the DC
+#   mlab first-admin <name.surname> "<Full name>"   the first staff admin, with a one-time password
+set -euo pipefail
+DEPLOY=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+. "$DEPLOY/lib/common.sh"
+load_env "$DEPLOY/.env"
+[ "$(id -u)" -eq 0 ] || die "run as root"
+tty=(-T); [ -t 0 ] && [ -t 1 ] && tty=()
+
+case "${1:-}" in
+  ps) compose ps ;;
+  logs) shift; compose logs --tail 100 -f "$@" ;;
+  restart) shift; compose restart "$@" ;;
+  compose) shift; compose "$@" ;;
+  registry) shift; compose exec "${tty[@]}" registry /opt/mlab-registry/venv/bin/mlab-registry "$@" ;;
+  pcs) shift; compose exec "${tty[@]}" pcs /opt/mlab-pcs/venv/bin/mlab-pcs --env /nonexistent/.env "$@" ;;
+  samba-tool) shift; compose exec "${tty[@]}" dc samba-tool "$@" ;;
+  first-admin)
+    [ $# -eq 3 ] || die 'usage: mlab first-admin <name.surname> "<Full name>"'
+    name=$2 full=$3
+    [[ $name =~ ^[a-z0-9]+(\.[a-z0-9]+)+$ ]] || die "the username must look like name.surname, in ASCII lowercase"
+    password="Mlab-$(openssl rand -hex 6)-Zz9"
+    compose exec -T dc samba-tool user create "$name" "$password" --userou="OU=Staff,OU=MLab" \
+      --given-name="${full% *}" --surname="${full##* }" --must-change-at-next-login >/dev/null
+    for group in "MLab PC Admins" "MLab Account Admins" "MLab Teachers"; do
+      compose exec -T dc samba-tool group addmembers "$group" "$name" >/dev/null
+    done
+    echo "Made $name (PC admin, account admin, teacher). One-time password, changed at the first sign-in:"
+    echo "    $password"
+    echo "Sign in on a domain PC first, change the password, then make the other staff in the dashboard."
+    ;;
+  *) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

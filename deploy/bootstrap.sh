@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# The MLab server, from nothing to running (ADR 0011). Run as root from the repository checkout,
+# with deploy/.env filled in (see deploy/.env.example and deploy/README.md):
+#
+#   deploy/bootstrap.sh [--format-homes DEVICE] [--no-packages]
+#       install, apply changed settings, upgrade (after checking out a newer release)
+#   deploy/bootstrap.sh restore [SNAPSHOT]     a fresh machine from the backup, then as above
+#   deploy/bootstrap.sh backup                 the nightly backup (a timer runs it)
+#   deploy/bootstrap.sh renew                  renew certificates with fewer than 60 days left
+#   deploy/bootstrap.sh refresh                rebuild the images on fresh base images
+#
+# Every step checks what's already there and does only what's missing.
+set -euo pipefail
+DEPLOY=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+. "$DEPLOY/lib/common.sh"
+for lib in "$DEPLOY"/lib/*.sh; do [ "$lib" = "$DEPLOY/lib/common.sh" ] || . "$lib"; done
+
+COMMAND=install NO_PACKAGES=0 FORMAT_HOMES="" SNAPSHOT="" KEYTAB_CHANGED=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    install|backup|renew|refresh) COMMAND=$1 ;;
+    restore) COMMAND=restore; [ $# -gt 1 ] && [[ $2 != -* ]] && { SNAPSHOT=$2; shift; } ;;
+    --no-packages) NO_PACKAGES=1 ;;
+    --format-homes) [ $# -gt 1 ] || die "--format-homes needs a device"; FORMAT_HOMES=$2; shift ;;
+    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown argument: $1 (see --help)" ;;
+  esac
+  shift
+done
+
+load_env "$DEPLOY/.env"
+exec 9>/run/mlab-bootstrap.lock
+flock -n 9 || die "another bootstrap.sh is running"
+
+start_all() {
+  step "Starting"
+  compose up -d --build --wait --remove-orphans
+  if [ "${MLAB_SCREENS:-false}" != true ]; then  # a profile's services aren't orphans
+    docker compose --project-directory "$DEPLOY" -f "$DEPLOY/compose.yml" --env-file "$CONFIG/compose.env" \
+      --profile screens rm -sf veyon-webapi >/dev/null 2>&1 || true
+  fi
+  local service
+  for service in "$@"; do compose restart "$service" >/dev/null && note "restarted $service"; done
+  compose ps --format '{{.Service}}: {{.Status}}' | sed 's/^/    /'
+}
+
+case "$COMMAND" in
+  backup)
+    run_backup
+    exit 0 ;;
+  refresh)
+    step "Rebuilding the images on fresh base images"
+    compose build --pull --quiet
+    compose up -d --wait --remove-orphans
+    docker image prune -f >/dev/null
+    exit 0 ;;
+  renew)
+    renewed=$(issue_certs)
+    if [ -n "$renewed" ]; then
+      write_config > /dev/null
+      for service in $renewed; do compose restart "$service" >/dev/null; note "restarted $service"; done
+    fi
+    exit 0 ;;
+esac
+
+step "Checks"
+check_settings
+check_host
+step "Packages"
+install_packages
+step "Firewall"
+apply_firewall
+step "Home folders' filesystem"
+prepare_homes
+if [ "$COMMAND" = restore ]; then
+  step "Restoring from the backup"
+  run_restore "${SNAPSHOT:-latest}"
+fi
+step "Secrets"
+make_secrets
+step "Settings"
+changed=$(write_config)
+[ -n "$changed" ] && note "changed: $(echo $changed)"
+step "Domain"
+setup_domain
+restart=()
+[ "$KEYTAB_CHANGED" = 1 ] && restart+=(pcs)
+start_all "${restart[@]}"
+if [ -f "$PENDING" ]; then  # set by run_restore; kept until these steps succeed
+  step "After the restore"
+  compose exec -T dc samba-tool ntacl sysvolreset
+  note "sysvol's permissions rebuilt from the GPOs"
+  compose exec -T registry /opt/mlab-registry/venv/bin/mlab-registry homes --apply
+  rm -f "$PENDING"
+fi
+step "Timers"
+install_timers
+
+step "Done. Left to do by hand:"
+note "- The school's DHCP must give out $MLAB_SERVER_IP as the DNS server (or PCs need an NRPT rule for $(realm))."
+note "- Join PCs to $(realm) and install the agent: mlab-agent install --server $(dashboard_url)"
+note "  (the internal CA is $SECRETS/ca.crt; PCs get it by Group Policy after joining)."
+note "- Put lab PCs in OU=LabPCs,OU=MLab and teacher PCs in OU=TeacherPCs,OU=MLab."
+note "- Make the first admin: mlab first-admin <name.surname> \"<Full name>\""

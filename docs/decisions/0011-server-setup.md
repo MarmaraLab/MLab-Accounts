@@ -44,6 +44,8 @@ Docker with the Compose plugin, nftables, xfsprogs and restic.
   - Removing the stack means removing its containers.
 - **Host networking for every container, and no published ports.** Docker sends published ports
   around the host's input rules, so the firewall below would not apply to them.
+  - One exception: Veyon's WebAPI can't be told which address to listen on, so it runs on
+    Docker's bridge network with its port published on `127.0.0.1` only.
 - **Not privileged.** The trial needed that only for its loop-mounted image. Production gets
   `SYS_ADMIN`, which Samba needs to store NT ACLs and which `xfs_quota` needs; testing confirms
   this is enough.
@@ -51,6 +53,10 @@ Docker with the Compose plugin, nftables, xfsprogs and restic.
   `samba-tool ntacl set` and `xfs_quota` against the DC's own files (ADR 0004). The registry runs
   these commands itself, without Docker's socket: access to the socket would make it root on the
   host.
+  - `xfs_quota` reaches a filesystem's quotas through its device node, which a container doesn't
+    have. The registry's container makes the node at start, from the major:minor in its own mount
+    table, so it follows the disk if the kernel names it differently after a reboot. The kernel
+    only looks the node up; Docker's device rules still refuse to open it.
 - **Podman was considered.** It has no resident daemon, which would save about 180 MB (dockerd
   and containerd use that much on the development machine). But Compose support and
   host-network behaviour are less proven, and the trial runs on Docker. Revisit Podman if RAM
@@ -90,22 +96,25 @@ changed setting and upgrades. In order:
    `--format-homes <device>`, and only if the device is blank.
 5. **Secrets**, generated once into `secrets/`: the domain Administrator's password, the service
    accounts' passwords, the registry token, the internal CA and its certificates, and Authelia's
-   keys and the dashboard's client secret. Let's Encrypt's certificates are requested here too
-   (ADR 0012).
+   keys and the dashboard's client secret. Let's Encrypt's certificates are to be requested here
+   too (ADR 0012); that part isn't built yet.
 6. **Domain:**
    - Provisioned only on the first run, when there's no Samba database:
      - realm `ad.<domain>`, NetBIOS `MLAB`;
      - the DC bound to its IPv4 address only, since IPv6 broke the domain join in the trial;
      - its RPC dynamic ports pinned to 49152–49251 for the firewall.
    - Then every run makes sure these exist:
-     - the OUs (`MLab`, `Students`, `Staff`, `Classes`, `LabPCs`, `Groups`) and the three staff
-       groups;
+     - the OUs (`MLab`, `Students`, `Staff`, `Classes`, `LabPCs`, `TeacherPCs`, `Groups`) and the
+       three staff groups. Teacher PCs go in `TeacherPCs`, out of reach of the lab PCs' lockdown
+       GPOs;
      - the `users` share;
      - `mlab-registry-svc`, with rights over `OU=MLab` only, replacing the Administrator
        account that ADR 0004 uses until then;
      - `mlab-pcs-svc`, with the SPNs `HTTP/pcs.ad.<domain>` and `HTTP/panel.<domain>`, and its
-       keytab;
-     - the `pcs` DNS record;
+       keytab. The account is marked AES-only: otherwise the DC encrypts its tickets with RC4,
+       which the PC server's container can't decrypt (OpenSSL 3 keeps RC4 in its legacy provider);
+     - `authelia-svc`, which Authelia binds to LDAP with;
+     - the `pcs` and `auth` DNS records;
      - the GPOs, kept as code in `deploy/gpo/` (moved from the spike), linked where the trial
        linked them, plus the CA's GPO.
 7. **Config:** writes `registry.env`, `pcs.env` and Authelia's configuration into `config/` from
@@ -113,18 +122,21 @@ changed setting and upgrades. In order:
    Derived values (realm, LDAP addresses, CA file, keytab, token) are filled in. `MLAB_PCS_*`
    settings in `.env` (Wi-Fi, wallpaper, language and so on) pass through unchanged.
 8. **Start:** `docker compose up -d --build --wait`.
-9. **Timers:** the nightly backup, the weekly image refresh, a monthly check of the internal
-   certificates and a daily Let's Encrypt renewal.
+9. **Timers:** the nightly backup, the weekly image refresh and a daily certificate check
+   (`bootstrap.sh backup`, `refresh`, `renew`). The script also links `deploy/mlab`, the admin
+   command, to `/usr/local/sbin/mlab`.
 10. **What's left by hand,** printed at the end:
     - the school's DHCP must give out the DC as the DNS server;
     - joining the PCs and installing the agent;
-    - making the first account admin.
+    - making the first admin (`mlab first-admin`).
 
 `deploy/.env.example` documents the new settings:
 - `MLAB_DOMAIN`, `MLAB_SERVER_IP`, `MLAB_SERVER_IFACE`;
 - `MLAB_LAN_SUBNETS`, `MLAB_WEB_SUBNETS`, `MLAB_ADMIN_SSH_FROM`, `MLAB_DNS_FORWARDER`;
-- `MLAB_ACME_DNS`: the DNS provider and its token, for Let's Encrypt;
-- `MLAB_HOMES_DEVICE`, `MLAB_BACKUP_REPO`, `MLAB_BACKUP_PASSWORD`;
+- `MLAB_ACME_DNS`: the DNS provider and its token, for Let's Encrypt (not built yet);
+- `MLAB_HOMES_DEVICE`, `MLAB_QUOTA_DEFAULT`, `MLAB_QUOTA_STAFF`, `MLAB_BACKUP_REPO`,
+  `MLAB_BACKUP_PASSWORD`;
+- `MLAB_SCREENS`, which starts Veyon's WebAPI (ADR 0013);
 - alongside the existing `MLAB_PCS_*`, `MLAB_SCHOOL_NAME` and `MLAB_WEB_URL`.
 
 `.env` is the one file kept away from the server, so it holds the backup password: without
@@ -133,8 +145,9 @@ backup.
 
 ### Firewall
 
-nftables, in one table of our own (`inet mlab`), loaded by `nftables.service`. If ufw is active
-the script turns it off, so only one firewall runs. Incoming traffic is dropped unless a rule
+nftables, in one table of our own (`inet mlab`), loaded by its own unit, `mlab-firewall.service`.
+Not by `nftables.service`: Ubuntu's `/etc/nftables.conf` starts with `flush ruleset`, which would
+also remove Docker's rules. If ufw is active the script turns it off, so only one firewall runs. Incoming traffic is dropped unless a rule
 allows it. Outgoing traffic is open: the DC forwards DNS and the PC server downloads app
 installers.
 
@@ -175,8 +188,9 @@ Other rules:
 - **An internal CA**, made once, valid for 10 years, kept in `secrets/`. It issues 2-year
   certificates for:
   - `dc1.ad.<domain>`: LDAPS, for the registry, the PC server and Authelia;
-  - `pcs.ad.<domain>`: the PC server and the dashboard.
-- **Renewal:** the monthly timer renews a certificate with fewer than 60 days left and restarts
+  - `pcs.ad.<domain>`: the PC server and the dashboard;
+  - `auth.ad.<domain>`: Authelia, until its public name has a Let's Encrypt certificate.
+- **Renewal:** the daily timer renews a certificate with fewer than 60 days left and restarts
   the container that uses it.
 - **How PCs come to trust it:**
   - A GPO linked to the domain puts the CA into every PC's trusted root store. The certificate is
@@ -206,7 +220,7 @@ Other rules:
 - **Kept:** 7 daily, 4 weekly and 6 monthly snapshots. A deleted student's files leave the
   backups only when the last snapshot holding them expires, after about 6 months. The leaver
   policy, still open, must say so.
-- **Restore:** `bootstrap.sh --restore [snapshot]` on a fresh machine.
+- **Restore:** `bootstrap.sh restore [snapshot]` on a fresh machine.
   - It installs the host packages and restores `/var/lib/mlab` and the home folders.
   - It sets the quota projects again: project IDs aren't extended attributes, so restic doesn't
     keep them.
@@ -215,7 +229,14 @@ Other rules:
   - Then it continues as a normal run, which finds the domain and doesn't provision it.
   - The DC returns under its old name. `samba-tool domain backup restore` insists on a new name,
     to keep two copies of one DC apart. With a single DC whose old machine is gone, the offline
-    backup is unpacked in place instead.
+    backup is unpacked in place instead. Its SYSVOL permissions, which only Samba's own restore
+    reads from the archive, are rebuilt from the GPOs with `samba-tool ntacl sysvolreset`.
+  - A PC changes its machine account's password every 30 days. One that changed it after the
+    last backup no longer matches the restored domain: its sign-ins fail until an admin runs
+    `Test-ComputerSecureChannel -Repair` on it (or it joins again). Nightly backups keep this to
+    the PCs that changed it that day.
+  - The new machine may have another address: change `MLAB_SERVER_IP` first. The DC binds to the
+    new address and Samba moves its own DNS records; the script moves `pcs` and `auth`.
 
 ## Consequences
 

@@ -1,0 +1,30 @@
+[
+  {
+    "keyname": "Software\\Policies\\Microsoft\\Edge",
+    "valuename": "AuthServerAllowlist",
+    "class": "MACHINE",
+    "type": "REG_SZ",
+    "data": "pcs.@REALM@,panel.@DOMAIN@"
+  },
+  {
+    "keyname": "Software\\Policies\\Google\\Chrome",
+    "valuename": "AuthServerAllowlist",
+    "class": "MACHINE",
+    "type": "REG_SZ",
+    "data": "pcs.@REALM@,panel.@DOMAIN@"
+  },
+  {
+    "keyname": "Software\\Policies\\Mozilla\\Firefox\\Authentication\\SPNEGO",
+    "valuename": "1",
+    "class": "MACHINE",
+    "type": "REG_SZ",
+    "data": "pcs.@REALM@"
+  },
+  {
+    "keyname": "Software\\Policies\\Mozilla\\Firefox\\Authentication\\SPNEGO",
+    "valuename": "2",
+    "class": "MACHINE",
+    "type": "REG_SZ",
+    "data": "panel.@DOMAIN@"
+  }
+]
