@@ -17,7 +17,8 @@ Where that fails and the server offers it, a button signs in with a password thr
 (ADR 0012); the server then sends the browser back with `?giris=<reason>` if it didn't work.
 "Ekranlar" (ADR 0013) shows a room's screens, a live view and the screen lock, when the server has
 Veyon's WebAPI set up. Inside the teacher program (ADR 0014), the live view also has "Veyon'da
-kontrol et" (`src/lib/teacher-app.ts`); in a browser it doesn't.
+kontrol et" (`src/lib/teacher-app.ts`); in a browser it doesn't. In a browser on Windows, the
+account menu offers the program's download when the server has it ("Programı indir").
 
 ```sh
 npm ci

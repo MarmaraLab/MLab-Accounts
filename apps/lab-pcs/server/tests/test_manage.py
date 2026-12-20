@@ -104,7 +104,7 @@ def test_sign_in_asks_for_kerberos_and_sets_a_strict_cookie(client: TestClient) 
     assert r.status_code == 200
     assert r.json() == {"account": "ogretmen1", "name": "Deneme Öğretmen", "role": "teacher", "rooms": ["lab-1"],
                         "activity": {"on": [], "allowed": ["sessions", "apps", "web"], "days": 14},
-                        "accounts": {"on": False, "admin": False}, "screens": False}
+                        "accounts": {"on": False, "admin": False}, "screens": False, "teacherApp": False}
     cookie = r.headers["set-cookie"]
     assert all(flag in cookie for flag in ("HttpOnly", "Secure", "SameSite=strict", "Max-Age=3600"))
     assert r.headers["www-authenticate"] == "Negotiate bXV0dWFs"  # mutual authentication
@@ -347,3 +347,17 @@ def test_dashboard_settings_are_checked(settings: Settings, tmp_path: Path) -> N
     assert dataclasses.replace(settings, admin_groups=("a/b",)).dashboard_problems()
     assert dataclasses.replace(settings, dashboard_dir=str(tmp_path)).dashboard_problems()  # no index.html
     assert settings.base_dn() == "DC=ad,DC=mlab,DC=test"
+
+
+def test_staff_download_the_program(settings: Settings, world: Database, auth, directory: FakeDirectory,
+                                    clock: Clock, tmp_path) -> None:
+    """ADR 0014: from the dashboard, for staff's own Windows PCs."""
+    program = tmp_path / "mlab-teacher-0.1.0.exe"
+    program.write_bytes(b"synthetic teacher program")
+    client = TestClient(create_app(dataclasses.replace(settings, teacher_app=str(program)), world, auth, now=clock,
+                                   directory=directory), base_url="https://testserver")
+    assert client.get("/api/manage/teacher-app").status_code == 401
+    assert sign_in(client, "ogretmen1").json()["teacherApp"] is True
+    r = client.get("/api/manage/teacher-app")
+    assert r.content == b"synthetic teacher program"
+    assert r.headers["content-disposition"] == 'attachment; filename="mlab-teacher-0.1.0.exe"'

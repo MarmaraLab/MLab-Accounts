@@ -79,7 +79,8 @@ ADRs 0001–0004 are accepted; 0005–0014 are proposed. The first code, the sch
    dashboard in a Windows window (WebView2) that opens stock Veyon's control window for a PC; no
    Veyon fork. Windows only: Veyon has no macOS version, and our agent (which hands out the room
    keys) runs only on Windows. The agent installs Veyon (pinned: `MLAB_PCS_VEYON_INSTALLER`) on every
-   PC and the program (`MLAB_PCS_TEACHER_APP`) on teacher PCs. Tested on the trial (2026-12-20).
+   PC and the program (`MLAB_PCS_TEACHER_APP`) on teacher PCs. On staff's own PCs it's downloaded
+   from the dashboard and finds its server from the download (0.2.0). Tested on the trial (2026-12-20).
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 

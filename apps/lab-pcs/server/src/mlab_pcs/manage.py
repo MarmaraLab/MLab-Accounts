@@ -24,12 +24,13 @@ from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
+from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from mlab_pcs import agentconfig, catalog, winget
@@ -153,7 +154,9 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
                 "activity": activity_state(),
                 # ADR 0010: everyone signed in may reset students' passwords; account admins do the rest.
                 "accounts": {"on": settings.accounts_on, "admin": session.accounts},
-                "screens": screens is not None and session.role is not None}
+                "screens": screens is not None and session.role is not None,
+                # ADR 0014: the program can be downloaded from the dashboard, for staff's own Windows PCs.
+                "teacherApp": bool(settings.teacher_app)}
 
     def activity_state() -> dict[str, Any]:
         return {"on": list(settings.activity_on(db.activity_parts())), "allowed": list(settings.activity_allowed),
@@ -296,6 +299,14 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
 
     async def whoami(request: Request, session: WebSession) -> Response:
         return JSONResponse(await run_in_threadpool(me, session))
+
+    async def teacher_app(request: Request, session: WebSession) -> Response:
+        """The teacher program (ADR 0014), for anyone signed in. The browser records this address
+        with the file (Windows' "mark of the web"), and the program takes its server from it."""
+        if not settings.teacher_app or not Path(settings.teacher_app).is_file():
+            return error("program yok", 404)
+        return FileResponse(settings.teacher_app, media_type="application/vnd.microsoft.portable-executable",
+                            filename=Path(settings.teacher_app).name)
 
     # --- PCs and rooms ---------------------------------------------------------------------
 
@@ -610,6 +621,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/oidc/callback", oidc_callback, methods=["GET"]),
         Route(f"{p}/me", guard(whoami, lab=False), methods=["GET"]),
         Route(f"{p}/app", app_info, methods=["GET"]),
+        Route(f"{p}/teacher-app", guard(teacher_app, lab=False), methods=["GET"]),
         Route(f"{p}/pcs", guard(list_pcs), methods=["GET"]),
         Route(f"{p}/pcs/{{pc}}", guard(update_pc, admin=True, write=True), methods=["PATCH"]),
         Route(f"{p}/pcs/{{pc}}/apps", guard(pc_apps), methods=["GET"]),

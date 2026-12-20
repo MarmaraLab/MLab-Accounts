@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, type ComponentType, type ReactNode } from "react"
+import { useEffect, useSyncExternalStore, type ComponentType, type ReactNode } from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { useTheme } from "next-themes"
@@ -9,6 +9,7 @@ import {
   AppWindowIcon,
   ChevronsUpDownIcon,
   DoorOpenIcon,
+  DownloadIcon,
   FileUpIcon,
   GraduationCapIcon,
   HistoryIcon,
@@ -22,7 +23,8 @@ import {
   UsersIcon,
 } from "lucide-react"
 
-import { ACCOUNTS, type Me, type Review } from "@/lib/api"
+import { ACCOUNTS, TEACHER_APP_DOWNLOAD, type Me, type Review } from "@/lib/api"
+import { useTeacherApp } from "@/lib/teacher-app"
 import { useMe, useSignOut } from "@/components/session"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import {
@@ -173,9 +175,18 @@ export function AppShell({ children }: { children: ReactNode }) {
   )
 }
 
+const noSubscription = () => () => {}
+
+/** The teacher program runs on Windows only (ADR 0014). */
+function useWindows() {
+  return useSyncExternalStore(noSubscription, () => /Windows/.test(navigator.userAgent), () => false)
+}
+
 function UserMenu() {
   const me = useMe()
   const signOut = useSignOut()
+  const windows = useWindows()
+  const { inApp } = useTeacherApp()
   const { theme, setTheme } = useTheme()
   const initials = me.name
     .split(/\s+/)
@@ -216,6 +227,11 @@ function UserMenu() {
               </DropdownMenuRadioGroup>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
+            {me.teacherApp && windows && !inApp && (
+              <DropdownMenuItem onClick={() => window.location.assign(TEACHER_APP_DOWNLOAD)}>
+                <DownloadIcon /> Programı indir
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onClick={() => void signOut()}>
               <LogOutIcon /> Çıkış yap
             </DropdownMenuItem>

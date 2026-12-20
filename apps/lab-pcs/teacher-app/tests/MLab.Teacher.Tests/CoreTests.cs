@@ -5,24 +5,114 @@ namespace MLab.Teacher.Tests;
 
 public class SettingsTests
 {
-    static TeacherSettings Resolve(string[] args, string? envServer = null, string? agent = null) =>
-        TeacherSettings.Resolve(args, name => name == "MLAB_SERVER_URL" ? envServer : null, agent, "/usr/bin/veyon-cli");
+    static TeacherSettings Resolve(string[] args, string? envServer = null, string? agent = null, string? saved = null) =>
+        TeacherSettings.Resolve(args, name => name == "MLAB_SERVER_URL" ? envServer : null, agent, saved, "/usr/bin/veyon-cli");
 
     [Fact]
-    public void The_server_comes_from_the_argument_then_the_environment_then_the_agent()
+    public void The_server_comes_from_the_argument_then_the_environment_then_the_agent_then_the_user()
     {
-        Assert.Equal("https://a.example:8443/", Resolve(["--server", "https://a.example:8443/x?y"], "https://b.example", "https://c.example").Server.AbsoluteUri);
-        Assert.Equal("https://b.example/", Resolve([], "https://b.example", "https://c.example").Server.AbsoluteUri);
-        Assert.Equal("https://c.example:8443/", Resolve([], null, "https://c.example:8443").Server.AbsoluteUri);
+        var all = Resolve(["--server", "https://a.example:8443/x?y"], "https://b.example", "https://c.example", "https://d.example");
+        Assert.Equal(("https://a.example:8443/", ServerSource.Option), (all.Server!.AbsoluteUri, all.Source));
+        Assert.Equal(ServerSource.Environment, Resolve([], "https://b.example", "https://c.example", "https://d.example").Source);
+        var agent = Resolve([], null, "https://c.example:8443", "https://d.example");
+        Assert.Equal(("https://c.example:8443/", ServerSource.Agent), (agent.Server!.AbsoluteUri, agent.Source));
+        Assert.Equal(ServerSource.Saved, Resolve([], saved: "https://d.example/").Source);
     }
 
     [Fact]
-    public void The_server_must_be_https_and_given()
+    public void Nothing_named_or_a_broken_saved_address_means_asking()
     {
-        Assert.Throws<SettingsException>(() => Resolve([]));
+        Assert.Equal((null, ServerSource.None), (Resolve([]).Server, Resolve([]).Source));
+        Assert.Equal(ServerSource.None, Resolve([], saved: "http://d.example").Source);
+        Assert.Equal(ServerSource.None, Resolve([], saved: "  ").Source);
+    }
+
+    [Fact]
+    public void A_server_given_must_be_https()
+    {
         Assert.Throws<SettingsException>(() => Resolve(["--server", "http://a.example"]));
         Assert.Throws<SettingsException>(() => Resolve(["--server", "https://user:pw@a.example"]));
+        Assert.Throws<SettingsException>(() => Resolve([], agent: "pcs.ad.example"));
         Assert.Throws<SettingsException>(() => Resolve(["--unknown"]));
+    }
+}
+
+public class ServerAddressTests
+{
+    static string[] Candidates(string typed) => ServerAddress.Candidates(typed).Select(u => u.AbsoluteUri).ToArray();
+
+    [Fact]
+    public void A_bare_name_tries_the_servers_port_then_443()
+    {
+        Assert.Equal(["https://panel.okul.example:8443/", "https://panel.okul.example/"], Candidates(" panel.okul.example "));
+        Assert.Equal(["https://panel.okul.example:9000/"], Candidates("panel.okul.example:9000/screens/"));
+        Assert.Equal(["https://panel.okul.example/"], Candidates("https://panel.okul.example/screens/"));
+        Assert.Equal(["https://10.0.0.5:8443/", "https://10.0.0.5/"], Candidates("10.0.0.5"));
+        Assert.Equal(["https://[fd00::5]:8443/", "https://[fd00::5]/"], Candidates("[fd00::5]"));
+        Assert.Equal(["https://[fd00::5]:8443/"], Candidates("[fd00::5]:8443"));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("http://panel.okul.example")]
+    [InlineData("ftp://panel.okul.example")]
+    [InlineData("https://user:pw@panel.okul.example")]
+    [InlineData("user@panel.okul.example")]
+    [InlineData("panel okul")]
+    public void Not_an_address(string typed) => Assert.Empty(ServerAddress.Candidates(typed));
+
+    [Fact]
+    public void The_download_address_names_the_server()
+    {
+        const string edge = "[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl=https://panel.okul.example:8443/screens/\r\n" +
+                            "HostUrl=https://panel.okul.example:8443/api/manage/teacher-app\r\n";
+        Assert.Equal("https://panel.okul.example:8443/", ServerAddress.FromDownload(edge)?.AbsoluteUri);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("[ZoneTransfer]\r\nZoneId=3\r\n")]
+    [InlineData("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://github.com/x/releases/download/v1/mlab-teacher-0.1.0.exe\r\n")]
+    [InlineData("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=http://panel.okul.example:8443/api/manage/teacher-app\r\n")]
+    [InlineData("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=about:internet\r\n")]
+    public void Other_downloads_name_nothing(string? zone) => Assert.Null(ServerAddress.FromDownload(zone));
+
+    sealed class Stub(Func<HttpRequestMessage, HttpResponseMessage> answer) : HttpMessageHandler
+    {
+        public List<string> Asked { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
+        {
+            Asked.Add(request.RequestUri!.AbsoluteUri);
+            return Task.FromResult(answer(request));
+        }
+    }
+
+    static HttpResponseMessage Json(string body) => new(System.Net.HttpStatusCode.OK) { Content = new StringContent(body) };
+
+    [Fact]
+    public async Task An_mlab_server_answers_with_its_origins()
+    {
+        var stub = new Stub(r => r.RequestUri!.Port == 8443
+            ? throw new HttpRequestException("refused")
+            : Json("""{"origins":["https://auth.okul.example:9091"]}"""));
+        var (server, result) = await ServerAddress.FindAsync(new HttpClient(stub), "panel.okul.example");
+        Assert.Equal((Probe.Ok, "https://panel.okul.example/"), (result, server?.AbsoluteUri));
+        Assert.Equal(["https://panel.okul.example:8443/api/manage/app", "https://panel.okul.example/api/manage/app"], stub.Asked);
+    }
+
+    [Fact]
+    public async Task Other_answers_are_told_apart()
+    {
+        async Task<Probe> Check(Func<HttpRequestMessage, HttpResponseMessage> answer) =>
+            (await ServerAddress.FindAsync(new HttpClient(new Stub(answer)), "panel.okul.example:8443")).Result;
+        Assert.Equal(Probe.NotMLab, await Check(_ => Json("<html>router</html>")));
+        Assert.Equal(Probe.NotMLab, await Check(_ => Json("""{"other":1}""")));
+        Assert.Equal(Probe.NotMLab, await Check(_ => new HttpResponseMessage(System.Net.HttpStatusCode.NotFound)));
+        Assert.Equal(Probe.Unreachable, await Check(_ => throw new HttpRequestException("no route")));
+        Assert.Equal(Probe.Certificate, await Check(_ => throw new HttpRequestException("tls",
+            new System.Security.Authentication.AuthenticationException("untrusted root"))));
+        Assert.Equal(Probe.Invalid, (await ServerAddress.FindAsync(new HttpClient(new Stub(_ => Json("{}"))), "http://x")).Result);
     }
 }
 

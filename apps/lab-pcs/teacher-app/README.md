@@ -20,6 +20,13 @@ dotnet publish src/MLab.Teacher -c Release -o dist               # dist/mlab-tea
 The version in the file name is what the server reads (`MLAB_PCS_TEACHER_APP`); a build on Linux
 can't stamp it into the exe. Raise `<Version>` in `Directory.Build.props` for each release.
 
+## Server address
+
+`--server`, then `MLAB_SERVER_URL`, then the agent's address (Group Policy, then the agent's
+registry key). On a PC without the agent, the first start asks for it, filled in from where the
+program was downloaded if that was the dashboard's "Programı indir"; the answer is kept in
+`%LOCALAPPDATA%\MLab\Teacher\server.txt` and asked again when it stops answering.
+
 ## Install
 
 The agent installs it on teacher PCs (ADR 0014). By hand, from an administrator prompt:

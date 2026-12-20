@@ -10,6 +10,7 @@ namespace MLab.Teacher;
 sealed class MainForm : Form
 {
     readonly TeacherSettings _settings;
+    readonly Uri _server;
     readonly FileLog _log;
     readonly NavigationPolicy _policy;
     readonly Bridge _bridge;
@@ -20,9 +21,10 @@ sealed class MainForm : Form
     public MainForm(TeacherSettings settings, FileLog log)
     {
         _settings = settings;
+        _server = settings.Server ?? throw new ArgumentException("no server", nameof(settings));
         _log = log;
-        _policy = new NavigationPolicy(settings.Server);
-        _bridge = new Bridge(settings.Server, new VeyonCli(settings.VeyonCli), Program.Version, log.Write);
+        _policy = new NavigationPolicy(_server);
+        _bridge = new Bridge(_server, new VeyonCli(settings.VeyonCli), Program.Version, log.Write);
         Text = "MLab";
         Size = new Size(1280, 860);
         MinimumSize = new Size(900, 600);
@@ -36,7 +38,7 @@ sealed class MainForm : Form
         try
         {
             // Windows sign-in (Kerberos) to the PC server only, as the browser policy does for Edge.
-            var options = new CoreWebView2EnvironmentOptions($"--auth-server-allowlist={_settings.Server.Host}")
+            var options = new CoreWebView2EnvironmentOptions($"--auth-server-allowlist={_server.Host}")
             {
                 Language = "tr-TR",
             };
@@ -56,9 +58,9 @@ sealed class MainForm : Form
         core.DocumentTitleChanged += (_, _) => UpdateTitle();
         core.SourceChanged += (_, _) => UpdateTitle();
         core.NewWindowRequested += OnNewWindow;
-        _log.Write($"mlab-teacher {Program.Version} started, server {_settings.Server}");
+        _log.Write($"mlab-teacher {Program.Version} started, server {_server}");
         await LoadOriginsAsync();
-        core.Navigate(_settings.Server.AbsoluteUri);
+        core.Navigate(_server.AbsoluteUri);
     }
 
     void Configure(CoreWebView2 core)
@@ -85,14 +87,14 @@ sealed class MainForm : Form
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-            var info = await http.GetFromJsonAsync<AppInfo>(new Uri(_settings.Server, "api/manage/app"));
+            var info = await http.GetFromJsonAsync<AppInfo>(new Uri(_server, "api/manage/app"));
             _policy.AllowFromServer(info?.Origins ?? []);
             _originsLoaded = true;
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
         {
             // The server may be out of reach: the page will say so. Tried again when it says hello.
-            _log.Write($"Couldn't read {_settings.Server}api/manage/app: {e.Message}");
+            _log.Write($"Couldn't read {_server}api/manage/app: {e.Message}");
         }
     }
 
@@ -137,7 +139,7 @@ sealed class MainForm : Form
         var title = string.IsNullOrWhiteSpace(core.DocumentTitle) ? "MLab" : core.DocumentTitle;
         // Off the dashboard (on the sign-in page), say where: the window has no address bar.
         var origin = Origins.Of(core.Source);
-        Text = origin is null || origin == Origins.Of(_settings.Server) ? title : $"{title} · {new Uri(core.Source).Host}";
+        Text = origin is null || origin == Origins.Of(_server) ? title : $"{title} · {new Uri(core.Source).Host}";
     }
 
     void OpenOutside(Uri uri)

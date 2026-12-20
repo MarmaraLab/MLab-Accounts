@@ -37,8 +37,9 @@ stock Veyon's remote-control window for one PC. Its code is in `apps/lab-pcs/tea
   .NET install.
 - **Testable on Linux:** everything but the window is in `MLab.Teacher.Core`, with no Windows
   APIs.
-- **Its server:** `--server`, `MLAB_SERVER_URL`, or else the address the agent was installed with
-  (`HKLM\SOFTWARE\MLab\Agent\ServerUrl`), so a teacher PC with the agent needs no setup.
+- **Its server:** `--server`, `MLAB_SERVER_URL`, or else the address the agent uses (from Group
+  Policy, then what its installer wrote), so a teacher PC with the agent needs no setup. Without
+  any of these, see "On a teacher's own PC" below.
 
 **Sign-in:**
 - **On a school PC,** the program allows Windows sign-in (Kerberos) to the PC server only
@@ -104,6 +105,27 @@ stock Veyon's remote-control window for one PC. Its code is in `apps/lab-pcs/tea
 - **A PC that stops being a teacher PC keeps the program:** the agent doesn't uninstall apps yet
   (ADR 0007). It's harmless there: it holds no key and only opens the dashboard's sign-in.
 
+**On a teacher's own PC** (no agent, ADR 0012's personal devices):
+- **The download:** the dashboard's account menu offers "Programı indir" on Windows, outside the
+  program, to anyone signed in (`/api/manage/teacher-app`, the file in `MLAB_PCS_TEACHER_APP`).
+- **The address, found:** the browser records where a download came from (Windows' "mark of the
+  web", the file's `Zone.Identifier` stream). The program reads it from its own exe, and counts it
+  only when it's the dashboard's download address.
+- **The first start asks:** a small window, "Sunucu adresi", filled in from the download. A typed
+  name with no port means 8443, then 443. It closes only on an address whose
+  `/api/manage/app` answers as an MLab server, and it says why otherwise: unreachable, a
+  certificate the PC doesn't trust, or not an MLab server.
+- **Kept per Windows user** (`%LOCALAPPDATA%\MLab\Teacher\server.txt`), and checked at each
+  start: when it stops answering, the window asks again with the old address filled in.
+- **Not announced on the network:** the server could announce itself with mDNS/DNS-SD, but:
+  - school Wi-Fi often blocks multicast between devices, and that network isn't ours to set up;
+  - any device could announce a fake server and collect teachers' passwords on a look-alike
+    sign-in page, so the teacher would have to check the address anyway.
+- **Windows warns on the first start** ("Windows protected your PC") about a downloaded program
+  without a code signature. Signing needs a paid certificate; until then the teacher clicks
+  "More info", then "Run anyway". Programs installed by the agent carry no download mark and
+  get no warning.
+
 **Other systems:**
 - **Windows:** everything. Every school teacher PC runs it.
 - **Linux:** Veyon runs there, but our agent doesn't, so a Linux PC would get no room key. The
@@ -138,12 +160,23 @@ Installing (same day):
 - **Back as a lab PC,** the agent kept Veyon as it was. `mlab-teacher uninstall`, run by hand,
   removed the shortcuts and the entry.
 
+On a teacher's own PC (0.2.0, same day), with the agent's address hidden from the program for the
+test:
+- **The download:** Edge, signed in to the dashboard, downloaded the program through the menu's
+  address. The file's mark said `HostUrl=https://pcs.ad.mlab.test:8443/api/manage/teacher-app`.
+- **First start:** the window asked, already filled in with `pcs.ad.mlab.test:8443`. "Bağlan"
+  saved the address and opened the dashboard, signed in.
+- **Second start:** straight to the dashboard.
+- **A saved address that stopped answering:** the window came back, saying "Sunucuya ulaşılamadı.".
+
 ## Consequences
 
 - **Teachers get one program,** and Veyon Master stays installed for what the dashboard lacks
   (screen broadcast, many PCs at once).
 - **Two files to keep on the server,** Veyon's installer and the program. Every new PC gets both
   through the agent, with no installing by hand.
+- **A teacher's own laptop needs no typing:** download from the dashboard, run, click "Bağlan".
+  Typing the address works too, as a name rather than an IP once ADR 0012's names exist.
 - **The dashboard learns one new field** (`veyonHost`) and one unauthenticated endpoint
   (`/api/manage/app`), which reveals only Authelia's address. Anyone who starts a password
   sign-in sees that address anyway.

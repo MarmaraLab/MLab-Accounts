@@ -23,6 +23,8 @@ export interface Me {
   accounts: { on: boolean; admin: boolean }
   /** The server can show PCs' screens, through Veyon. */
   screens: boolean
+  /** The teacher program (ADR 0014) can be downloaded, at TEACHER_APP_DOWNLOAD. */
+  teacherApp: boolean
 }
 
 export interface WifiStatus {
@@ -334,6 +336,10 @@ export const screenUrl = (pc: string, width: number, tick: number) =>
   `${BASE}/pcs/${encodeURIComponent(pc)}/screen?w=${width}&t=${tick}`
 
 /** A PC's screen as it changes (MJPEG), for an <img>. */
+/** The teacher program. The browser records this address with the file, and the program takes its
+ * server from it (ServerAddress.DownloadPath in teacher-app). */
+export const TEACHER_APP_DOWNLOAD = `${BASE}/teacher-app`
+
 export const liveUrl = (pc: string, width: number) => `${BASE}/pcs/${encodeURIComponent(pc)}/live?w=${width}`
 
 /** The Accounts section's API (ADR 0010). */
