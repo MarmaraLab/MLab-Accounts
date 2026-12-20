@@ -132,7 +132,6 @@ function CodePanel({ room }: { room: string }) {
       ) : qr ? (
         <div className="flex flex-col items-center gap-2">
           <img src={qr.svg} alt={`${room} karekodu`} className="size-56 rounded-md" />
-          <p className="text-muted-foreground text-center text-xs">Uygulamadaki kod buradakiyle aynı olmalı.</p>
           <p className="text-destructive text-center text-xs">Karekodu okutan herkes kesintide bu dersliği açabilir.</p>
         </div>
       ) : null}
