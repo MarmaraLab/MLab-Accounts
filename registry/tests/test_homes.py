@@ -77,6 +77,9 @@ def test_the_script_runs_xfs_quota_once_per_folder(server):
         "xfs_quota -x -c 'project -s -p /srv/users/26-1409 1101' -c 'limit -p bhard=1g 1101' /srv/users >/dev/null",
         "xfs_quota -x -c 'project -s -p /srv/users/sukru.ozturk 1104' -c 'limit -p bhard=5g 1104' /srv/users"
         " >/dev/null"]
+    # xfs_quota exits 0 when it can't reach the quotas, so the script checks the project took.
+    assert ("[ \"$(xfs_io -c lsproj /srv/users/26-1409)\" = 'projid = 1101' ]"
+            " || { echo 'no quota project on /srv/users/26-1409' >&2; exit 1; }") in script
     assert ("samba-tool ntacl set 'O:BAG:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;S-1-5-21-1-2-3-1101)'"
             " /srv/users/26-1409 --service=users") in script
 

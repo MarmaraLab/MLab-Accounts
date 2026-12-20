@@ -89,6 +89,9 @@ def script(cfg: Config, jobs: list[HomeJob]) -> str:
             # One xfs_quota run per folder: within a run, "project -p" paths accumulate.
             lines.append(f"xfs_quota -x -c {q(f'project -s -p {folder} {job.rid}')}"
                          f" -c {q(f'limit -p bhard={job.quota} {job.rid}')} {q(cfg.homes_path)} >/dev/null")
+            # xfs_quota exits 0 even when it couldn't reach the filesystem's quotas: check.
+            lines.append(f"[ \"$(xfs_io -c lsproj {q(folder)})\" = {q(f'projid = {job.rid}')} ]"
+                         f" || {{ echo {q(f'no quota project on {folder}')} >&2; exit 1; }}")
         lines.append(f"echo {q('done ' + job.username)}")
     return "\n".join(lines) + "\n"
 
