@@ -1,6 +1,6 @@
 # 0009: Lab PC dashboard: a Next.js app served by the PC server
 
-- Status: Proposed
+- Status: Accepted (2026-12-20)
 - Date: 2026-12-15
 
 ## Context

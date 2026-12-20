@@ -1,6 +1,6 @@
 # 0005: Offline classroom unlock
 
-- Status: Proposed
+- Status: Accepted (2026-12-20)
 - Date: 2026-12-13
 
 ## Context

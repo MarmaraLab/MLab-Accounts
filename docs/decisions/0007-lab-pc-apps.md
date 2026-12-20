@@ -1,6 +1,6 @@
 # 0007: Lab PC apps: winget's catalog, installed by our agent
 
-- Status: Proposed
+- Status: Accepted (2026-12-20)
 - Date: 2026-12-14
 
 ## Context

@@ -1,6 +1,6 @@
 # 0010: Account management in the dashboard
 
-- Status: Proposed
+- Status: Accepted (2026-12-20)
 - Date: 2026-12-19
 
 ## Context

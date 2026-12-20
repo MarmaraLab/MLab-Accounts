@@ -1,6 +1,6 @@
 # 0014: A teacher program on stock Veyon
 
-- Status: Proposed
+- Status: Accepted (2026-12-20)
 - Date: 2026-12-20
 
 ## Context

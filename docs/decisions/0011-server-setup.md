@@ -1,6 +1,6 @@
 # 0011: Server setup: containers, one bootstrap script, a subnet firewall
 
-- Status: Proposed
+- Status: Accepted (2026-12-20). Not built yet: Let's Encrypt for the public names. Not tested yet: a Windows PC joining a domain set up by the script.
 - Date: 2026-12-20
 
 ## Context

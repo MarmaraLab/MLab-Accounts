@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0004 are accepted; 0005–0014 are proposed. The first code, the school registry (`registry/`), is in progress.
+ADRs 0001–0014 are accepted.
 
 1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
@@ -35,9 +35,9 @@ ADRs 0001–0004 are accepted; 0005–0014 are proposed. The first code, the sch
    - **Paused (2026-12-13):** the public relay/tunnel. Local work (lab PCs) comes first. Nothing
      local depends on the relay.
 4. **School registry**: ADR 0004 (accepted), in `registry/`.
-5. **Offline classroom unlock**: ADR 0005 (proposed): a shared local account whose password the
+5. **Offline classroom unlock**: ADR 0005: a shared local account whose password the
    lab PC agent rotates to a TOTP code with a long step. It depends on the agent.
-6. **Lab PCs**: ADR 0006 (proposed): Veyon for room control and screen monitoring (if the school
+6. **Lab PCs**: ADR 0006: Veyon for room control and screen monitoring (if the school
    Wi-Fi allows PC-to-PC traffic), plus our C# agent `mlab-agent` for profile wipe and
    shared-folder cleanup, the offline unlock, a Wi-Fi lock and status. It reports to a Python
    server in `apps/lab-pcs/`. A teacher's PC runs the same agent in teacher mode: Veyon Master's
@@ -47,36 +47,36 @@ ADRs 0001–0004 are accepted; 0005–0014 are proposed. The first code, the sch
    screens, turns diagnostic data off and hides the first-sign-in screens. Agent 0.8.0 sets Windows'
    language on every PC (`MLAB_PCS_LANGUAGE`, `tr-TR`). Agent 0.9.0 brings a Veyon key pair per room:
    the room's lab PCs trust it, and its teacher PC gets the private half (tested 2026-12-20).
-7. **Lab PC apps**: ADR 0007 (proposed). The agent reports installed programs; the server matches
+7. **Lab PC apps**: ADR 0007. The agent reports installed programs; the server matches
    them to winget's catalog, downloads and hash-checks installers, and every agent installs them
    silently. Tested with agent 0.5.0.
-8. **Lab PC activity log**: ADR 0008 (proposed). Sign-ins, apps opened and sites visited, per user,
+8. **Lab PC activity log**: ADR 0008. Sign-ins, apps opened and sites visited, per user,
    behind a master switch in the dashboard that's off until the school approves it (agent 0.7.0).
-9. **Lab PC dashboard**: ADR 0009 (proposed). A Next.js + shadcn/ui app in `apps/dashboard/`,
+9. **Lab PC dashboard**: ADR 0009. A Next.js + shadcn/ui app in `apps/dashboard/`,
    built to static files that `mlab-pcs` serves, for teachers and admins. Sign-in is Windows
    (Kerberos); roles come from AD groups. Meant to move into a larger lab app later.
-10. **Account management**: ADR 0010 (proposed). The dashboard's Accounts section: teachers find
+10. **Account management**: ADR 0010. The dashboard's Accounts section: teachers find
    a student and reset their password; account admins (a new AD group) import student lists,
    edit students, settle decisions and manage staff accounts (`name.surname`, never reused). The
    PC server passes `/api/accounts/...` on to `mlab-registry serve`, which listens on loopback
    only and holds the AD-write credentials. Tested on the trial (2026-12-19). Account admins can
    tick many students to reset, move, disable or re-enable them together.
-11. **Server setup**: ADR 0011 (proposed), in `deploy/`. Docker Compose with host networking
+11. **Server setup**: ADR 0011, in `deploy/`. Docker Compose with host networking
    (DC, registry, PC server, Authelia), one idempotent `deploy/bootstrap.sh` with one
    `deploy/.env`, an nftables firewall that allows the school subnets (`MLAB_LAN_SUBNETS`, plus
    `MLAB_WEB_SUBNETS` for the web ports only), an internal CA pushed to PCs by GPO, and nightly
    restic backups. It settles ADR 0003's open items. Built and run in a local test VM
    (2026-12-20); Let's Encrypt for the public names isn't built yet.
-12. **Password sign-in**: ADR 0012 (proposed). Teachers and admins can open the dashboard from
+12. **Password sign-in**: ADR 0012. Teachers and admins can open the dashboard from
    their own devices on the school network: Authelia checks the password (and a second factor for
    admins), and the PC server, an OIDC client, still reads roles from AD. School PCs keep the
    Windows sign-in. Tested on the trial (2026-12-20). Not built yet: a page to change a slip
    password.
-13. **Screens in the dashboard**: ADR 0013 (proposed). "Ekranlar": a room's thumbnails, a live
+13. **Screens in the dashboard**: ADR 0013. "Ekranlar": a room's thumbnails, a live
    view of one PC (MJPEG) and its screen lock, through Veyon's WebAPI in a container next to the
    PC server, which signs in to PCs with the Veyon key. About 17 MB per watched PC (550 MB for a
    room of 30). Veyon Master stays for remote control. Tested on the trial (2026-12-20).
-14. **Teacher program**: ADR 0014 (proposed). `mlab-teacher` (`apps/lab-pcs/teacher-app/`): the
+14. **Teacher program**: ADR 0014. `mlab-teacher` (`apps/lab-pcs/teacher-app/`): the
    dashboard in a Windows window (WebView2) that opens stock Veyon's control window for a PC; no
    Veyon fork. Windows only: Veyon has no macOS version, and our agent (which hands out the room
    keys) runs only on Windows. The agent installs Veyon (pinned: `MLAB_PCS_VEYON_INSTALLER`) on every

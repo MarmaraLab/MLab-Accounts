@@ -1,6 +1,6 @@
 # 0008: Lab PC activity log, built but off until the school approves it
 
-- Status: Proposed
+- Status: Accepted (2026-12-20)
 - Date: 2026-12-15
 
 ## Context

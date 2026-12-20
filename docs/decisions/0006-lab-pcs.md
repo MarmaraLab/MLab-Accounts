@@ -1,6 +1,6 @@
 # 0006: Lab PCs: Veyon plus our own agent
 
-- Status: Proposed
+- Status: Accepted (2026-12-20)
 - Date: 2026-12-13
 
 ## Context
