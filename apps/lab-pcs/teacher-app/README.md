@@ -14,8 +14,23 @@ which PCs that reaches: a teacher PC holds its own room's key only (ADR 0006).
 
 ```sh
 DOTNET_ROLL_FORWARD=Major dotnet test tests/MLab.Teacher.Tests   # on Linux, with only a newer runtime
-dotnet publish src/MLab.Teacher -c Release -o dist               # dist/mlab-teacher.exe, self-contained
+dotnet publish src/MLab.Teacher -c Release -o dist               # dist/mlab-teacher-<version>.exe, self-contained
 ```
+
+The version in the file name is what the server reads (`MLAB_PCS_TEACHER_APP`); a build on Linux
+can't stamp it into the exe. Raise `<Version>` in `Directory.Build.props` for each release.
+
+## Install
+
+The agent installs it on teacher PCs (ADR 0014). By hand, from an administrator prompt:
+
+```
+mlab-teacher-0.1.0.exe install     & rem C:\Program Files\MLab\Teacher, Start menu and desktop shortcuts, uninstall entry
+"C:\Program Files\MLab\Teacher\mlab-teacher.exe" uninstall
+```
+
+Both write nothing on screen: the exit code says how it went (0 done, 740 not an administrator, 1
+failed).
 
 ## Run
 

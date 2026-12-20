@@ -117,6 +117,14 @@ check-in.
 The teacher program, `mlab-teacher` (ADR 0014, [`teacher-app/`](teacher-app/)), shows the dashboard
 and opens Veyon's remote-control window for a PC from its live view.
 
+The agent installs Veyon and the program, from files on the server:
+- `MLAB_PCS_VEYON_INSTALLER`: Veyon's own installer, under its published name
+  (`veyon-4.11.7.0-win64-setup.exe`). Lab PCs get it without Master, teacher PCs with Master.
+- `MLAB_PCS_TEACHER_APP`: `mlab-teacher-<version>.exe`. Teacher PCs only.
+
+To move to a new Veyon, install it on one PC by hand and try it, then replace the file: every PC
+installs it at its next check-in.
+
 ## Dashboard (ADR 0009)
 
 Teachers and admins sign in with their Windows account (Kerberos). On other devices they can

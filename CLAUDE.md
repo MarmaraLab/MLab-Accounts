@@ -78,7 +78,8 @@ ADRs 0001–0004 are accepted; 0005–0014 are proposed. The first code, the sch
 14. **Teacher program**: ADR 0014 (proposed). `mlab-teacher` (`apps/lab-pcs/teacher-app/`): the
    dashboard in a Windows window (WebView2) that opens stock Veyon's control window for a PC; no
    Veyon fork. Windows only: Veyon has no macOS version, and our agent (which hands out the room
-   keys) runs only on Windows. Tested on the trial (2026-12-20).
+   keys) runs only on Windows. The agent installs Veyon (pinned: `MLAB_PCS_VEYON_INSTALLER`) on every
+   PC and the program (`MLAB_PCS_TEACHER_APP`) on teacher PCs. Tested on the trial (2026-12-20).
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 
@@ -106,7 +107,7 @@ Create a planned directory only when there's something to put in it.
   `--apply` is given. `uv run mlab-registry serve` runs the web service for the dashboard's
   Accounts section (ADR 0010).
 - Teacher program: `cd apps/lab-pcs/teacher-app && dotnet test tests/MLab.Teacher.Tests`;
-  `dotnet publish src/MLab.Teacher -c Release -o dist` gives `dist/mlab-teacher.exe`.
+  `dotnet publish src/MLab.Teacher -c Release -o dist` gives `dist/mlab-teacher-<version>.exe`.
 - Agent tests: `cd apps/lab-pcs/agent && dotnet test` (core logic, runs on Linux). Windows build:
   `dotnet publish src/MLab.Agent -c Release -o dist` gives a self-contained `dist/mlab-agent.exe`.
 - PC server tests: `cd apps/lab-pcs/server && uv sync && uv run pytest`. Building `gssapi` needs the MIT Kerberos headers.

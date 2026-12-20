@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from mlab_pcs import veyonkeys
-from mlab_pcs.config import Settings
+from mlab_pcs.config import TEACHER_APP as TEACHER_APP_NAME, VEYON_INSTALLER, Settings
 from mlab_pcs.db import App, Pc, Room
 
 TEACHER = "teacher"
@@ -74,11 +74,14 @@ def build(s: Settings, room: Room | None, apps: list[App] | None = None, role: s
         cfg["wallpaper"] = {"sha256": file_sha256(s.wallpaper)}
     if s.language:
         cfg["language"] = s.language
-    if apps:
-        # Installers are fetched from /api/agent/apps/<sha256>; the agent checks the hash.
-        cfg["apps"] = [{k: v for k, v in {"id": a.id, "name": a.name, "version": a.version, "sha256": a.sha256,
-                                          "type": a.type, "args": a.args, "detect": a.detect}.items() if v is not None}
-                       for a in sorted(apps, key=lambda a: a.id.lower())]
+    # Installers are fetched from /api/agent/apps/<sha256>; the agent checks the hash. It installs
+    # them in this order, one at a time: Veyon and the teacher program first.
+    listed = system_apps(s, teacher) + [
+        {k: v for k, v in {"id": a.id, "name": a.name, "version": a.version, "sha256": a.sha256,
+                           "type": a.type, "args": a.args, "detect": a.detect}.items() if v is not None}
+        for a in sorted(apps or [], key=lambda a: a.id.lower())]
+    if listed:
+        cfg["apps"] = listed
     cfg["version"] = _fingerprint(cfg)[:16]
     return cfg
 
@@ -162,6 +165,40 @@ def _veyon(s: Settings, room: Room | None = None, teacher: bool = False) -> dict
     return veyon
 
 
+VEYON_APP, VEYON_MASTER_APP, TEACHER_APP = "MLab.Veyon", "MLab.VeyonMaster", "MLab.Teacher"
+
+
+def system_apps(s: Settings, teacher: bool) -> list[dict[str, Any]]:
+    """What the server installs by itself (ADR 0014): the pinned Veyon on every PC, and the
+    teacher program on teacher PCs.
+
+    - Lab PCs get Veyon without Master. A Veyon already there at this version or newer, put there
+      by hand, is kept as it is ("detect").
+    - Teacher PCs get it with Master, installed once over whatever is there (no "detect": the same
+      uninstall key would hide that Master is missing).
+    - A new installer file means a new hash, and the agent installs it over the old one.
+    """
+    out: list[dict[str, Any]] = []
+    if s.veyon_installer and (m := VEYON_INSTALLER.match(Path(s.veyon_installer).name)):
+        common = {"version": m.group(1), "sha256": file_sha256(s.veyon_installer), "type": "exe"}
+        if teacher:
+            out.append({"id": VEYON_MASTER_APP, "name": "Veyon Master", **common, "args": "/S"})
+        else:
+            out.append({"id": VEYON_APP, "name": "Veyon", **common, "args": "/S /NoMaster", "detect": "Veyon"})
+    if teacher and s.teacher_app and (m := TEACHER_APP_NAME.match(Path(s.teacher_app).name)):
+        out.append({"id": TEACHER_APP, "name": "MLab", "version": m.group(1), "sha256": file_sha256(s.teacher_app),
+                    "type": "exe", "args": "install", "detect": "MLabTeacher"})
+    return out
+
+
+def system_installer(s: Settings, sha256: str) -> str | None:
+    """The file of one of system_apps' installers, by its hash."""
+    for path in (s.veyon_installer, s.teacher_app):
+        if path and Path(path).is_file() and file_sha256(path) == sha256:
+            return path
+    return None
+
+
 def file_sha256(path: str) -> str:
     st = os.stat(path)
     return _sha256(path, st.st_mtime_ns, st.st_size)
@@ -170,7 +207,8 @@ def file_sha256(path: str) -> str:
 @lru_cache(maxsize=4)
 def _sha256(path: str, mtime_ns: int, size: int) -> str:
     """Cached by modification time and size, since every check-in builds the config."""
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 def _fingerprint(value: Any) -> str:

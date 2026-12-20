@@ -8,6 +8,7 @@ namespace MLab.Teacher;
 /// Veyon's remote-control window for a PC. Usage:
 /// <c>mlab-teacher [--server https://pcs.ad.example.org:8443] [--veyon-cli PATH] [--devtools]</c>.
 /// Without --server it uses the address the agent was installed with.
+/// <c>mlab-teacher install</c> / <c>uninstall</c>: see <see cref="SelfInstall"/>.
 /// </summary>
 static class Program
 {
@@ -20,6 +21,7 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        if (args is ["install" or "uninstall"]) return SelfInstall.Run(args[0]);
         ApplicationConfiguration.Initialize();
         TeacherSettings settings;
         try

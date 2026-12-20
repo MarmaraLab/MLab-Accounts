@@ -516,6 +516,16 @@ allowed). Driven over WebView2's debugging port, it:
 The laptop holds no private key as a lab PC, so Veyon's window didn't connect: that needs a second
 Windows PC.
 
+Then the agent installing them, with the server's `installers/` holding Veyon's official installer
+(its SHA-256 matched the one GitHub lists for the release) and `mlab-teacher-0.1.0.exe`:
+- as a lab PC, the laptop kept its Veyon 4.11.7.0;
+- made a teacher PC, it installed Veyon with Master and then the program. Veyon's service came back
+  with its keys;
+- back as a lab PC, Veyon stayed as it was, and `mlab-teacher uninstall` removed the program's
+  shortcuts and entry.
+
+Veyon Master stays installed on the laptop.
+
 ## Per-student quotas (tested 2026-12-11)
 
 Home folders sit on their own XFS filesystem mounted with `prjquota`. `quotas.sh` makes each

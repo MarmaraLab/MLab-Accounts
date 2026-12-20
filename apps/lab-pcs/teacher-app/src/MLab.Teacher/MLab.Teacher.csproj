@@ -26,6 +26,12 @@
     <ProjectReference Include="..\MLab.Teacher.Core\MLab.Teacher.Core.csproj" />
   </ItemGroup>
 
+  <!-- dist/mlab-teacher-<version>.exe: the server reads the version from the name
+       (MLAB_PCS_TEACHER_APP), as it does Veyon's installer's. Installed, it's mlab-teacher.exe. -->
+  <Target Name="NameWithVersion" AfterTargets="Publish">
+    <Move SourceFiles="$(PublishDir)$(AssemblyName).exe" DestinationFiles="$(PublishDir)$(AssemblyName)-$(Version).exe" />
+  </Target>
+
   <ItemGroup>
     <!-- Microsoft's WebView2: the Edge engine that ships with Windows 11 and updates with it. -->
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />

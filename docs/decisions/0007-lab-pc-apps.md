@@ -27,7 +27,9 @@ Options considered:
 
 ## Decision
 
-Lab PCs install apps from winget's catalog, through our server, run by `mlab-agent`.
+Lab PCs install apps from winget's catalog, through our server, run by `mlab-agent`. The server
+also adds two installers of its own the same way: Veyon on every PC, and the teacher program on
+teacher PCs (ADR 0014).
 
 1. **The agent reports what each PC has.** It reads the machine-wide installed-programs list and
    sends it with a check-in when it changes. The list leaves out system components and updates,

@@ -66,6 +66,9 @@ _PASSPHRASE = re.compile(r"^[\x20-\x7e]{8,63}$")
 _HEX_KEY = re.compile(r"^[0-9A-Fa-f]{64}$")
 # An absolute local Windows path, matching the agent's check.
 _LANGUAGE = re.compile(r"^[a-z]{2,3}-[A-Z]{2}$")  # the agent checks the same
+# Installers the server hands out by itself (ADR 0014), named as published, with the version in the name.
+VEYON_INSTALLER = re.compile(r"^veyon-(\d+\.\d+\.\d+(?:\.\d+)?)-win64-setup\.exe$")
+TEACHER_APP = re.compile(r"^mlab-teacher-(\d+\.\d+\.\d+)\.exe$")
 _LOCAL_PATH = re.compile(r'^[A-Za-z]:\\(?:[^\\/:*?"<>|\x00-\x1f]+(?:\\[^\\/:*?"<>|\x00-\x1f]+)*\\?)?$')
 _ROOM = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 
@@ -153,6 +156,8 @@ class Settings:
     veyon_key_group: str = ""
     wallpaper: str = ""
     language: str = ""
+    veyon_installer: str = ""
+    teacher_app: str = ""
     apps_dir: Path = Path("data/apps")
     issuer: str = "MLab"
     event_days: int = 90
@@ -227,6 +232,8 @@ class Settings:
             veyon_key_group=e("MLAB_PCS_VEYON_KEY_GROUP", "").strip(),
             wallpaper=e("MLAB_PCS_WALLPAPER", "").strip(),
             language=e("MLAB_PCS_LANGUAGE", "").strip(),
+            veyon_installer=e("MLAB_PCS_VEYON_INSTALLER", "").strip(),
+            teacher_app=e("MLAB_PCS_TEACHER_APP", "").strip(),
             apps_dir=Path(e("MLAB_PCS_APPS_DIR", "data/apps").strip() or "data/apps"),
             issuer=e("MLAB_PCS_ISSUER", "MLab").strip() or "MLab",
             event_days=_int("MLAB_PCS_EVENT_DAYS", 90),
@@ -352,6 +359,15 @@ class Settings:
             errors.append(f"MLAB_PCS_WALLPAPER {problem}")
         if self.language and not _LANGUAGE.match(self.language):
             errors.append("MLAB_PCS_LANGUAGE must be a language tag such as tr-TR")
+        for name, path, pattern, example in (
+                ("MLAB_PCS_VEYON_INSTALLER", self.veyon_installer, VEYON_INSTALLER, "veyon-4.11.7.0-win64-setup.exe"),
+                ("MLAB_PCS_TEACHER_APP", self.teacher_app, TEACHER_APP, "mlab-teacher-0.1.0.exe")):
+            if not path:
+                continue
+            if not Path(path).is_file():
+                errors.append(f"{name} is not a file")
+            elif not pattern.match(Path(path).name):
+                errors.append(f"{name} must keep its published name, such as {example}: the version is read from it")
         if self.event_days < 1:
             errors.append("MLAB_PCS_EVENT_DAYS must be at least 1")
         if unknown := [part for part in self.activity_allowed if part not in ACTIVITY_KINDS]:

@@ -210,7 +210,12 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
             return who
         mutual = who[2]
         sha256 = request.path_params["sha256"]
-        app = await run_in_threadpool(db.app_by_sha256, sha256) if _SHA256.match(sha256) else None
+        if not _SHA256.match(sha256):
+            return JSONResponse({"error": "no such installer"}, 404, headers=mutual)
+        # Veyon and the teacher program, which the server hands out by itself (ADR 0014).
+        if system := await run_in_threadpool(agentconfig.system_installer, settings, sha256):
+            return FileResponse(system, media_type="application/octet-stream", headers=mutual)
+        app = await run_in_threadpool(db.app_by_sha256, sha256)
         path = settings.apps_dir / sha256
         if app is None or not path.is_file():
             return JSONResponse({"error": "no such installer"}, 404, headers=mutual)

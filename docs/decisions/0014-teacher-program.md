@@ -73,13 +73,36 @@ stock Veyon's remote-control window for one PC. Its code is in `apps/lab-pcs/tea
 - **The log** (`%LOCALAPPDATA%\MLab\Teacher\teacher.log`) records starts, Veyon windows opened,
   pages sent to the browser and messages refused. Never page content. It starts again after 1 MB.
 
-**Veyon stays stock:**
-- **Pinned version:** PCs should get the version the server names, so nothing updates by
-  surprise. Moving to a new version means trying it on one PC, then changing the version. That
-  needs no developer.
-- **Not from winget:** Veyon there is at 4.9.8, so the server would hand out Veyon's own
-  installer, hash-checked like the apps (ADR 0007). Not built yet.
+**Veyon stays stock, pinned by the server:**
+- **The installer:** `MLAB_PCS_VEYON_INSTALLER` is Veyon's own Windows installer, under the
+  name Veyon publishes it with (`veyon-4.11.7.0-win64-setup.exe`). The version is read from that
+  name. winget has Veyon only at 4.9.8.
+- **How it's installed:** the server adds it to every PC's apps (ADR 0007), ahead of the catalog's,
+  and the agent downloads it, checks its hash and runs it silently, as for any app:
+  - lab PCs: `/S /NoMaster`. A Veyon already there at that version or newer is kept as it is.
+  - teacher PCs: `/S`, with Master, once over whatever is there. No version check here: Veyon
+    registers one uninstall entry (`Veyon`) with or without Master, so it can't tell whether
+    Master is missing.
+- **Nothing updates by surprise:** a new installer file means a new hash, and every PC installs
+  it. To move to a new Veyon: try it on one PC by hand, then replace the file. That needs no
+  developer.
+- **An upgrade keeps Veyon's settings and keys:** they're in the registry and in
+  `C:\ProgramData\Veyon\keys`. The installer replaces only its own folder.
 - **Features Veyon lacks** go to Veyon as contributions rather than into a fork.
+
+**The program, installed by the agent:**
+- **The exe:** `MLAB_PCS_TEACHER_APP` is `mlab-teacher-<version>.exe`, as the build names it.
+- **Teacher PCs only:** the server adds it to their apps after Veyon, and the agent runs
+  `mlab-teacher.exe install`.
+- **What `install` does:**
+  - copies the program to `C:\Program Files\MLab\Teacher`;
+  - adds "MLab" shortcuts to the Start menu and the public desktop;
+  - writes an uninstall entry, `MLabTeacher`, with its version.
+- **Upgrades:** a newer exe replaces an older one, even while a teacher has it open: the open copy
+  is renamed and deleted at the next install.
+- **`uninstall`** removes the shortcuts and the entry. The exe goes at the next restart.
+- **A PC that stops being a teacher PC keeps the program:** the agent doesn't uninstall apps yet
+  (ADR 0007). It's harmless there: it holds no key and only opens the dashboard's sign-in.
 
 **Other systems:**
 - **Windows:** everything. Every school teacher PC runs it.
@@ -106,16 +129,24 @@ driven through WebView2's debugging port:
     no private key.
   - Slips printing from the program.
 
+Installing (same day):
+- **As a lab PC,** the agent kept the Veyon 4.11.7.0 that was already there ("already installed").
+- **Made a teacher PC,** it installed Veyon with Master in 26 seconds, then the program 5 seconds
+  later, with its shortcuts and uninstall entry.
+- **After the reinstall,** Veyon's service ran with its keys, including the room's private key.
+- **The program's folder** can be changed by Administrators and SYSTEM only.
+- **Back as a lab PC,** the agent kept Veyon as it was. `mlab-teacher uninstall`, run by hand,
+  removed the shortcuts and the entry.
+
 ## Consequences
 
 - **Teachers get one program,** and Veyon Master stays installed for what the dashboard lacks
   (screen broadcast, many PCs at once).
-- **One more exe to hand out.** The agent could install and update it like the apps (ADR 0007),
-  on teacher PCs only. Until then, by hand or by GPO.
+- **Two files to keep on the server,** Veyon's installer and the program. Every new PC gets both
+  through the agent, with no installing by hand.
 - **The dashboard learns one new field** (`veyonHost`) and one unauthenticated endpoint
   (`/api/manage/app`), which reveals only Authelia's address. Anyone who starts a password
   sign-in sees that address anyway.
 - **To check before accepting:**
   - Veyon's window from a real teacher PC to a lab PC of its room.
   - Printing slips.
-  - The program installed by the agent.

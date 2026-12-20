@@ -36,7 +36,8 @@ users.
 ### Room control and screen monitoring: Veyon
 
 - **Where it's installed:** the Veyon service goes on every lab PC, and Veyon Master on teacher
-  PCs.
+  PCs. The agent installs both from Veyon's own installer on the server, at the version the server
+  pins (ADR 0014).
 - **Rooms:** the rooms on our server (`mlab-pcs assign`), sent to teacher PCs as Veyon's room
   list (see "Teacher PCs and the room list"). An earlier draft read one OU per room with Veyon's
   LDAP integration. One list on our server means no OUs to keep in step with the rooms, and no
