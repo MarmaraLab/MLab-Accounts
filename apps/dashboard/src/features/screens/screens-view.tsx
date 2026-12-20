@@ -4,10 +4,11 @@
 
 import { useEffect, useMemo, useState } from "react"
 import useSWR from "swr"
-import { LockIcon, LockOpenIcon, MonitorOffIcon, RefreshCwIcon } from "lucide-react"
+import { LockIcon, LockOpenIcon, MonitorOffIcon, MousePointer2Icon, RefreshCwIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { liveUrl, screenUrl, send, type Pc } from "@/lib/api"
+import { openInVeyon, useTeacherApp } from "@/lib/teacher-app"
 import { cn } from "@/lib/utils"
 import { useMe } from "@/components/session"
 import { SimpleSelect } from "@/components/simple-select"
@@ -127,6 +128,7 @@ function Thumb({ pc, tick }: { pc: Pc; tick: number }) {
 function LiveDialog({ pc, onClose }: { pc: Pc; onClose: () => void }) {
   const lockPath = `/pcs/${encodeURIComponent(pc.name)}/lock`
   const { data: lock, mutate } = useSWR<{ locked: boolean }>(lockPath)
+  const app = useTeacherApp()
   const [busy, setBusy] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [failed, setFailed] = useState(false)
@@ -178,6 +180,12 @@ function LiveDialog({ pc, onClose }: { pc: Pc; onClose: () => void }) {
           )}
         </div>
         <DialogFooter>
+          {app.veyon && (
+            <Button variant="outline" onClick={() => openInVeyon(pc.veyonHost)}>
+              <MousePointer2Icon />
+              Veyon&apos;da kontrol et
+            </Button>
+          )}
           <Button variant={lock?.locked ? "default" : "outline"} onClick={toggleLock} disabled={busy || !lock}>
             {lock?.locked ? <LockOpenIcon /> : <LockIcon />}
             {lock?.locked ? "Kilidi aç" : "Ekranı kilitle"}

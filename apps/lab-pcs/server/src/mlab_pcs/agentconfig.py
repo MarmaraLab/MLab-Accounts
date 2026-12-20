@@ -111,11 +111,12 @@ def veyon_rooms(s: Settings, pcs: list[Pc], room_names: list[str], now: datetime
         objects.append({"Type": _LOCATION, "Uid": location, "Name": name or UNASSIGNED})
         for pc in sorted(by_room.get(name, []), key=lambda p: p.name):
             objects.append({"Type": _HOST, "Uid": _veyon_uid("pc", pc.name), "Name": pc.name,
-                            "HostAddress": _address(s, pc, now), "ParentUid": location})
+                            "HostAddress": veyon_address(s, pc, now), "ParentUid": location})
     return objects
 
 
-def _address(s: Settings, pc: Pc, now: datetime) -> str:
+def veyon_address(s: Settings, pc: Pc, now: datetime) -> str:
+    """Where Veyon reaches a PC: its check-in address while fresh, else its DNS name."""
     if pc.address and pc.last_seen:
         seen = datetime.strptime(pc.last_seen, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
         if now - seen <= ADDRESS_FRESH:

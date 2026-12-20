@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MLab.Teacher.Core/MLab.Teacher.Core.csproj" />
+    <Project Path="src/MLab.Teacher/MLab.Teacher.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MLab.Teacher.Tests/MLab.Teacher.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -503,6 +503,19 @@ Master picks the first private key the signed-in user can read (Veyon's source, 
 or the one named by `VEYON_AUTH_KEY_NAME`. Master isn't installed on the laptop, so that part wasn't
 run.
 
+### Round 12: the teacher program (ADR 0014, 2026-12-20)
+
+`mlab-teacher.exe` ran on the laptop in the signed-in session, started by a scheduled task (see
+`apps/lab-pcs/teacher-app/README.md`: the task waited in "Queued" until battery starts were
+allowed). Driven over WebView2's debugging port, it:
+- opened the dashboard with Windows sign-in;
+- answered the page's `hello` (Veyon present);
+- showed Authelia's sign-in inside its window and came back to Ekranlar as `ogretmen1`;
+- started `veyon-cli remoteaccess control <the laptop's address>` from the live view's button.
+
+The laptop holds no private key as a lab PC, so Veyon's window didn't connect: that needs a second
+Windows PC.
+
 ## Per-student quotas (tested 2026-12-11)
 
 Home folders sit on their own XFS filesystem mounted with `prjquota`. `quotas.sh` makes each

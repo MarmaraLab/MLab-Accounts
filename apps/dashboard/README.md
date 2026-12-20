@@ -16,7 +16,8 @@ the registry's service (`mlab-registry serve`). Sign-in is the browser's Windows
 Where that fails and the server offers it, a button signs in with a password through Authelia
 (ADR 0012); the server then sends the browser back with `?giris=<reason>` if it didn't work.
 "Ekranlar" (ADR 0013) shows a room's screens, a live view and the screen lock, when the server has
-Veyon's WebAPI set up.
+Veyon's WebAPI set up. Inside the teacher program (ADR 0014), the live view also has "Veyon'da
+kontrol et" (`src/lib/teacher-app.ts`); in a browser it doesn't.
 
 ```sh
 npm ci

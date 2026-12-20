@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
@@ -286,6 +286,13 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         response = JSONResponse(result)
         response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="strict")
         return response
+
+    async def app_info(request: Request) -> Response:
+        """For the teacher program (ADR 0014), without a session: the other sites the dashboard
+        sends the browser to, which the program may open in its own window (Authelia's sign-in and
+        sign-out pages). Everything else opens in the default browser."""
+        origins = [_origin(settings.oidc_issuer)] if settings.password_on else []
+        return JSONResponse({"origins": [o for o in origins if o]})
 
     async def whoami(request: Request, session: WebSession) -> Response:
         return JSONResponse(await run_in_threadpool(me, session))
@@ -602,6 +609,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/oidc/start", oidc_start, methods=["GET"]),
         Route(f"{p}/oidc/callback", oidc_callback, methods=["GET"]),
         Route(f"{p}/me", guard(whoami, lab=False), methods=["GET"]),
+        Route(f"{p}/app", app_info, methods=["GET"]),
         Route(f"{p}/pcs", guard(list_pcs), methods=["GET"]),
         Route(f"{p}/pcs/{{pc}}", guard(update_pc, admin=True, write=True), methods=["PATCH"]),
         Route(f"{p}/pcs/{{pc}}/apps", guard(pc_apps), methods=["GET"]),
@@ -664,12 +672,20 @@ def _width(request: Request, default: int) -> int:
         return default
 
 
+def _origin(url: str) -> str | None:
+    """scheme://host[:port] of an http(s) URL."""
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}".lower() if parts.scheme in ("http", "https") and parts.netloc else None
+
+
 def _pc_json(pc: Pc, settings: Settings, now: datetime) -> dict[str, Any]:
     status = pc.status or {}
     online = settings.is_online(pc.last_seen, now)
     return {
         "name": pc.name, "room": pc.room, "role": pc.role, "lastSeen": pc.last_seen, "online": online,
         "agentVersion": pc.agent_version, "address": pc.address,
+        # For the teacher program's "open in Veyon" (ADR 0014): the address Veyon Master would use.
+        "veyonHost": agentconfig.veyon_address(settings, pc, now),
         "users": [s.get("user") for s in status.get("sessions", []) if s.get("user")],
         "wifi": [{"ssid": w.get("ssid"), "connected": bool(w.get("connected")), "radioOn": w.get("radioOn") is not False,
                   "hardwareRadioOn": w.get("hardwareRadioOn") is not False} for w in status.get("wifi", [])],

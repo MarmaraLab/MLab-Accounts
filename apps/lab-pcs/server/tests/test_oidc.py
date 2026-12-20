@@ -102,6 +102,10 @@ def web(password_settings: Settings, world, auth, directory: FakeDirectory, cloc
     return TestClient(app, base_url="https://pcs.example.test:8443", follow_redirects=False)
 
 
+def test_the_teacher_program_may_open_authelia(web: TestClient) -> None:
+    assert web.get("/api/manage/app").json() == {"origins": [ISSUER]}  # no session needed
+
+
 def password_sign_in(web: TestClient, authelia: FakeAuthelia, username: str, amr=("pwd",), next_path="/accounts/"):
     start = web.get("/api/manage/oidc/start", params={"next": next_path})
     assert start.status_code == 303

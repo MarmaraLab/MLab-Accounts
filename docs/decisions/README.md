@@ -21,6 +21,7 @@ the old one `Superseded by NNNN`.
 | 0011 | Server setup: containers, one bootstrap script, subnet firewall  | Proposed |
 | 0012 | Dashboard sign-in with a password, through Authelia             | Proposed |
 | 0013 | Screens in the dashboard, through Veyon's WebAPI                | Proposed |
+| 0014 | A teacher program on stock Veyon                                | Proposed |
 
 ## Template
 

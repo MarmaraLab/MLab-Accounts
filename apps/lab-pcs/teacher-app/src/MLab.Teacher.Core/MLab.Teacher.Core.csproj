@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Everything that isn't the window: the settings, which pages may open, the messages from the
+       dashboard and starting Veyon. No Windows APIs, so it's tested on Linux and could serve a
+       window on another system later. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>MLab.Teacher.Core</RootNamespace>
+  </PropertyGroup>
+
+</Project>

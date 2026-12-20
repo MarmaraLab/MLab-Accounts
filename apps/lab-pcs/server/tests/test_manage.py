@@ -98,6 +98,7 @@ def test_sign_in_asks_for_kerberos_and_sets_a_strict_cookie(client: TestClient) 
     r = client.get("/api/manage/login")
     assert r.status_code == 401 and r.headers["www-authenticate"] == "Negotiate"
     assert client.get("/api/manage/me").status_code == 401  # no challenge outside /login
+    assert client.get("/api/manage/app").json() == {"origins": []}  # no password sign-in, no other site
 
     r = sign_in(client, "ogretmen1")
     assert r.status_code == 200
@@ -151,6 +152,7 @@ def test_teachers_see_their_rooms_only_and_change_nothing(client: TestClient) ->
     sign_in(client, "ogretmen1")
     pcs = client.get("/api/manage/pcs").json()["pcs"]
     assert [(p["name"], p["room"], p["users"], p["online"]) for p in pcs] == [("LAB1-PC01", "lab-1", ["25-1409"], True)]
+    assert pcs[0]["veyonHost"]  # where Veyon reaches it, for the teacher program's button
     assert [r["name"] for r in client.get("/api/manage/rooms").json()["rooms"]] == ["lab-1"]
     assert client.get("/api/manage/pcs/LAB2-PC01/apps").status_code == 404
 

@@ -40,6 +40,8 @@ export interface Pc {
   online: boolean | null
   agentVersion: string | null
   address: string | null
+  /** Where Veyon reaches it: its last address while fresh, else its DNS name. */
+  veyonHost: string
   users: string[]
   wifi: WifiStatus[]
   wifiLocked: boolean

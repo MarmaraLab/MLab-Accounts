@@ -114,6 +114,9 @@ teacher PC, only that group can read the key. `mlab-pcs rooms veyon-key lab-1` r
 pair, for example after a teacher PC is lost; every PC of the room has the new one at its next
 check-in.
 
+The teacher program, `mlab-teacher` (ADR 0014, [`teacher-app/`](teacher-app/)), shows the dashboard
+and opens Veyon's remote-control window for a PC from its live view.
+
 ## Dashboard (ADR 0009)
 
 Teachers and admins sign in with their Windows account (Kerberos). On other devices they can

@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0004 are accepted; 0005–0013 are proposed. The first code, the school registry (`registry/`), is in progress.
+ADRs 0001–0004 are accepted; 0005–0014 are proposed. The first code, the school registry (`registry/`), is in progress.
 
 1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
@@ -75,6 +75,10 @@ ADRs 0001–0004 are accepted; 0005–0013 are proposed. The first code, the sch
    view of one PC (MJPEG) and its screen lock, through Veyon's WebAPI in a container next to the
    PC server, which signs in to PCs with the Veyon key. About 17 MB per watched PC (550 MB for a
    room of 30). Veyon Master stays for remote control. Tested on the trial (2026-12-20).
+14. **Teacher program**: ADR 0014 (proposed). `mlab-teacher` (`apps/lab-pcs/teacher-app/`): the
+   dashboard in a Windows window (WebView2) that opens stock Veyon's control window for a PC; no
+   Veyon fork. Windows only: Veyon has no macOS version, and our agent (which hands out the room
+   keys) runs only on Windows. Tested on the trial (2026-12-20).
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 
@@ -87,7 +91,7 @@ This folder is a monorepo: the core auth service plus the systems that connect t
 | `docs/decisions/`  | ADRs, numbered, one decision per file. Format is in its README.       |
 | `spikes/`          | Throwaway experiments that inform ADRs. They're not production code; keep each one's findings in its README. |
 | `registry/`        | The school registry (ADR 0004): imports student lists and manages AD accounts, home folders, quotas and password slips. |
-| `apps/lab-pcs/`    | Lab PC management (ADR 0006): the `mlab-agent` Windows service and the `mlab-pcs` server it checks in with. |
+| `apps/lab-pcs/`    | Lab PC management (ADR 0006): the `mlab-agent` Windows service, the `mlab-pcs` server it checks in with, and the `mlab-teacher` program (ADR 0014). |
 | `apps/dashboard/`  | The web dashboard (ADRs 0009, 0010) that `mlab-pcs` serves: lab PCs and accounts. |
 | `apps/<name>/` (planned) | Each system that authenticates against the core. Each has its own README, plus its own `CLAUDE.md` when it has its own rules. |
 | `deploy/` (planned) | Compose files, bootstrap script, ops notes.                          |
@@ -101,6 +105,8 @@ Create a planned directory only when there's something to put in it.
   `registry/.env.example`, then run `uv run mlab-registry import <file>`. It's a dry run unless
   `--apply` is given. `uv run mlab-registry serve` runs the web service for the dashboard's
   Accounts section (ADR 0010).
+- Teacher program: `cd apps/lab-pcs/teacher-app && dotnet test tests/MLab.Teacher.Tests`;
+  `dotnet publish src/MLab.Teacher -c Release -o dist` gives `dist/mlab-teacher.exe`.
 - Agent tests: `cd apps/lab-pcs/agent && dotnet test` (core logic, runs on Linux). Windows build:
   `dotnet publish src/MLab.Agent -c Release -o dist` gives a self-contained `dist/mlab-agent.exe`.
 - PC server tests: `cd apps/lab-pcs/server && uv sync && uv run pytest`. Building `gssapi` needs the MIT Kerberos headers.
