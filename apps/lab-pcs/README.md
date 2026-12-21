@@ -117,7 +117,8 @@ pair, for example after a teacher PC is lost; every PC of the room has the new o
 check-in.
 
 The teacher program, `mlab-teacher` (ADR 0014, [`teacher-app/`](teacher-app/)), shows the dashboard
-and opens Veyon's remote-control window for a PC from its live view.
+and opens Veyon's remote-control window for a PC from its live view. Where Veyon Master is
+installed, Ekranlar also has a "Veyon Master" button that starts it (0.3.0, ADR 0016).
 
 The agent installs Veyon and the program, from files on the server:
 - `MLAB_PCS_VEYON_INSTALLER`: Veyon's own installer, under its published name
@@ -188,6 +189,26 @@ the Veyon connection to each PC being watched (about 17 MB each while someone wa
    `MLAB_PCS_VEYON_PRIVATE_KEY`: a key pair those PCs trust (`MLAB_PCS_VEYON_KEYS_DIR`). Keep
    that file readable by the server's user only.
 3. If the PCs' Veyon access rules allow only teacher PCs, allow the server's address too.
+
+### Room actions (ADR 0016)
+
+With screens set up, Ekranlar also runs actions on a whole room or the ticked PCs: lock and unlock,
+lock keyboard and mouse, a message, a website, a program, sign out, restart and shut down. The live
+view offers the same for its one PC. Teachers act on their rooms, admins on every room. Nothing more
+to set up, except:
+- **The WebAPI's connection limit is 40** (Veyon's default is 32): a watched room of 30, a live view
+  and one action's eight. `deploy/images/veyon/Dockerfile` and the trial's `webapi.sh` set it at
+  every start (`veyon-cli config set WebAPI/ConnectionLimit 40`).
+- **Programs come only from a list admins keep** (Programlar in the dashboard): a name and a command
+  line, such as `"C:\Program Files\GeoGebra\GeoGebra.exe"`. One list for the whole school; a program
+  a PC lacks just doesn't start there.
+
+How the server runs one: 8 PCs at a time across the server, one action per room at a time, and an
+answer within 30 seconds. Teacher PCs are never part of one; PCs that are off, have no Veyon key or
+(except for unlocks, restarts and shutdowns) have nobody signed in are skipped and reported. Each
+action is one entry in Değişiklikler, with the room, the PCs and the counts: a website by its host
+only, a message without its text. The text is kept apart for 7 days, for admins (from the entry)
+and for its sender, then deleted.
 
 ## Activity log (ADR 0008)
 

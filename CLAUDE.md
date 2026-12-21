@@ -89,7 +89,8 @@ ADRs 0001–0016 are accepted.
 16. **Room actions**: ADR 0016. Ekranlar gets a bar for a whole room or the ticked PCs: lock and
    unlock, lock keyboard and mouse, a message, a website, a program from a list admins keep,
    sign out, restart and shut down, run by the PC server through Veyon's WebAPI and recorded in
-   Değişiklikler. Message texts are kept 7 days. Not built yet.
+   Değişiklikler. Message texts are kept 7 days. The WebAPI allows 40 connections; `mlab-teacher`
+   0.3.0 has a "Veyon Master" button. Built; not yet tested on the trial.
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 
