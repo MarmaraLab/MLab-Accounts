@@ -7,7 +7,8 @@ Either way the user's role comes from their AD groups, read by this server. Then
 `X-MLab-Dashboard: 1`, which a form on another site can't send.
 
 Teachers see only the rooms an admin gave them, and the activity log of those rooms for today.
-Every change is recorded with who made it; every read of the activity log is too.
+Every change is recorded with who made it; every read of the activity log is too. Room actions
+(ADR 0016) are recorded the same way, without a message's text, which is kept apart for a week.
 """
 
 from __future__ import annotations
@@ -33,11 +34,11 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from mlab_pcs import agentconfig, catalog, codes, winget
+from mlab_pcs import actions, agentconfig, catalog, codes, winget
 from mlab_pcs.accounts import Proxy
 from mlab_pcs.auth import Authenticator
 from mlab_pcs.config import ACTIVITY_KINDS, ROLE_NAMES, Settings, activity_kinds, activity_text, valid_room
-from mlab_pcs.db import Database, Pc, Room, WebSession, iso
+from mlab_pcs.db import MESSAGE_DAYS, Database, Message, Pc, Room, WebSession, iso
 from mlab_pcs.oidc import Oidc, OidcError, safe_next
 from mlab_pcs.screens import Screens, ScreenError, VeyonKey, key_for
 from mlab_pcs.staff import ADMIN, TEACHER, Directory, DirectoryError, Person
@@ -122,6 +123,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
            now: Callable[[], datetime], registry_transport: Any = None,
            oidc: Oidc | None = None, screens: Screens | None = None) -> tuple[list[Route], Jobs]:
     jobs = Jobs(now)
+    room_actions = actions.RoomActions(screens) if screens is not None else None
 
     # --- Sessions --------------------------------------------------------------------------
 
@@ -483,7 +485,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
     # --- Offline unlock (ADR 0005) ----------------------------------------------------------
 
     def offline_room(session: WebSession, name: str) -> Room | None:
-        """The room, if this user may have its offline codes: admins any room, teachers their own."""
+        """The room, if this user may have its offline codes or run its actions: admins any room,
+        teachers their own."""
         if not valid_room(name):
             return None
         if session.role != ADMIN and name not in db.teacher_rooms(session.account):
@@ -526,6 +529,121 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             return {"room": room.name, "uri": uri, "svg": svg, "step": o.step}
         result = await run_in_threadpool(collect)
         return JSONResponse(result) if result else error(f"böyle bir derslik yok: {name}", 404)
+
+    # --- Room actions (ADR 0016) --------------------------------------------------------------
+
+    async def room_action(request: Request, session: WebSession) -> Response:
+        """Runs an action on a room's PCs, or the ones named, and answers with each PC's outcome
+        once all have one (within actions.ACTION_SECONDS)."""
+        if screens is None or room_actions is None:
+            return error("ekranlar kurulmamış", 404)
+        name = request.path_params["room"]
+        body = await _body(request)
+        kind = actions.KINDS.get(body.get("action")) if body and isinstance(body.get("action"), str) else None
+        if body is None or kind is None:
+            return error("bilinmeyen işlem", 400)
+        names = body.get("pcs") or []
+        if not isinstance(names, list) or len(names) > 500 or \
+                not all(isinstance(n, str) and _PC.match(n) for n in names):
+            return error("pcs is a list of PC names", 400)
+
+        arguments: dict[str, Any] | None = None
+        extra = ""   # what the record names besides the room: a site's host, a program's name
+        text = None
+        if kind.name == "message":
+            if (text := actions.message_text(body.get("text"))) is None:
+                return error(f"mesaj 1-{actions.MAX_MESSAGE} karakter olmalı", 400)
+            # The window's title is the sender's name.
+            arguments = {"text": actions.message_html(text), "title": session.name[:256], "icon": 1}
+        elif kind.name == "website":
+            if (site := actions.website(body.get("url"))) is None:
+                return error("geçerli bir http veya https adresi girin", 400)
+            arguments, extra = {"websiteUrls": [site[0]]}, site[1]
+        elif kind.name == "program":
+            program_id = body.get("program")
+            program = await run_in_threadpool(db.program, program_id) \
+                if isinstance(program_id, int) and not isinstance(program_id, bool) else None
+            if program is None:
+                return error("bu program listede yok", 404)
+            arguments, extra = {"applications": [program.command]}, program.name
+
+        def collect() -> tuple[Room, list[tuple[Pc, VeyonKey]], dict[str, str]] | Response:
+            room = offline_room(session, name)
+            if room is None:
+                return error(f"böyle bir derslik yok: {name}", 404)
+            pcs = [pc for pc in db.pcs() if pc.room == room.name]
+            wanted = {n.upper() for n in names}
+            if unknown := wanted - {pc.name for pc in pcs}:
+                return error(f"bu derslikte değil: {', '.join(sorted(unknown))}", 404)
+            # Teacher PCs, PCs that are off or have no key, and (mostly) empty ones are skipped here.
+            return room, *actions.plan(settings, room, [pc for pc in pcs if pc.name in wanted] if wanted else pcs,
+                                       kind, now())
+        found = await run_in_threadpool(collect)
+        if isinstance(found, Response):
+            return found
+        room, targets, skipped = found
+        try:
+            ran = await room_actions.run(room.name, targets, kind, arguments)
+        except actions.Busy:
+            return error("Bu derslikte bir işlem sürüyor.", 409)
+        outcomes = {**{pc: actions.Outcome(r) for pc, r in skipped.items()}, **ran}
+
+        which = ", ".join(sorted({n.upper() for n in names})) if names else "tümü"
+        detail = " · ".join(filter(None, (room.name, which, extra, actions.summary(kind, outcomes))))
+        if text is not None:
+            await run_in_threadpool(db.log_message, now(), session.account, room.name, text, kind.record, detail)
+        else:
+            await run_in_threadpool(changed, session, kind.record, detail)
+        failures = "; ".join(f"{pc}: {o.error}" for pc, o in sorted(outcomes.items()) if o.result in actions.FAILURES)
+        # Never the message's text or the site's full address: the host, as in the record.
+        log.info("Room action by %s in %s (%s): %s%s: %s%s", session.account, room.name, which, kind.name,
+                 f" {extra}" if extra else "", ", ".join(f"{n} {r}" for r, n in actions.counts(outcomes).items()),
+                 f"; {failures}" if failures else "")
+        return JSONResponse({
+            "action": kind.name,
+            "results": [{"pc": pc, "result": o.result, **({"error": o.error} if o.error else {})}
+                        for pc, o in sorted(outcomes.items())],
+            "counts": actions.counts(outcomes)})
+
+    def message_json(m: Message) -> dict[str, Any]:
+        return {"id": m.id, "at": m.at, "by": m.by, "room": m.room, "text": m.text}
+
+    async def my_messages(request: Request, session: WebSession) -> Response:
+        """The messages this user sent in the last MESSAGE_DAYS, newest first: their own only."""
+        found = await run_in_threadpool(db.messages, session.account, now() - timedelta(days=MESSAGE_DAYS))
+        return JSONResponse({"messages": [message_json(m) for m in found]})
+
+    async def read_message(request: Request, session: WebSession) -> Response:
+        """A message's text, from its entry in Değişiklikler: admins any, teachers their own."""
+        found = await run_in_threadpool(db.message, request.path_params["id"], now() - timedelta(days=MESSAGE_DAYS))
+        if found is None or (session.role != ADMIN and found.by.casefold() != session.account.casefold()):
+            return error("mesaj yok (7 günden eski mesajlar silinir)", 404)
+        return JSONResponse(message_json(found))
+
+    async def list_programs(request: Request, session: WebSession) -> Response:
+        programs = await run_in_threadpool(db.programs)
+        return JSONResponse({"programs": [{"id": p.id, "name": p.name, "command": p.command, "addedAt": p.added_at}
+                                          for p in programs]})
+
+    async def add_program(request: Request, session: WebSession) -> Response:
+        body = await _body(request) or {}
+        fields = actions.program_fields(body.get("name"), body.get("command"))
+        if fields is None:
+            return error(f"ad 1-{actions.MAX_PROGRAM_NAME}, komut satırı 1-{actions.MAX_COMMAND} karakter olmalı; "
+                         "tırnakla başlayan komutun tırnağı kapanmalı", 400)
+        program = await run_in_threadpool(db.add_program, *fields, now())
+        if program is None:
+            return error("bu adla bir program var", 409)
+        await run_in_threadpool(changed, session, "program added", f"{program.name}: {program.command}")
+        return JSONResponse({"id": program.id, "name": program.name, "command": program.command,
+                             "addedAt": program.added_at}, 201)
+
+    async def remove_program(request: Request, session: WebSession) -> Response:
+        program = await run_in_threadpool(db.remove_program, request.path_params["id"])
+        if program is None:
+            return error("bu program listede yok", 404)
+        await run_in_threadpool(changed, session, "program removed", program.name)
+        return JSONResponse({"removed": program.id})
 
     async def list_staff(request: Request, session: WebSession) -> Response:
         if directory is None:
@@ -660,9 +778,10 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         return JSONResponse(await run_in_threadpool(apply))
 
     async def list_changes(request: Request, session: WebSession) -> Response:
-        changes = await run_in_threadpool(db.changes, 500)
-        return JSONResponse({"changes": [{"at": c.at, "by": c.by, "action": c.action, "detail": c.detail}
-                                         for c in changes]})
+        changes = await run_in_threadpool(db.changes, 500, now() - timedelta(days=MESSAGE_DAYS))
+        # message: a room message's text can be read (/messages/<id>) while it's kept.
+        return JSONResponse({"changes": [{"at": c.at, "by": c.by, "action": c.action, "detail": c.detail,
+                                          "message": c.message} for c in changes]})
 
     proxy = Proxy(settings, registry_transport)
 
@@ -687,6 +806,12 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/rooms/{{room}}/teachers", guard(set_teachers, admin=True, write=True), methods=["PUT"]),
         Route(f"{p}/rooms/{{room}}/code", guard(room_code), methods=["GET"]),
         Route(f"{p}/rooms/{{room}}/enroll", guard(room_enroll), methods=["GET"]),
+        Route(f"{p}/rooms/{{room}}/actions", guard(room_action, write=True), methods=["POST"]),
+        Route(f"{p}/messages", guard(my_messages), methods=["GET"]),
+        Route(f"{p}/messages/{{id:int}}", guard(read_message), methods=["GET"]),
+        Route(f"{p}/programs", guard(list_programs), methods=["GET"]),
+        Route(f"{p}/programs", guard(add_program, admin=True, write=True), methods=["POST"]),
+        Route(f"{p}/programs/{{id:int}}", guard(remove_program, admin=True, write=True), methods=["DELETE"]),
         Route(f"{p}/staff", guard(list_staff, admin=True), methods=["GET"]),
         Route(f"{p}/apps", guard(list_apps), methods=["GET"]),
         Route(f"{p}/apps", guard(add_app, admin=True, write=True), methods=["POST"]),

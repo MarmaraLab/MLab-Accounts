@@ -13,12 +13,12 @@ import sqlite3
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -161,6 +161,26 @@ ALTER TABLE web_session ADD COLUMN password INTEGER NOT NULL DEFAULT 0;
 -- The room's Veyon private key, PEM (ADR 0006). The server makes one for each room
 ALTER TABLE room ADD COLUMN veyon_key TEXT;
 """,
+    8: """
+CREATE TABLE program (                        -- what a room action may start (ADR 0016): a list admins keep
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,   -- never reused, so an old page can't start another program
+    name     TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    command  TEXT NOT NULL,                   -- the command line Veyon runs as the signed-in student
+    added_at TEXT NOT NULL
+);
+
+CREATE TABLE message (                        -- room messages' texts (ADR 0016), kept MESSAGE_DAYS
+    id   INTEGER PRIMARY KEY AUTOINCREMENT,   -- never reused: a change entry points at it
+    at   TEXT NOT NULL,
+    by   TEXT NOT NULL COLLATE NOCASE,        -- the sender's account
+    room TEXT NOT NULL,
+    text TEXT NOT NULL
+);
+CREATE INDEX message_at ON message (at);
+
+-- A room message's entry points at its text, which goes after MESSAGE_DAYS
+ALTER TABLE change ADD COLUMN message INTEGER;
+""",
 }
 
 
@@ -270,10 +290,32 @@ class Change:
     by: str
     action: str
     detail: str
+    message: int | None = None               # a room message's text, while it's kept (ADR 0016)
+
+
+@dataclass(frozen=True)
+class Program:
+    """A program a room action may start (ADR 0016)."""
+    id: int
+    name: str
+    command: str
+    added_at: str
+
+
+@dataclass(frozen=True)
+class Message:
+    """A room message's text (ADR 0016). Not in repr: texts are never logged."""
+    id: int
+    at: str
+    by: str
+    room: str
+    text: str = field(repr=False)
 
 
 # Lookups of the activity log, and the record of changes, are kept for a year.
 LOOKUP_DAYS = 365
+# Room messages' texts, so the school can check what was sent: a message can name a student (ADR 0016).
+MESSAGE_DAYS = 7
 
 
 class Database:
@@ -567,12 +609,74 @@ class Database:
         with self.connect() as conn:
             conn.execute("INSERT INTO change (at, by, action, detail) VALUES (?, ?, ?, ?)", (iso(at), by, action, detail))
 
-    def changes(self, limit: int = 200) -> list[Change]:
-        """The newest changes, newest first."""
+    def changes(self, limit: int = 200, messages_since: datetime | None = None) -> list[Change]:
+        """The newest changes, newest first. A room message's entry names its text's ID while the
+        text is kept, and was sent at `messages_since` or later."""
         with self.connect() as conn:
-            rows = conn.execute("SELECT at, by, action, detail FROM change ORDER BY rowid DESC LIMIT ?",
-                                (limit,)).fetchall()
+            rows = conn.execute(
+                "SELECT change.at, change.by, change.action, change.detail, message.id FROM change "
+                "LEFT JOIN message ON message.id = change.message AND message.at >= ? "
+                "ORDER BY change.rowid DESC LIMIT ?",
+                (iso(messages_since) if messages_since else "", limit)).fetchall()
         return [Change(*row) for row in rows]
+
+    # --- Room actions (ADR 0016) ---------------------------------------------------------
+
+    def log_message(self, at: datetime, by: str, room: str, text: str, action: str, detail: str) -> int:
+        """Records a room message: its change entry, and its text apart. Texts older than
+        MESSAGE_DAYS go in the same transaction."""
+        with self.connect() as conn:
+            conn.execute("DELETE FROM message WHERE at < ?", (iso(at - timedelta(days=MESSAGE_DAYS)),))
+            message_id = conn.execute("INSERT INTO message (at, by, room, text) VALUES (?, ?, ?, ?)",
+                                      (iso(at), by, room, text)).lastrowid
+            conn.execute("INSERT INTO change (at, by, action, detail, message) VALUES (?, ?, ?, ?, ?)",
+                         (iso(at), by, action, detail, message_id))
+        assert message_id is not None
+        return message_id
+
+    def message(self, message_id: int, since: datetime) -> Message | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT id, at, by, room, text FROM message WHERE id = ? AND at >= ?",
+                               (message_id, iso(since))).fetchone()
+        return Message(*row) if row else None
+
+    def messages(self, by: str, since: datetime, limit: int = 20) -> list[Message]:
+        """One sender's messages sent at `since` or later, newest first."""
+        with self.connect() as conn:
+            rows = conn.execute("SELECT id, at, by, room, text FROM message WHERE by = ? AND at >= ? "
+                                "ORDER BY id DESC LIMIT ?", (by, iso(since), limit)).fetchall()
+        return [Message(*row) for row in rows]
+
+    def prune_messages(self, before: datetime) -> int:
+        with self.connect() as conn:
+            return conn.execute("DELETE FROM message WHERE at < ?", (iso(before),)).rowcount
+
+    def programs(self) -> list[Program]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT id, name, command, added_at FROM program ORDER BY name COLLATE NOCASE").fetchall()
+        return [Program(*row) for row in rows]
+
+    def program(self, program_id: int) -> Program | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT id, name, command, added_at FROM program WHERE id = ?", (program_id,)).fetchone()
+        return Program(*row) if row else None
+
+    def add_program(self, name: str, command: str, now: datetime) -> Program | None:
+        """Adds a program to the list; None if one with that name (in any case) is there already."""
+        try:
+            with self.connect() as conn:
+                program_id = conn.execute("INSERT INTO program (name, command, added_at) VALUES (?, ?, ?)",
+                                          (name, command, iso(now))).lastrowid
+        except sqlite3.IntegrityError:
+            return None
+        assert program_id is not None
+        return Program(program_id, name, command, iso(now))
+
+    def remove_program(self, program_id: int) -> Program | None:
+        with self.connect() as conn:
+            row = conn.execute("DELETE FROM program WHERE id = ? RETURNING id, name, command, added_at",
+                               (program_id,)).fetchone()
+        return Program(*row) if row else None
 
     def prune_events(self, before: datetime) -> int:
         with self.connect() as conn:

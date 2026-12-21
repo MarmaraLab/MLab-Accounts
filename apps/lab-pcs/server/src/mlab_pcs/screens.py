@@ -5,6 +5,10 @@ JPEG, scaled to the size asked for. This module signs in to a PC once, with the 
 trusts (key_for: its room's own key, else the configured one), shares that connection between
 everyone watching it, and leaves it to the WebAPI to drop it after a minute without requests. The
 WebAPI does the Veyon protocol; nothing here speaks it.
+
+Room actions (ADR 0016) start features on PCs through the same connections: `act` runs one on one
+PC. A connection an action opened itself is closed once the command is out, unless the screens
+took it up meanwhile.
 """
 
 from __future__ import annotations
@@ -28,17 +32,24 @@ log = logging.getLogger(__name__)
 
 KEY_SIGN_IN = "0c69b301-81b4-42d6-8fae-128cdd113314"   # Veyon's sign-in with a key pair
 SCREEN_LOCK = "ScreenLock"
+INPUT_LOCK = "InputDevicesLock"
 DOWN_SECONDS = 30      # how long a PC that didn't answer is left alone, so a grid of PCs that are off doesn't wait
 READY_SECONDS = 3.0    # how long to wait for the first picture after signing in
 READY_POLL = 0.15
 FEATURE_SECONDS = 3.0  # the PC reports a lock or unlock about a second after it's asked
 SIGN_IN_TIMEOUT = 20   # the WebAPI itself gives up on a PC after 15 s
+COMMAND_SECONDS = 5    # the WebAPI queues a command on the connection and answers at once
+CLOSE_DELAY = 1.0      # an action's own connection is closed this long after its command: at once could drop it
 
 
 class ScreenError(Exception):
     def __init__(self, message: str, status: int = 503) -> None:
         super().__init__(message)
         self.status = status
+
+
+class Unreachable(ScreenError):
+    """The PC didn't answer the sign-in (or answered too late), or the WebAPI itself didn't."""
 
 
 @dataclass(frozen=True)
@@ -73,6 +84,7 @@ class _Connection:
     uid: str
     fresh: bool          # just signed in: the first picture may not be there yet
     key: str = ""        # VeyonKey.id of the key it was made with
+    action_only: bool = False   # opened by a room action, and not used by the screens since
 
 
 class Screens:
@@ -150,32 +162,92 @@ class Screens:
             raise ScreenError(f"Veyon'da {name} yok", 502)
         raise AssertionError("unreachable")
 
-    async def _connection(self, host: str, key: VeyonKey) -> _Connection:
+    async def _connection(self, host: str, key: VeyonKey, action: bool = False) -> _Connection:
+        """The PC's connection, signed in with `key` if there's none yet. action: for a room action,
+        which closes a connection it opened; any other use keeps the connection open."""
         lock = self._locks.setdefault(host, asyncio.Lock())
         async with lock:   # thirty thumbnails asking at once sign in once
             if (c := self._connections.get(host)) is not None:
                 if c.key == key.id:
+                    if not action:
+                        c.action_only = False   # the screens use it now: an action leaves it open
                     return c
                 # The PC moved rooms, or its room has a new key: sign in with the key it trusts now.
                 del self._connections[host]
                 await self._sign_out(host, c)
             if self._clock() < self._down.get(host, 0):
-                raise ScreenError("bilgisayara ulaşılamıyor", 504)
+                raise Unreachable("bilgisayara ulaşılamıyor", 504)
             body = {"method": KEY_SIGN_IN, "credentials": {"keyname": key.name, "keydata": key.pem}}
             try:
                 r = await self._client.post(f"{self._api}/authentication/{host}", json=body)
             except httpx.HTTPError as e:
-                raise ScreenError(f"Veyon WebAPI'ye ulaşılamıyor: {type(e).__name__}") from e
+                raise Unreachable(f"Veyon WebAPI'ye ulaşılamıyor: {type(e).__name__}") from e
             if r.status_code != 200:
                 if r.status_code in (408, 503, 504):
                     self._down[host] = self._clock() + DOWN_SECONDS
                 log.info("Screens: can't sign in to %s: %s", host, _message(r))
-                raise ScreenError("bilgisayara ulaşılamıyor" if r.status_code in (408, 504)
-                                  else f"bilgisayara bağlanılamadı ({_message(r)})", 504 if r.status_code == 408 else 502)
+                if r.status_code in (408, 503, 504):
+                    raise Unreachable("bilgisayara ulaşılamıyor" if r.status_code != 503
+                                      else f"bilgisayara bağlanılamadı ({_message(r)})", 504 if r.status_code == 408 else 502)
+                raise ScreenError(f"bilgisayara bağlanılamadı ({_message(r)})", 502)
             self._down.pop(host, None)
-            c = _Connection(r.json()["connection-uid"], fresh=True, key=key.id)
+            c = _Connection(r.json()["connection-uid"], fresh=True, key=key.id, action_only=action)
             self._connections[host] = c
             return c
+
+    async def act(self, host: str, key: VeyonKey, start: tuple[str, ...], stop: tuple[str, ...] = (),
+                  arguments: dict[str, Any] | None = None, confirm: bool = False) -> None:
+        """A room action on one PC (ADR 0016): stops the features named in `stop`, then starts those
+        in `start` with `arguments`. Done once the WebAPI took the commands, or with `confirm` (the
+        locks) once the PC reports the features as asked. Features are found by name, so a missing
+        one is a clear error. Raises Unreachable if the PC can't be reached, ScreenError otherwise."""
+        c: _Connection | None = None
+        try:
+            for attempt in (1, 2):
+                c = await self._connection(host, key, action=True)
+                r = await self._call("GET", "feature", c.uid, timeout=COMMAND_SECONDS)
+                if r.status_code == 401 and attempt == 1:
+                    self._drop(host, c)   # the WebAPI dropped it (idle a minute, or 3 h old): sign in again
+                    continue
+                break
+            if r.status_code != 200:
+                raise ScreenError(f"özellikler okunamadı ({_message(r)})")
+            features = {f.get("name"): f for f in r.json() if isinstance(f, dict)}
+            if missing := [name for name in (*stop, *start) if name not in features]:
+                raise ScreenError(f"Veyon'da {', '.join(missing)} yok", 502)
+            for name, active in [*((n, False) for n in stop), *((n, True) for n in start)]:
+                body: dict[str, Any] = {"active": active}
+                if active and arguments:
+                    body["arguments"] = arguments
+                r = await self._call("PUT", f"feature/{features[name]['uid']}", c.uid, json=body,
+                                     timeout=COMMAND_SECONDS)
+                if r.status_code != 200:
+                    raise ScreenError(f"Veyon komutu almadı ({_message(r)})")
+            if confirm:
+                await self._confirm(c, start, stop)
+            elif c.action_only:
+                await self._sleep(CLOSE_DELAY)   # the WebAPI only queued the command: let it go out first
+        finally:
+            if c is not None and c.action_only and self._connections.get(host) is c:
+                del self._connections[host]
+                await self._sign_out(host, c)
+
+    async def _confirm(self, c: _Connection, start: tuple[str, ...], stop: tuple[str, ...]) -> None:
+        """Waits until the PC reports `start` active and `stop` not (about a second for a lock)."""
+        deadline = self._clock() + FEATURE_SECONDS
+        while True:
+            r = await self._call("GET", "feature", c.uid, timeout=COMMAND_SECONDS)
+            if r.status_code == 200:
+                active = {f.get("name"): bool(f.get("active")) for f in r.json() if isinstance(f, dict)}
+                if all(active.get(n) for n in start) and not any(active.get(n) for n in stop):
+                    return
+            if self._clock() >= deadline:
+                raise ScreenError("bilgisayar kilidi bildirmedi", 504)
+            await self._sleep(0.25)
+
+    def _drop(self, host: str, c: _Connection) -> None:
+        if self._connections.get(host) is c:
+            del self._connections[host]
 
     async def _sign_out(self, host: str, c: _Connection) -> None:
         try:

@@ -35,7 +35,7 @@ from mlab_pcs.config import Settings, activity_kinds
 from mlab_pcs.oidc import Oidc
 from mlab_pcs.screens import Screens
 from mlab_pcs.staff import Directory
-from mlab_pcs.db import Activity, Database, Event, InstalledApp, iso, utc_now
+from mlab_pcs.db import MESSAGE_DAYS, Activity, Database, Event, InstalledApp, iso, utc_now
 
 log = logging.getLogger(__name__)
 
@@ -238,7 +238,11 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
                 if removed:
                     log.info("Deleted %d activity log entries (older than %d days, or of parts that are off)",
                              removed, settings.activity_days)
-                await asyncio.sleep(6 * 3600)
+                # Room messages' texts (ADR 0016): a week, then gone. Hourly, so none outlives it by much.
+                removed = await run_in_threadpool(db.prune_messages, now() - timedelta(days=MESSAGE_DAYS))
+                if removed:
+                    log.info("Deleted %d room messages older than %d days", removed, MESSAGE_DAYS)
+                await asyncio.sleep(3600)
 
         task = asyncio.create_task(prune())
         try:

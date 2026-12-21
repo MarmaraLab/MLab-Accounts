@@ -111,6 +111,9 @@ def test_schema_7_rooms_get_keys(settings: Settings, keyed: Settings, auth) -> N
     db.add_room("lab-1", "S" * 32, T0)
     with sqlite3.connect(settings.db_path) as conn:  # as an older server left it
         conn.execute("ALTER TABLE room DROP COLUMN veyon_key")
+        conn.execute("DROP TABLE program")   # and what schema 9 added (ADR 0016)
+        conn.execute("DROP TABLE message")
+        conn.execute("ALTER TABLE change DROP COLUMN message")
         conn.execute("UPDATE meta SET value = '7' WHERE key = 'schema_version'")
     db = Database(settings.db_path)
     assert db.room("lab-1").veyon_key is None
