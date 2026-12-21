@@ -49,6 +49,7 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
     private DateTimeOffset _nextWallpaper = DateTimeOffset.MinValue;
     private Task? _languageSet;
     private string? _languageTried;
+    private string? _languageWaiting;
     private DateTimeOffset _nextLanguage = DateTimeOffset.MinValue;
     private IReadOnlyList<InstalledApp>? _installed;
     private DateTimeOffset _nextInventory = DateTimeOffset.MinValue;
@@ -697,7 +698,9 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
     /// <summary>
     /// Makes the config's language Windows' own, once per change. The first time it downloads the
     /// language, so it runs in the background; a failure is tried again after ApplyRetry. A config
-    /// without a language leaves Windows as it is: nothing is undone.
+    /// without a language leaves Windows as it is: nothing is undone. It waits while Windows is
+    /// busy with updates: Windows' own advice is to add a language before an update, not on top
+    /// of one that's installing or waiting for its restart.
     /// </summary>
     void RunLanguage(AgentConfig? cfg, DateTimeOffset now, CancellationToken ct)
     {
@@ -722,6 +725,13 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
         if (wanted == _languageTried && now < _nextLanguage) return;
         _languageTried = wanted;
         _nextLanguage = now + ApplyRetry;
+        if (p.Language.Busy() is { } busy)
+        {
+            if (busy != _languageWaiting) log.LogInformation("Setting the language once Windows is done: {Busy}", busy);
+            _languageWaiting = busy;
+            return;
+        }
+        _languageWaiting = null;
         _languageSet = Begin(async () =>
         {
             await p.Language.SetAsync(wanted, ct);

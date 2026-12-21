@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using MLab.Agent.Core;
+using Microsoft.Win32;
 
 namespace MLab.Agent.Windows;
 
@@ -11,9 +12,6 @@ namespace MLab.Agent.Windows;
 /// </summary>
 internal sealed class WinLanguage : ILanguage
 {
-    /// <summary>The first install downloads the language from Windows Update.</summary>
-    static readonly TimeSpan RunTimeout = TimeSpan.FromMinutes(60);
-
     // Install-Language returns at once when the full language is there. A Local Experience Pack
     // alone isn't enough: Set-SystemPreferredUILanguage refuses it.
     const string Script = """
@@ -53,23 +51,33 @@ internal sealed class WinLanguage : ILanguage
         using var process = Process.Start(start) ?? throw new InvalidOperationException("PowerShell didn't start");
         var output = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
         var errors = process.StandardError.ReadToEndAsync(CancellationToken.None);
-        using var timeout = new CancellationTokenSource(RunTimeout);
-        using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
-        try
-        {
-            await process.WaitForExitAsync(wait.Token);
-        }
-        catch (OperationCanceledException) when (timeout.IsCancellationRequested && !ct.IsCancellationRequested)
-        {
-            process.Kill(entireProcessTree: true);
-            throw new TimeoutException($"setting the language took over {RunTimeout.TotalMinutes:0} minutes, so it was stopped");
-        }
-        // If the service is stopping (ct), PowerShell is left to finish, as app installers are:
-        // the next start runs it again, which is quick once the language is installed.
+        // No time limit: stopping it part way could cut Windows' servicing off, and alongside
+        // Windows Update it took over two hours on a test PC. If the service is stopping (ct),
+        // PowerShell is left to finish, as app installers are: the next start runs it again, which
+        // is quick once the language is installed.
+        await process.WaitForExitAsync(ct);
         if (process.ExitCode == 0) return;
         var said = (await output).Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith("error: ", StringComparison.Ordinal));
         throw new InvalidOperationException(said?["error: ".Length..]
             ?? $"PowerShell exited with {process.ExitCode}: {Tail(await errors)}");
+    }
+
+    public string? Busy()
+    {
+        var installing = Process.GetProcessesByName("TiWorker");   // Windows Modules Installer's worker
+        foreach (var worker in installing) worker.Dispose();
+        if (installing.Length > 0) return "Windows is installing updates";
+        if (KeyExists(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending")
+            || KeyExists(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired")
+            || File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "WinSxS", "pending.xml")))
+            return "an update waits for a restart";
+        return null;
+    }
+
+    static bool KeyExists(string path)
+    {
+        using var key = Registry.LocalMachine.OpenSubKey(path);
+        return key is not null;
     }
 
     static string Tail(string text) => text.Length <= 300 ? text.Trim() : text[^300..].Trim();

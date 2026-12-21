@@ -580,6 +580,22 @@ public class AgentLoopTests
     }
 
     [Fact]
+    public async Task Waits_to_set_the_language_while_windows_is_busy_with_updates()
+    {
+        var f = new Fakes(Config with { Language = "tr-TR" });
+        f.Language.Busy = "an update waits for a restart";
+        await f.Steps(120); // 10 minutes
+        Assert.Empty(f.Language.Set);
+        Assert.Null(f.Loop.State.AppliedLanguage);
+        Assert.DoesNotContain(f.Server.Reports.SelectMany(r => r.Events).Concat(f.Loop.State.PendingEvents), e => e.Kind == "error");
+
+        f.Language.Busy = null;
+        await f.Steps(60); // past ApplyRetry
+        Assert.Equal(["tr-TR"], f.Language.Set);
+        Assert.Equal("tr-TR", f.Loop.State.AppliedLanguage);
+    }
+
+    [Fact]
     public async Task Puts_windows_default_wallpaper_in_place_when_the_server_sets_none()
     {
         var f = new Fakes();
@@ -1071,12 +1087,15 @@ public class AgentLoopTests
     {
         public readonly List<string> Set = [];
         public bool Fails;
+        public string? Busy;
 
         public Task SetAsync(string tag, CancellationToken ct)
         {
             Set.Add(tag);
             return Fails ? Task.FromException(new InvalidOperationException("no Windows Update")) : Task.CompletedTask;
         }
+
+        string? ILanguage.Busy() => Busy;
     }
 
     sealed class FakeApps : IApps

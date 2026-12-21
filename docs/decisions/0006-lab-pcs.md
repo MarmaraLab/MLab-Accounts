@@ -247,6 +247,10 @@ users.
   internet), then the system display language, the locale for non-Unicode programs, the region,
   and SYSTEM's settings copied to the sign-in screen and to new profiles
   (`Copy-UserInternationalSettingsToSystem`). A failure is retried later.
+- **Not while Windows updates** (agent 0.9.1): while Windows Update is installing, or an update
+  waits for its restart, the agent waits, and once started the install has no time limit:
+  Windows' own advice is to add a language before an update, not on top of one, and stopping
+  an install part way could cut servicing off.
 - **Who gets it:** every new profile, which means every student at every sign-in, since profiles
   are wiped. Existing profiles, such as a local admin's, keep their own language.
 - **When:** fully after the next restart; new profiles get it at once.

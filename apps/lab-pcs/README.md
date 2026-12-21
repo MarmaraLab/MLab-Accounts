@@ -27,7 +27,9 @@ screen monitoring. Our agent handles the rest:
   it puts Windows' default image there.
 - **Language:** makes the server's language (`MLAB_PCS_LANGUAGE`, e.g. `tr-TR`) Windows' own:
   installs it from Windows Update if needed, then sets it for the system, the sign-in screen and
-  new profiles. It's fully in effect after a restart.
+  new profiles. It's fully in effect after a restart. While Windows is installing updates, or an
+  update waits for its restart, it waits (0.9.1), as Windows' own advice is to add a language
+  before an update rather than on top of one.
 - **Apps (ADR 0007):** installs the server's app catalog silently as SYSTEM, from installers the
   server downloaded from winget's catalog and checked by SHA-256. It reports its installed-programs
   list, so an admin can pick an app from one PC for all of them. An app whose winget manifest

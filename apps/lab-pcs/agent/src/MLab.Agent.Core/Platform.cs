@@ -195,6 +195,10 @@ public interface ILanguage
     /// and the settings of the sign-in screen and of new profiles. Existing profiles keep theirs.
     /// Fully in effect after a restart.</summary>
     Task SetAsync(string tag, CancellationToken ct);
+
+    /// <summary>Why a language can't be added now: Windows is installing updates, or an update
+    /// waits for the restart that finishes it. Null when Windows is free.</summary>
+    string? Busy();
 }
 
 public interface IStateStore
