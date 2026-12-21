@@ -18,6 +18,7 @@ import {
   LogOutIcon,
   MonitorIcon,
   MoonIcon,
+  RocketIcon,
   ScrollTextIcon,
   SunIcon,
   UsersIcon,
@@ -66,6 +67,7 @@ interface NavItem {
 const lab = (me: Me) => me.role !== null
 const labAdmin = (me: Me) => me.role === "admin"
 const screens = (me: Me) => me.role !== null && me.screens
+const screensAdmin = (me: Me) => me.role === "admin" && me.screens
 const accounts = (me: Me) => me.accounts.on
 const accountAdmin = (me: Me) => me.accounts.on && me.accounts.admin
 
@@ -76,6 +78,8 @@ const NAV: { label: string; items: NavItem[] }[] = [
       { href: "/", label: "Bilgisayarlar", icon: LaptopIcon, show: lab },
       { href: "/screens/", label: "Ekranlar", icon: MonitorPlayIcon, show: screens },
       { href: "/apps/", label: "Uygulamalar", icon: AppWindowIcon, show: lab },
+      // What room actions may start (ADR 0016): only with screens, where they run.
+      { href: "/programs/", label: "Programlar", icon: RocketIcon, show: screensAdmin },
       { href: "/activity/", label: "Etkinlik", icon: ScrollTextIcon, show: lab },
       { href: "/rooms/", label: "Derslikler", icon: DoorOpenIcon, show: lab },
       { href: "/changes/", label: "Değişiklikler", icon: HistoryIcon, show: labAdmin },

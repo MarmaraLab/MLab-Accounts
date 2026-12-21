@@ -4,30 +4,37 @@
 
 import { useEffect, useMemo, useState } from "react"
 import useSWR from "swr"
-import { LockIcon, LockOpenIcon, MonitorOffIcon, MousePointer2Icon, RefreshCwIcon } from "lucide-react"
+import { LockIcon, LockOpenIcon, MonitorCogIcon, MonitorOffIcon, MousePointer2Icon, RefreshCwIcon, XIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { liveUrl, screenUrl, send, type Pc } from "@/lib/api"
-import { openInVeyon, useTeacherApp } from "@/lib/teacher-app"
+import { openInVeyon, openMaster, useTeacherApp } from "@/lib/teacher-app"
 import { cn } from "@/lib/utils"
 import { useMe } from "@/components/session"
 import { SimpleSelect } from "@/components/simple-select"
 import { LoadError, PageHeader } from "@/components/states"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { RoomActions } from "./room-actions"
 
 const THUMB_WIDTH = 480
 const THUMB_MS = 2000
 const LIVE_WIDTH = 1280
 
-/** A room's screens, refreshed every two seconds while the page is in view; one opens live. */
+/**
+ * A room's screens, refreshed every two seconds while the page is in view; one opens live. The bar
+ * above them acts on the whole room, or on the ticked PCs (ADR 0016).
+ */
 export function ScreensView() {
   const me = useMe()
+  const app = useTeacherApp()
   const { data, error, isLoading } = useSWR<{ pcs: Pc[] }>("/pcs", { refreshInterval: 10_000 })
   const [room, setRoom] = useState(me.rooms[0] ?? "")
   const [open, setOpen] = useState<string | null>(null)
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set())
   const visible = usePageVisible()
   const tick = useTick(THUMB_MS, visible && open === null)
 
@@ -39,20 +46,54 @@ export function ScreensView() {
     [data, room],
   )
   const current = pcs.find((pc) => pc.name === open) ?? null
+  const chosen = pcs.filter((pc) => ticked.has(pc.name))
+  const toggle = (name: string, on: boolean) =>
+    setTicked((old) => {
+      const next = new Set(old)
+      if (on) next.add(name)
+      else next.delete(name)
+      return next
+    })
 
   return (
     <>
       <PageHeader title="Ekranlar">
+        {app.master && (
+          <Button variant="outline" onClick={openMaster}>
+            <MonitorCogIcon /> Veyon Master
+          </Button>
+        )}
         {me.rooms.length > 1 && (
           <SimpleSelect
             value={room}
-            onChange={setRoom}
+            onChange={(r) => {
+              setRoom(r)
+              setTicked(new Set())
+            }}
             options={me.rooms.map((r) => ({ value: r, label: r }))}
             className="w-44"
             label="Derslik"
           />
         )}
       </PageHeader>
+      {room && pcs.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {chosen.length > 0 && (
+            <>
+              <span className="text-sm font-medium">{chosen.length} seçili</span>
+              <Button size="icon-sm" variant="ghost" aria-label="Seçimi kaldır" onClick={() => setTicked(new Set())}>
+                <XIcon />
+              </Button>
+            </>
+          )}
+          <RoomActions
+            room={room}
+            pcs={chosen.length ? chosen : pcs}
+            ticked={chosen.map((pc) => pc.name)}
+            scope={chosen.length ? `${room} · ${chosen.length} bilgisayar` : room}
+          />
+        </div>
+      )}
       {error ? (
         <LoadError error={error} />
       ) : !room ? (
@@ -68,23 +109,31 @@ export function ScreensView() {
       ) : (
         <Grid>
           {pcs.map((pc) => (
-            <button
-              key={pc.name}
-              type="button"
-              onClick={() => pc.online && setOpen(pc.name)}
-              disabled={!pc.online}
-              className="group focus-visible:ring-ring flex flex-col gap-1.5 rounded-lg text-left outline-none focus-visible:ring-2 disabled:cursor-default"
-            >
-              <Thumb pc={pc} tick={tick} />
-              <span className="flex min-w-0 items-baseline gap-2 px-0.5 text-sm">
-                <span className="font-medium whitespace-nowrap">{pc.name}</span>
-                <span className="text-muted-foreground truncate">{pc.online ? pc.users.join(", ") : "kapalı"}</span>
-              </span>
-            </button>
+            <div key={pc.name} className="relative">
+              <button
+                type="button"
+                onClick={() => pc.online && setOpen(pc.name)}
+                disabled={!pc.online}
+                className="group focus-visible:ring-ring flex w-full flex-col gap-1.5 rounded-lg text-left outline-none focus-visible:ring-2 disabled:cursor-default"
+              >
+                <Thumb pc={pc} tick={tick} ticked={ticked.has(pc.name)} />
+                <span className="flex min-w-0 items-baseline gap-2 px-0.5 text-sm">
+                  <span className="font-medium whitespace-nowrap">{pc.name}</span>
+                  <span className="text-muted-foreground truncate">{pc.online ? pc.users.join(", ") : "kapalı"}</span>
+                </span>
+              </button>
+              {/* Outside the button: a tick box can't sit inside another control. */}
+              <Checkbox
+                checked={ticked.has(pc.name)}
+                onCheckedChange={(on) => toggle(pc.name, on)}
+                aria-label={`${pc.name} seç`}
+                className="bg-background/90 dark:bg-background/90 absolute top-2 left-2 shadow-sm"
+              />
+            </div>
           ))}
         </Grid>
       )}
-      {current && <LiveDialog pc={current} onClose={() => setOpen(null)} />}
+      {current && <LiveDialog pc={current} room={room} onClose={() => setOpen(null)} />}
     </>
   )
 }
@@ -93,16 +142,26 @@ function Grid({ children }: { children: React.ReactNode }) {
   return <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-6">{children}</div>
 }
 
-function Thumb({ pc, tick }: { pc: Pc; tick: number }) {
+function Thumb({ pc, tick, ticked }: { pc: Pc; tick: number; ticked: boolean }) {
   const [state, setState] = useState<"loading" | "ok" | "failed">("loading")
   if (!pc.online)
     return (
-      <div className="bg-muted text-muted-foreground flex aspect-video items-center justify-center rounded-lg">
+      <div
+        className={cn(
+          "bg-muted text-muted-foreground flex aspect-video items-center justify-center rounded-lg",
+          ticked && "ring-primary ring-2",
+        )}
+      >
         <MonitorOffIcon className="size-6" />
       </div>
     )
   return (
-    <div className="bg-muted ring-foreground/10 group-hover:ring-foreground/30 relative aspect-video overflow-hidden rounded-lg ring-1">
+    <div
+      className={cn(
+        "bg-muted ring-foreground/10 group-hover:ring-foreground/30 relative aspect-video overflow-hidden rounded-lg ring-1",
+        ticked && "ring-primary group-hover:ring-primary ring-2",
+      )}
+    >
       {/* A new address every tick; the browser keeps the last picture until the next one has loaded. */}
       <img
         src={screenUrl(pc.name, THUMB_WIDTH, tick)}
@@ -125,7 +184,7 @@ function Thumb({ pc, tick }: { pc: Pc; tick: number }) {
   )
 }
 
-function LiveDialog({ pc, onClose }: { pc: Pc; onClose: () => void }) {
+function LiveDialog({ pc, room, onClose }: { pc: Pc; room: string; onClose: () => void }) {
   const lockPath = `/pcs/${encodeURIComponent(pc.name)}/lock`
   const { data: lock, mutate } = useSWR<{ locked: boolean }>(lockPath)
   const app = useTeacherApp()
@@ -186,6 +245,8 @@ function LiveDialog({ pc, onClose }: { pc: Pc; onClose: () => void }) {
               Veyon&apos;da kontrol et
             </Button>
           )}
+          {/* The same actions for this one PC; after one, the lock button shows the PC's own state. */}
+          <RoomActions room={room} pcs={[pc]} ticked={[pc.name]} scope={pc.name} live onDone={() => void mutate()} />
           <Button variant={lock?.locked ? "default" : "outline"} onClick={toggleLock} disabled={busy || !lock}>
             {lock?.locked ? <LockOpenIcon /> : <LockIcon />}
             {lock?.locked ? "Kilidi aç" : "Ekranı kilitle"}

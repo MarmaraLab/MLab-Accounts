@@ -20,9 +20,11 @@ export interface TeacherApp {
   inApp: boolean
   /** Veyon is installed on this PC. */
   veyon: boolean
+  /** Veyon Master is installed on this PC: a teacher PC (ADR 0016). */
+  master: boolean
 }
 
-const OUTSIDE: TeacherApp = { inApp: false, veyon: false }
+const OUTSIDE: TeacherApp = { inApp: false, veyon: false, master: false }
 let state = OUTSIDE
 let started = false
 const listeners = new Set<() => void>()
@@ -37,12 +39,14 @@ function start() {
   const wv = webview()
   if (!wv) return
   wv.addEventListener("message", (event) => {
-    const m = event.data as { kind?: string; veyon?: unknown; ok?: unknown; error?: unknown }
+    const m = event.data as { kind?: string; veyon?: unknown; master?: unknown; ok?: unknown; error?: unknown }
     if (m?.kind === "hello") {
-      state = { inApp: true, veyon: m.veyon === true }
+      state = { inApp: true, veyon: m.veyon === true, master: m.master === true }
       listeners.forEach((listener) => listener())
-    } else if (m?.kind === "veyon" && m.ok === false) {
-      toast.error("Veyon açılamadı", { description: typeof m.error === "string" ? m.error : undefined })
+    } else if ((m?.kind === "veyon" || m?.kind === "master") && m.ok === false) {
+      toast.error(m.kind === "master" ? "Veyon Master açılamadı" : "Veyon açılamadı", {
+        description: typeof m.error === "string" ? m.error : undefined,
+      })
     }
   })
   wv.postMessage({ kind: "hello" })
@@ -56,6 +60,11 @@ function subscribe(listener: () => void) {
 
 export function useTeacherApp(): TeacherApp {
   return useSyncExternalStore(subscribe, () => state, () => OUTSIDE)
+}
+
+/** Starts Veyon Master, with the room's key this teacher PC holds. */
+export function openMaster() {
+  webview()?.postMessage({ kind: "master" })
 }
 
 /** Opens Veyon's own window for a PC, at the address the server gives (`veyonHost`). */

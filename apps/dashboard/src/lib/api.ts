@@ -161,6 +161,47 @@ export interface Change {
   by: string
   action: string
   detail: string
+  /** A room message's text, readable at /messages/<id> while it's kept (7 days). */
+  message: number | null
+}
+
+// --- Room actions (ADR 0016) ----------------------------------------------------------------
+
+export type RoomAction =
+  | "lock"
+  | "input-lock"
+  | "unlock"
+  | "message"
+  | "website"
+  | "program"
+  | "logoff"
+  | "reboot"
+  | "shutdown"
+
+/** What happened on one PC: done, skipped without asking Veyon, or failed. */
+export type ActionResult = "done" | "teacher" | "off" | "nokey" | "empty" | "unreachable" | "failed" | "timeout"
+
+export interface RoomActionOutcome {
+  action: RoomAction
+  results: { pc: string; result: ActionResult; error?: string }[]
+  counts: Partial<Record<ActionResult, number>>
+}
+
+/** A program a room action may start: admins keep the list. */
+export interface Program {
+  id: number
+  name: string
+  command: string
+  addedAt: string
+}
+
+/** A room message's text: the sender's own, or any for admins. Kept 7 days. */
+export interface SentMessage {
+  id: number
+  at: string
+  by: string
+  room: string
+  text: string
 }
 
 // --- Accounts (ADR 0010) ----------------------------------------------------------------------
@@ -369,6 +410,13 @@ export const screenUrl = (pc: string, width: number, tick: number) =>
 export const TEACHER_APP_DOWNLOAD = `${BASE}/teacher-app`
 
 export const liveUrl = (pc: string, width: number) => `${BASE}/pcs/${encodeURIComponent(pc)}/live?w=${width}`
+
+/**
+ * Runs an action on a room's PCs (ADR 0016), or only on `pcs` when any are given. Answers once every
+ * PC has a result, within 30 seconds.
+ */
+export const roomAction = (room: string, body: { action: RoomAction; pcs?: string[]; text?: string; url?: string; program?: number }) =>
+  send<RoomActionOutcome>("POST", `/rooms/${encodeURIComponent(room)}/actions`, body)
 
 /** The Accounts section's API (ADR 0010). */
 export const ACCOUNTS = "/api/accounts"

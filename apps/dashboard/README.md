@@ -17,8 +17,11 @@ the registry's service (`mlab-registry serve`). Sign-in is the browser's Windows
 Where that fails and the server offers it, a button signs in with a password through Authelia
 (ADR 0012); the server then sends the browser back with `?giris=<reason>` if it didn't work.
 "Ekranlar" (ADR 0013) shows a room's screens, a live view and the screen lock, when the server has
-Veyon's WebAPI set up. Inside the teacher program (ADR 0014), the live view also has "Veyon'da
-kontrol et" (`src/lib/teacher-app.ts`); in a browser it doesn't. In a browser on Windows, the
+Veyon's WebAPI set up. Its bar (ADR 0016) acts on the whole room or the ticked PCs: locks, a
+message, a website, a program from the admins' list ("Programlar"), sign out, restart and shut
+down; the live view has the same for its one PC. Inside the teacher program (ADR 0014), the live
+view also has "Veyon'da kontrol et", and the page "Veyon Master" where Master is installed
+(`src/lib/teacher-app.ts`); in a browser they don't. In a browser on Windows, the
 account menu offers the program's download when the server has it ("Programı indir").
 
 ```sh
@@ -36,8 +39,8 @@ Kept movable into the later lab app, so it uses no Next.js server features.
 
 | Path | What |
 | --- | --- |
-| `src/app/` | One thin page per route: `/`, `/apps/`, `/activity/`, `/rooms/`, `/changes/`, and `/accounts/` with `import/` (and its Decisions tab), `staff/`, `history/` |
-| `src/features/<area>/` | Each page's components: `pcs`, `apps`, `activity`, `rooms`, `changes`, `accounts` |
+| `src/app/` | One thin page per route: `/`, `/apps/`, `/screens/`, `/programs/`, `/activity/`, `/rooms/`, `/changes/`, and `/accounts/` with `import/` (and its Decisions tab), `staff/`, `history/` |
+| `src/features/<area>/` | Each page's components: `pcs`, `apps`, `screens`, `programs`, `activity`, `rooms`, `changes`, `accounts` |
 | `src/components/` | The app shell (its navigation shows each user only what they may use), sign-in gate, and small shared pieces |
 | `src/components/ui/` | shadcn/ui components, added with `npx shadcn add` |
 | `src/lib/api.ts` | The API's types and fetch wrapper |
