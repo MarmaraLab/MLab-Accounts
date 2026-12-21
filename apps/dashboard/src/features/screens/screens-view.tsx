@@ -34,7 +34,7 @@ export function ScreensView() {
   const pcs = useMemo(
     () =>
       (data?.pcs ?? [])
-        .filter((pc) => pc.room === room)
+        .filter((pc) => pc.room === room && pc.role !== "teacher") // a teacher PC doesn't trust its room's key
         .sort((a, b) => a.name.localeCompare(b.name, "tr", { numeric: true })),
     [data, room],
   )
