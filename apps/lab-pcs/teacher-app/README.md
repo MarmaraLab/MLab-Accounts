@@ -2,7 +2,9 @@
 
 The teacher program (ADR 0014): the dashboard in a Windows window of its own, which can open stock
 Veyon's remote-control window for a PC from the live view ("Veyon'da kontrol et"). Veyon decides
-which PCs that reaches: a teacher PC holds its own room's key only (ADR 0006).
+which PCs that reaches: a teacher PC holds its own room's key only (ADR 0006). Where Veyon Master
+is installed (teacher PCs), Ekranlar also gets a "Veyon Master" button that starts it, for what the
+dashboard can't do, such as screen broadcast (0.3.0, ADR 0016).
 
 | Path | What |
 | --- | --- |

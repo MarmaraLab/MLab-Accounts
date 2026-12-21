@@ -153,6 +153,14 @@ public class BridgeTests
         public bool Available { get; set; } = true;
         public List<(string Mode, string Host)> Opened { get; } = [];
         public void Open(string mode, string host) => Opened.Add((mode, host));
+        public bool MasterAvailable { get; set; } = true;
+        public int MasterOpened { get; private set; }
+        public Exception? MasterFails { get; set; }
+        public void OpenMaster()
+        {
+            if (MasterFails is not null) throw MasterFails;
+            MasterOpened++;
+        }
     }
 
     readonly FakeVeyon _veyon = new();
@@ -162,12 +170,31 @@ public class BridgeTests
     static JsonNode Answer(string? json) => JsonNode.Parse(json!)!;
 
     [Fact]
-    public void Hello_says_whether_veyon_is_here()
+    public void Hello_says_whether_veyon_and_master_are_here()
     {
-        Assert.True((bool)Answer(Bridge.Handle(Dashboard, """{"kind":"hello"}"""))["veyon"]!);
+        var hello = Answer(Bridge.Handle(Dashboard, """{"kind":"hello"}"""));
+        Assert.True((bool)hello["veyon"]! && (bool)hello["master"]!);
         _veyon.Available = false;
+        _veyon.MasterAvailable = false;
         var answer = Answer(Bridge.Handle(Dashboard, """{"kind":"hello"}"""));
-        Assert.Equal((false, "0.1.0"), ((bool)answer["veyon"]!, (string)answer["version"]!));
+        Assert.Equal((false, false, "0.1.0"), ((bool)answer["veyon"]!, (bool)answer["master"]!, (string)answer["version"]!));
+    }
+
+    [Fact]
+    public void Starts_veyon_master_where_it_is_installed()
+    {
+        Assert.True((bool)Answer(Bridge.Handle(Dashboard, """{"kind":"master"}"""))["ok"]!);
+        Assert.Equal(1, _veyon.MasterOpened);
+        Assert.Contains("Opened Veyon Master", _log);
+        Assert.Null(Bridge.Handle("https://auth.ad.example.org:9091/", """{"kind":"master"}"""));   // other pages: nothing
+        Assert.Equal(1, _veyon.MasterOpened);
+
+        _veyon.MasterFails = new System.ComponentModel.Win32Exception("synthetic");
+        Assert.Equal("Veyon Master açılamadı", (string)Answer(Bridge.Handle(Dashboard, """{"kind":"master"}"""))["error"]!);
+        _veyon.MasterAvailable = false;   // a teacher's own laptop: no Master
+        var answer = Answer(Bridge.Handle(Dashboard, """{"kind":"master"}"""));
+        Assert.Equal((false, "Veyon Master bu bilgisayarda kurulu değil"), ((bool)answer["ok"]!, (string)answer["error"]!));
+        Assert.Equal(1, _veyon.MasterOpened);
     }
 
     [Fact]
@@ -249,6 +276,18 @@ public class VeyonCliTests
             Thread.Sleep(50);
             Assert.Equal(["remoteaccess", "control", "lab1-pc01.ad.example.org"], File.ReadAllLines(output));
             Assert.False(new VeyonCli(Path.Combine(dir.FullName, "missing")).Available);
+
+            // Veyon Master is next to veyon-cli, and starts with no arguments.
+            Assert.False(cli.MasterAvailable);
+            var master = Path.Combine(dir.FullName, "veyon-master");
+            var started = Path.Combine(dir.FullName, "master-args");
+            File.WriteAllText(master, $"#!/bin/sh\nprintf '%s\\n' \"$#\" > '{started}'\n");
+            File.SetUnixFileMode(master, UnixFileMode.UserRead | UnixFileMode.UserExecute | UnixFileMode.UserWrite);
+            Assert.True(cli.MasterAvailable);
+            cli.OpenMaster();
+            for (var i = 0; i < 50 && !File.Exists(started); i++) Thread.Sleep(50);
+            Thread.Sleep(50);
+            Assert.Equal(["0"], File.ReadAllLines(started));
         }
         finally
         {

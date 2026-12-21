@@ -11,15 +11,21 @@ public interface IVeyon
     bool Available { get; }
     /// <summary>Opens Veyon's own window for one PC: remote control, or view only.</summary>
     void Open(string mode, string host);
+    /// <summary>Whether Veyon Master is installed here: on teacher PCs (ADR 0014).</summary>
+    bool MasterAvailable { get; }
+    /// <summary>Starts Veyon Master, which uses the room's private key only this PC holds.</summary>
+    void OpenMaster();
 }
 
 /// <summary>
 /// Messages between the dashboard and the program (ADR 0014), JSON both ways.
 /// <list type="bullet">
-/// <item><c>{"kind":"hello"}</c> → <c>{"kind":"hello","version":"0.1.0","veyon":true}</c>: the page learns
-/// it's in the program, and whether Veyon is here.</item>
+/// <item><c>{"kind":"hello"}</c> → <c>{"kind":"hello","version":"0.3.0","veyon":true,"master":true}</c>: the
+/// page learns it's in the program, and whether Veyon and Veyon Master are here.</item>
 /// <item><c>{"kind":"veyon","mode":"control","host":"10.0.0.11"}</c> → <c>{"kind":"veyon","host":…,"ok":true}</c>
 /// or <c>"ok":false,"error":…</c>.</item>
+/// <item><c>{"kind":"master"}</c> → <c>{"kind":"master","ok":true}</c> or <c>"ok":false,"error":…</c>: starts
+/// Veyon Master (ADR 0016), for what the dashboard can't do, such as screen broadcast.</item>
 /// </list>
 /// Only the dashboard's own pages are answered: a message from any other origin is dropped. Which
 /// PCs Veyon can then reach is Veyon's business: a teacher PC holds its room's key only (ADR 0006).
@@ -47,8 +53,12 @@ public sealed partial class Bridge(Uri server, IVeyon veyon, string version, Act
         }
         return Str(message, "kind") switch
         {
-            "hello" => new JsonObject { ["kind"] = "hello", ["version"] = version, ["veyon"] = veyon.Available }.ToJsonString(),
+            "hello" => new JsonObject
+            {
+                ["kind"] = "hello", ["version"] = version, ["veyon"] = veyon.Available, ["master"] = veyon.MasterAvailable,
+            }.ToJsonString(),
             "veyon" => OpenVeyon(Str(message, "mode"), Str(message, "host")),
+            "master" => OpenMaster(),
             _ => null,
         };
     }
@@ -70,6 +80,24 @@ public sealed partial class Bridge(Uri server, IVeyon veyon, string version, Act
         {
             log?.Invoke($"Couldn't open Veyon for {host}: {e.Message}");
             return Fail(answer, "Veyon açılamadı");
+        }
+    }
+
+    string OpenMaster()
+    {
+        var answer = new JsonObject { ["kind"] = "master" };
+        if (!veyon.MasterAvailable) return Fail(answer, "Veyon Master bu bilgisayarda kurulu değil");
+        try
+        {
+            veyon.OpenMaster();
+            log?.Invoke("Opened Veyon Master");
+            answer["ok"] = true;
+            return answer.ToJsonString();
+        }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+        {
+            log?.Invoke($"Couldn't open Veyon Master: {e.Message}");
+            return Fail(answer, "Veyon Master açılamadı");
         }
     }
 
