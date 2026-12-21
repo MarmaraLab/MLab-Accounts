@@ -596,6 +596,32 @@ public class AgentLoopTests
     }
 
     [Fact]
+    public async Task Waits_to_install_the_language_while_windows_update_has_work_left()
+    {
+        var f = new Fakes(Config with { Language = "tr-TR" });
+        f.Language.Waits = "Windows Update has 2 update(s) to install";
+        await f.Steps(120); // 10 minutes: asked once, not every ApplyRetry
+        Assert.Empty(f.Language.Set);
+        Assert.Null(f.Loop.State.AppliedLanguage);
+        Assert.DoesNotContain(f.Server.Reports.SelectMany(r => r.Events).Concat(f.Loop.State.PendingEvents), e => e.Kind == "error");
+
+        f.Language.Waits = null;
+        await f.Steps(120); // 20 minutes: still inside LanguageWait
+        Assert.Empty(f.Language.Set);
+        await f.Steps(180); // past it
+        Assert.Equal(["tr-TR"], f.Language.Set);
+        Assert.Equal("tr-TR", f.Loop.State.AppliedLanguage);
+    }
+
+    [Fact]
+    public async Task Resumes_windows_update_once_per_start_even_without_a_language()
+    {
+        var f = new Fakes();
+        await f.Steps(20);
+        Assert.Equal(1, f.Language.Resumed);
+    }
+
+    [Fact]
     public async Task Puts_windows_default_wallpaper_in_place_when_the_server_sets_none()
     {
         var f = new Fakes();
@@ -1088,14 +1114,19 @@ public class AgentLoopTests
         public readonly List<string> Set = [];
         public bool Fails;
         public string? Busy;
+        public string? Waits;   // what SetAsync says while Windows Update has work left
 
-        public Task SetAsync(string tag, CancellationToken ct)
+        public Task<string?> SetAsync(string tag, CancellationToken ct)
         {
+            if (Waits is not null) return Task.FromResult<string?>(Waits);
             Set.Add(tag);
-            return Fails ? Task.FromException(new InvalidOperationException("no Windows Update")) : Task.CompletedTask;
+            return Fails ? Task.FromException<string?>(new InvalidOperationException("no Windows Update")) : Task.FromResult<string?>(null);
         }
 
         string? ILanguage.Busy() => Busy;
+
+        public int Resumed;
+        void ILanguage.ResumeUpdates() => Resumed++;
     }
 
     sealed class FakeApps : IApps

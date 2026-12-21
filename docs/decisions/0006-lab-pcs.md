@@ -247,10 +247,21 @@ users.
   internet), then the system display language, the locale for non-Unicode programs, the region,
   and SYSTEM's settings copied to the sign-in screen and to new profiles
   (`Copy-UserInternationalSettingsToSystem`). A failure is retried later.
-- **Not while Windows updates** (agent 0.9.1): while Windows Update is installing, or an update
-  waits for its restart, the agent waits, and once started the install has no time limit:
-  Windows' own advice is to add a language before an update, not on top of one, and stopping
-  an install part way could cut servicing off.
+- **Never switched while an update waits for its restart** (agent 0.9.3). Test PCs stopped
+  booting (2026-12-21, Automatic Repair) when Windows was switched to the new language while an
+  update waited for its restart, and installing a language is itself such a case: Windows Update
+  then installs the month's cumulative update again, for the new language. A PC switched with
+  nothing pending booted. So the agent works in two steps, each only when Windows Update has
+  nothing installing, nothing waiting for a restart and nothing left to install (optional updates
+  and antivirus definitions don't count), and asks again every 30 minutes otherwise:
+  1. Install the language. The update it brings waits for the PC's next restart.
+  2. After that restart, switch, and hold Windows Update (its own pause, the one Settings sets)
+     until the restart that applies the switch; the agent lifts the pause at its first start
+     after it, and it runs out by itself after 7 days.
+
+  So a PC needs two ordinary restarts to be fully in the language; the agent never restarts a
+  PC itself. Once started, the install has no time limit: stopping it part way could cut
+  servicing off. A PC installed from media in the school's language needs neither step.
 - **Who gets it:** every new profile, which means every student at every sign-in, since profiles
   are wiped. Existing profiles, such as a local admin's, keep their own language.
 - **When:** fully after the next restart; new profiles get it at once.

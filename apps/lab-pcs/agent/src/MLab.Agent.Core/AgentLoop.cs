@@ -47,10 +47,11 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
     private Task<byte[]>? _wallpaperDownload;
     private string? _wallpaperTried;
     private DateTimeOffset _nextWallpaper = DateTimeOffset.MinValue;
-    private Task? _languageSet;
+    private Task<string?>? _languageSet;
     private string? _languageTried;
     private string? _languageWaiting;
     private DateTimeOffset _nextLanguage = DateTimeOffset.MinValue;
+    private bool _updatesResumed;
     private IReadOnlyList<InstalledApp>? _installed;
     private DateTimeOffset _nextInventory = DateTimeOffset.MinValue;
     private string? _appsAcked;
@@ -75,6 +76,9 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
     public TimeSpan WipeRetry { get; init; } = TimeSpan.FromSeconds(30);
     public TimeSpan WipeGiveUp { get; init; } = TimeSpan.FromMinutes(10);
     public TimeSpan ApplyRetry { get; init; } = TimeSpan.FromMinutes(5);
+    /// <summary>How long the language waits when Windows Update has updates to install: asking it
+    /// means a search online.</summary>
+    public TimeSpan LanguageWait { get; init; } = TimeSpan.FromMinutes(30);
     /// <summary>How often the installed-programs list is read (also right after each install).</summary>
     public TimeSpan InventoryEvery { get; init; } = TimeSpan.FromMinutes(1);
     /// <summary>A failed app install is tried again after this.</summary>
@@ -698,17 +702,30 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
     /// <summary>
     /// Makes the config's language Windows' own, once per change. The first time it downloads the
     /// language, so it runs in the background; a failure is tried again after ApplyRetry. A config
-    /// without a language leaves Windows as it is: nothing is undone. It waits while Windows is
-    /// busy with updates: Windows' own advice is to add a language before an update, not on top
-    /// of one that's installing or waiting for its restart.
+    /// without a language leaves Windows as it is: nothing is undone. It runs only while Windows
+    /// Update has nothing to do, and a missing language is installed first, in a run of its own,
+    /// so that Windows is never switched while an update waits for its restart: on test PCs that
+    /// left Windows unable to start (0.9.3).
     /// </summary>
     void RunLanguage(AgentConfig? cfg, DateTimeOffset now, CancellationToken ct)
     {
+        if (!_updatesResumed)
+        {
+            _updatesResumed = true;
+            Try(p.Language.ResumeUpdates, "resume Windows Update", now);
+        }
         if (_languageSet is { IsCompleted: true } done)
         {
             _languageSet = null;
-            if (done.IsCompletedSuccessfully)
+            if (done.IsCompletedSuccessfully && done.Result is { } waiting)
             {
+                if (waiting != _languageWaiting) log.LogInformation("Setting the language once Windows is done: {Busy}", waiting);
+                _languageWaiting = waiting;
+                _nextLanguage = now + LanguageWait;
+            }
+            else if (done.IsCompletedSuccessfully)
+            {
+                _languageWaiting = null;
                 _state.AppliedLanguage = _languageTried;
                 _dirty = true;
                 AddEvent(AgentEvent.Create("language", now, ("language", _languageTried)));
@@ -731,12 +748,7 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
             _languageWaiting = busy;
             return;
         }
-        _languageWaiting = null;
-        _languageSet = Begin(async () =>
-        {
-            await p.Language.SetAsync(wanted, ct);
-            return true;
-        });
+        _languageSet = Begin(() => p.Language.SetAsync(wanted, ct));
     }
 
     // --- Apps (ADR 0007) ---------------------------------------------------------------------

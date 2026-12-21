@@ -193,8 +193,14 @@ public interface ILanguage
     /// <summary>Installs the language from Windows Update if it's missing (minutes, the first
     /// time) and makes it the system's: display language, non-Unicode programs' locale, region,
     /// and the settings of the sign-in screen and of new profiles. Existing profiles keep theirs.
-    /// Fully in effect after a restart.</summary>
-    Task SetAsync(string tag, CancellationToken ct);
+    /// Fully in effect after a restart. Runs only while Windows Update has nothing to do, and a
+    /// missing language is installed in a run of its own: otherwise it returns why it waits.
+    /// Null once set.</summary>
+    Task<string?> SetAsync(string tag, CancellationToken ct);
+
+    /// <summary>Lifts the Windows Update pause that holds updates between a switch of language and
+    /// the restart that applies it, once that restart has happened.</summary>
+    void ResumeUpdates();
 
     /// <summary>Why a language can't be added now: Windows is installing updates, or an update
     /// waits for the restart that finishes it. Null when Windows is free.</summary>
