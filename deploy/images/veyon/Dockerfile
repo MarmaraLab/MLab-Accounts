@@ -8,4 +8,6 @@ RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/veyon.deb \
  && rm -rf /var/lib/apt/lists/* /tmp/veyon.deb
 ENV LANG=C.UTF-8 MALLOC_ARENA_MAX=2
-ENTRYPOINT ["veyon-cli", "webapi", "runserver"]
+# 40 connections instead of Veyon's 32: a watched room of 30, a live view and one room action's
+# eight (ADR 0016). Set at every start, since the config lives in a volume.
+ENTRYPOINT ["sh", "-c", "veyon-cli config set WebAPI/ConnectionLimit 40 && exec veyon-cli webapi runserver"]
