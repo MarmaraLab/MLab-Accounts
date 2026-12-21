@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0015 are accepted.
+ADRs 0001–0016 are accepted.
 
 1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
@@ -45,7 +45,7 @@ ADRs 0001–0015 are accepted.
    Windows 11 Education was tested on the laptop (2026-12-14). Its extra GPO,
    `spikes/samba-ad-trial/gpo/lab-pc-education.json`, sets the school image on the lock and sign-in
    screens, turns diagnostic data off and hides the first-sign-in screens. Agent 0.8.0 sets Windows'
-   language on every PC (`MLAB_PCS_LANGUAGE`, `tr-TR`). Agent 0.9.0 brings a Veyon key pair per room:
+   language on every PC (`MLAB_PCS_LANGUAGE`, `tr-TR`); 0.9.1 waits until Windows Update is done. Agent 0.9.0 brings a Veyon key pair per room:
    the room's lab PCs trust it, and its teacher PC gets the private half (tested 2026-12-20).
 7. **Lab PC apps**: ADR 0007. The agent reports installed programs; the server matches
    them to winget's catalog, downloads and hash-checks installers, and every agent installs them
@@ -65,7 +65,8 @@ ADRs 0001–0015 are accepted.
    (DC, registry, PC server, Authelia), one idempotent `deploy/bootstrap.sh` with one
    `deploy/.env`, an nftables firewall that allows the school subnets (`MLAB_LAN_SUBNETS`, plus
    `MLAB_WEB_SUBNETS` for the web ports only), an internal CA pushed to PCs by GPO, and nightly
-   restic backups. It settles ADR 0003's open items. Built and run in a local test VM
+   restic backups. It also builds the agent and the teacher program from the checkout, and with
+   `MLAB_VEYON` fetches Veyon's pinned installer and gives the PC server Veyon's settings. It settles ADR 0003's open items. Built and run in a local test VM
    (2026-12-20); Let's Encrypt for the public names isn't built yet.
 12. **Password sign-in**: ADR 0012. Teachers and admins can open the dashboard from
    their own devices on the school network: Authelia checks the password (and a second factor for
@@ -85,6 +86,10 @@ ADRs 0001–0015 are accepted.
 15. **How PCs find the domain**: ADR 0015. Each PC keeps the school's DNS and gets an NRPT rule
    for `ad.<domain>` (set by `deploy/pc/join-pc.ps1`, kept by the "MLab domain DNS" GPO); no
    DHCP change on the school network.
+16. **Room actions**: ADR 0016. Ekranlar gets a bar for a whole room or the ticked PCs: lock and
+   unlock, lock keyboard and mouse, a message, a website, a program from a list admins keep,
+   sign out, restart and shut down, run by the PC server through Veyon's WebAPI and recorded in
+   Değişiklikler. Message texts are kept 7 days. Not built yet.
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 
