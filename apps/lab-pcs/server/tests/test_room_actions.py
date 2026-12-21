@@ -238,10 +238,12 @@ def test_rooms_are_checked_on_every_request(web: TestClient, webapi: FakeWebApi)
     assert webapi.started("PowerDown") == ["10.0.2.11"]
 
 
-def test_sign_outs_skip_empty_pcs_restarts_dont(web: TestClient, webapi: FakeWebApi) -> None:
+def test_sign_outs_skip_empty_pcs_restarts_dont(web: TestClient, webapi: FakeWebApi, lab: Database) -> None:
     sign_in(web, "ogretmen1")
     assert act(web, "lab-1", "logoff").json()["counts"] == {"done": 2, "teacher": 1, "off": 1, "empty": 1}
+    assert lab.changes()[0].detail == "lab-1 · tümü · 2 oturum kapatıldı, 1 öğretmen bilgisayarı, 1 kapalı, 1 boş"
     assert act(web, "lab-1", "shutdown").json()["counts"] == {"done": 3, "teacher": 1, "off": 1}
+    assert sorted(webapi.started("UserLogoff")) == ["10.0.1.11", "10.0.1.12"]
 
 
 def test_without_a_key_a_pc_is_skipped(web: TestClient, webapi: FakeWebApi, action_settings: Settings) -> None:

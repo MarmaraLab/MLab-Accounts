@@ -55,11 +55,11 @@ class Kind:
 KINDS = {k.name: k for k in (
     Kind("lock", "screens locked", "kilitlendi", (SCREEN_LOCK,), (INPUT_LOCK,), confirm=True),
     Kind("input-lock", "keyboards and mice locked", "kilitlendi", (INPUT_LOCK,), (SCREEN_LOCK,), confirm=True),
-    Kind("unlock", "screens unlocked", "kilidi açıldı", (), (SCREEN_LOCK, INPUT_LOCK), signed_in=False, confirm=True),
+    Kind("unlock", "screens unlocked", "kilit açıldı", (), (SCREEN_LOCK, INPUT_LOCK), signed_in=False, confirm=True),
     Kind("message", "message sent", "gönderildi", ("TextMessage",)),
     Kind("website", "website opened", "açıldı", ("OpenWebsite",)),
     Kind("program", "program started", "başlatıldı", ("StartApp",)),
-    Kind("logoff", "signed out", "oturumu kapatıldı", ("UserLogoff",)),
+    Kind("logoff", "signed out", "oturum kapatıldı", ("UserLogoff",)),
     Kind("reboot", "restarted", "yeniden başlatıldı", ("Reboot",), signed_in=False),
     Kind("shutdown", "shut down", "kapatıldı", ("PowerDown",), signed_in=False),
 )}
