@@ -1,6 +1,7 @@
 # Step 7: each service's settings, written into $CONFIG from deploy/.env and the secrets.
-# Derived values (realm, LDAP, CA, keytab, tokens) are filled in; MLAB_PCS_* settings in .env
-# (Wi-Fi, wallpaper, language, ...) pass through to the PC server and win over the defaults here.
+# Derived values (realm, LDAP, CA, keytab, tokens, the files of step 5b) are filled in; MLAB_PCS_*
+# settings in .env (Wi-Fi, wallpaper, language, ...) pass through to the PC server and win over the
+# defaults here.
 
 # Where the PC server and Authelia are reached: the AD names, with the internal CA.
 # (Public names with Let's Encrypt, ADR 0012, aren't built yet.)
@@ -105,6 +106,16 @@ EOF
     [MLAB_PCS_OIDC_CA_FILE]="$CONFIG/pcs/ca.crt"
   )
   [ "${MLAB_SCREENS:-false}" = true ] && pcs[MLAB_PCS_VEYON_WEBAPI]=http://127.0.0.1:11080
+  # What step 5b put in place (lib/pcfiles.sh).
+  local teacher
+  teacher=$(teacher_app)
+  [ -n "$teacher" ] && pcs[MLAB_PCS_TEACHER_APP]=$teacher
+  if [ "${MLAB_VEYON:-false}" = true ]; then
+    pcs[MLAB_PCS_VEYON_CONFIG]=$VEYON_FILES/veyon.json
+    pcs[MLAB_PCS_VEYON_MASTER_CONFIG]=$VEYON_FILES/veyon-master.json
+    pcs[MLAB_PCS_VEYON_KEY_GROUP]="MLab Teachers"
+    pcs[MLAB_PCS_VEYON_INSTALLER]=$VEYON_FILES/$VEYON_INSTALLER
+  fi
   local name
   for name in $(compgen -e | grep '^MLAB_PCS_' || true); do pcs[$name]=${!name}; done
   for name in $(printf '%s\n' "${!pcs[@]}" | sort); do envline "$name" "${pcs[$name]}"; done \

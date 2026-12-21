@@ -11,6 +11,8 @@
 !apps/lab-pcs/server/README.md
 !apps/lab-pcs/server/src/
 !apps/dashboard/
+!apps/lab-pcs/agent/
+!apps/lab-pcs/teacher-app/
 **/data/
 **/.env*
 **/secrets/
@@ -19,3 +21,6 @@
 **/out/
 **/__pycache__/
 **/.venv/
+**/bin/
+**/obj/
+**/dist/

@@ -35,8 +35,9 @@ Keep a copy of `deploy/.env` away from the server: it holds the backup password.
 
 ## Putting a PC on the domain
 
-Copy `deploy/pc/join-pc.ps1` and the agent (`mlab-agent.exe`) to a USB stick. On each PC, from
-an administrator PowerShell:
+Copy `/var/lib/mlab/usb/` from the server to a USB stick: `bootstrap.sh` puts `join-pc.ps1` and
+the agent (`mlab-agent.exe`, built from this checkout) there. On each PC, from an administrator
+PowerShell:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File join-pc.ps1 -Domain ad.example.org -Server 10.0.0.10 -Restart
@@ -44,7 +45,11 @@ powershell -ExecutionPolicy Bypass -File join-pc.ps1 -Domain ad.example.org -Ser
 
 It sends the domain's names to the server (the PC keeps the school's DNS for everything else,
 ADR 0015), installs the agent and joins the PC into `OU=LabPCs` (`-Role teacher`:
-`OU=TeacherPCs`). It asks for `MLAB\Administrator`, whose password is in
+`OU=TeacherPCs`). If the domain already has a PC of that name it stops: `-Rejoin` says this is
+that PC reinstalled and reuses its account. Let Windows Update finish on the PC first, restarting
+until it has nothing left: a restart that cuts an update off can leave Windows unable to boot, so
+the script won't restart while one is installing, and the agent installs the school's language
+only once Windows is done with updates. It asks for `MLAB\Administrator`, whose password is in
 `/var/lib/mlab/secrets/admin.pw`. After the restart the GPOs and the internal CA arrive, and the
 agent checks in. The agent can go on a PC before the server exists (`mlab-agent install --server
 https://pcs.ad.<domain>:8443`): it waits, doing nothing, until it reaches the server.
@@ -63,8 +68,15 @@ Timers: `mlab-backup` (nightly, when `MLAB_BACKUP_REPO` is set), `mlab-renew` (d
 internal certificates with fewer than 60 days left) and `mlab-refresh` (weekly: rebuilds the
 images on fresh base images). `systemctl list-timers 'mlab-*'` shows them.
 
-Files you give the PC server (wallpaper, Veyon installer, the teacher program) go in
-`/var/lib/mlab/pcs/files/`; point the `MLAB_PCS_*` settings at them there.
+What the PCs get from the server, `bootstrap.sh` builds or fetches on every run: the agent and the
+teacher program (built from this checkout in a .NET container: a few minutes and about 2 GB of
+disk the first time), and, with `MLAB_VEYON=true`, Veyon's installer (downloaded at the pinned
+version, checked by SHA-256) and its settings (`apps/lab-pcs/server/veyon.example.json`: key file
+sign-in; `veyon-master.example.json` for teacher PCs). A teacher program version already on the
+server is kept, since teacher PCs reinstall it when its file changes: raise its `<Version>` to
+hand out a new build. Files of your own (a wallpaper, your own Veyon settings) go in
+`/var/lib/mlab/pcs/files/`; point the `MLAB_PCS_*` settings at them there, which wins over
+what the script sets.
 
 ## Moving to a new machine
 

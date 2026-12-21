@@ -51,6 +51,7 @@ case "$COMMAND" in
   refresh)
     step "Rebuilding the images on fresh base images"
     compose build --pull --quiet
+    prepare_pc_files --pull
     compose up -d --wait --remove-orphans
     docker image prune -f >/dev/null
     exit 0 ;;
@@ -78,6 +79,8 @@ if [ "$COMMAND" = restore ]; then
 fi
 step "Secrets"
 make_secrets
+step "Programs and files for the PCs"
+prepare_pc_files
 step "Settings"
 # shellcheck disable=SC2207  # service names, one per line
 restart=($(write_config))
@@ -98,8 +101,8 @@ step "Timers"
 install_timers
 
 step "Done. Left to do by hand:"
-note "- On each PC, as an administrator, with mlab-agent.exe beside it (ADR 0015):"
+note "- Copy $USB (join-pc.ps1 and mlab-agent.exe) to a USB stick. On each PC, as an administrator (ADR 0015):"
 note "    powershell -ExecutionPolicy Bypass -File join-pc.ps1 -Domain $(realm) -Server $MLAB_SERVER_IP -Restart"
-note "  (deploy/pc/join-pc.ps1; add -Role teacher for a teacher's PC). It sets the DNS rule for $(realm),"
-note "  installs the agent and joins the domain; the internal CA reaches the PC by Group Policy."
+note "  (add -Role teacher for a teacher's PC). It sets the DNS rule for $(realm), installs the agent and"
+note "  joins the domain; the internal CA reaches the PC by Group Policy."
 note "- Make the first admin: mlab first-admin <name.surname> \"<Full name>\""

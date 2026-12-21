@@ -11,8 +11,13 @@ administrator, from a folder that also holds mlab-agent.exe.
 3. Installs the agent (mlab-agent install). It waits, doing nothing, until it can reach the server.
 4. Joins the domain, into OU=LabPCs or OU=TeacherPCs under OU=MLab. Asks for a domain account that
    may join PCs (MLAB\Administrator; its password is in /var/lib/mlab/secrets/admin.pw on the server).
-5. Restarts, if -Restart is given. The join, the GPOs and the internal CA (by GPO) take effect then;
-   the agent checks in once the CA is there.
+   If the domain already has a PC of this name, it stops, unless -Rejoin says this is that PC
+   reinstalled.
+5. Restarts, if -Restart is given, unless Windows Update is installing: cutting that off can leave
+   the PC unable to boot. The join, the GPOs and the internal CA (by GPO) take effect at the
+   restart; the agent checks in once the CA is there.
+
+Let Windows Update finish (and restart until it has nothing left) before running this.
 
 Running it again is safe: what's already done is left as it is.
 
@@ -28,6 +33,7 @@ param(
     [ValidateSet('lab', 'teacher')] [string] $Role = 'lab',
     [string] $Agent = (Join-Path $PSScriptRoot 'mlab-agent.exe'),
     [pscredential] $Credential,
+    [switch] $Rejoin,   # reuse the domain's existing account for this PC's name (a reinstalled PC)
     [switch] $Restart
 )
 $ErrorActionPreference = 'Stop'
@@ -82,15 +88,44 @@ if ($computer.PartOfDomain -and $computer.Domain -ieq $Domain) {
     if (-not $Credential) {
         $Credential = Get-Credential -Message "A domain account that may join PCs (e.g. MLAB\Administrator)" -UserName "MLAB\Administrator"
     }
+    # Samba refuses LDAP binds that aren't signed and sealed.
+    function Ldap([string] $path) {
+        New-Object DirectoryServices.DirectoryEntry("LDAP://$($dc.NameTarget)/$path", $Credential.UserName,
+            $Credential.GetNetworkCredential().Password, [DirectoryServices.AuthenticationTypes] 'Secure,Signing,Sealing')
+    }
+    # A computer account with this PC's name: the same PC reinstalled, or another PC given the same
+    # name by mistake, which joining would quietly take over. Only -Rejoin reuses it, after moving
+    # it into this role's OU (Windows refuses to join an existing account into another OU).
+    $base = Ldap ($dn -replace '^OU=[^,]+,OU=MLab,', '')
+    $existing = (New-Object DirectoryServices.DirectorySearcher($base, "(&(objectClass=computer)(sAMAccountName=$env:COMPUTERNAME`$))")).FindOne()
+    if ($existing) {
+        $where = [string] $existing.Properties['distinguishedname'][0]
+        $seen = if ($existing.Properties['lastlogontimestamp'].Count) {
+            [DateTime]::FromFileTime([int64] $existing.Properties['lastlogontimestamp'][0]).ToString('yyyy-MM-dd')
+        } else { 'never' }
+        if (-not $Rejoin) {
+            Fail ("the domain already has a PC named $env:COMPUTERNAME ($where, last signed in: $seen). " +
+                'If this is that PC reinstalled, run again with -Rejoin; otherwise give this PC another name.')
+        }
+        if ($where -notlike "*,$dn") {
+            (Ldap $where).MoveTo((Ldap $dn))
+            Write-Host "    moved its existing account into $dn"
+        }
+    }
     Add-Computer -DomainName $Domain -OUPath $dn -Credential $Credential -Server $dc.NameTarget
 }
 
 if ($Role -eq 'teacher') {
     Write-Host "    On the server, make it a teacher PC: mlab pcs role teacher $env:COMPUTERNAME"
 }
-if ($Restart) {
+# A restart that cuts Windows Update off while it installs can leave the PC unable to boot (seen
+# on a test VM): leave that restart to Windows.
+$installing = Get-Process TiWorker -ErrorAction SilentlyContinue
+if ($Restart -and -not $installing) {
     Step 'Restarting'
     Restart-Computer -Force
+} elseif ($installing) {
+    Write-Host 'Done, but Windows is installing updates: let them finish, then restart from the Start menu.' -ForegroundColor Yellow
 } else {
     Write-Host 'Done. Restart the PC to finish.' -ForegroundColor Green
 }

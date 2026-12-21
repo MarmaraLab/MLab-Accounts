@@ -18,12 +18,14 @@ check_settings() {
   fi
   [ -n "${MLAB_BACKUP_REPO:-}" ] || warn "MLAB_BACKUP_REPO is empty: no backups"
   case "${MLAB_SCREENS:-false}" in true|false) ;; *) die "MLAB_SCREENS must be true or false" ;; esac
+  case "${MLAB_VEYON:-false}" in true|false) ;; *) die "MLAB_VEYON must be true or false" ;; esac
   if [ -n "${MLAB_LOGO:-}" ]; then
     [ -f "$MLAB_LOGO" ] || die "MLAB_LOGO: no such file: $MLAB_LOGO"
     [ "$(head -c 8 "$MLAB_LOGO" | od -An -tx1 | tr -d ' \n')" = 89504e470d0a1a0a ] || die "MLAB_LOGO must be a PNG file"
   fi
-  if [ "${MLAB_SCREENS:-false}" = true ] && [ -z "${MLAB_PCS_VEYON_CONFIG:-}${MLAB_PCS_VEYON_PRIVATE_KEY:-}" ]; then
-    die "MLAB_SCREENS=true needs MLAB_PCS_VEYON_CONFIG (each room's own key) or MLAB_PCS_VEYON_PRIVATE_KEY"
+  if [ "${MLAB_SCREENS:-false}" = true ] && [ "${MLAB_VEYON:-false}" != true ] \
+      && [ -z "${MLAB_PCS_VEYON_CONFIG:-}${MLAB_PCS_VEYON_PRIVATE_KEY:-}" ]; then
+    die "MLAB_SCREENS=true needs MLAB_VEYON=true (or MLAB_PCS_VEYON_CONFIG, or MLAB_PCS_VEYON_PRIVATE_KEY)"
   fi
   # The PC server's container sees only $STATE/pcs: files it's given must be in there.
   local name value
