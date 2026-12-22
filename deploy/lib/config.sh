@@ -107,9 +107,10 @@ EOF
   )
   [ "${MLAB_SCREENS:-false}" = true ] && pcs[MLAB_PCS_VEYON_WEBAPI]=http://127.0.0.1:11080
   # What step 5b put in place (lib/pcfiles.sh).
-  local teacher
-  teacher=$(teacher_app)
+  local teacher agent
+  teacher=$(teacher_app) agent=$(agent_app)
   [ -n "$teacher" ] && pcs[MLAB_PCS_TEACHER_APP]=$teacher
+  [ -n "$agent" ] && pcs[MLAB_PCS_AGENT]=$agent
   if [ "${MLAB_VEYON:-false}" = true ]; then
     pcs[MLAB_PCS_VEYON_CONFIG]=$VEYON_FILES/veyon.json
     pcs[MLAB_PCS_VEYON_MASTER_CONFIG]=$VEYON_FILES/veyon-master.json

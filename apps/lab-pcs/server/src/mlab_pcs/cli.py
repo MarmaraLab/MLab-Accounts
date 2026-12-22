@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import sys
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -93,6 +94,14 @@ def build_parser() -> argparse.ArgumentParser:
     activity.add_argument("--lookups", action="store_true", help="show who looked at the log, and for what")
     activity.add_argument("--set", metavar="PARTS",
                           help="switch the log: the parts to record (sessions,apps,web), or off. Recorded as a change")
+
+    agent = sub.add_parser("agent", help="the agent PCs update themselves to (ADR 0017): test PCs first, then all")
+    step = agent.add_subparsers(dest="step")
+    test = step.add_parser("test", help="the PCs that get a new agent first (none: --none)")
+    test.add_argument("pcs", nargs="*", metavar="PC")
+    test.add_argument("--none", action="store_true", help="no test PCs")
+    step.add_parser("release", help="let every PC have the server's agent")
+    step.add_parser("hold", help="stop handing it to PCs that aren't test PCs")
 
     changes = sub.add_parser("changes", help="what was changed, by whom, from the dashboard or the command line")
     changes.add_argument("--limit", type=int, default=100)
@@ -298,7 +307,8 @@ def cmd_config(args: argparse.Namespace, settings: Settings, db: Database) -> in
     rooms = None
     if role == agentconfig.TEACHER:
         rooms = agentconfig.veyon_rooms(settings, db.pcs(), [r.name for r, _ in db.rooms()], utc_now())
-    config = agentconfig.build(settings, room, db.apps(), role, rooms, settings.activity_on(db.activity_parts()))
+    config = agentconfig.build(settings, room, db.apps(), role, rooms, settings.activity_on(db.activity_parts()),
+                               agentconfig.agent_offer(settings, db.agent_rollout(), pc.name) if pc else None)
     print(json.dumps(agentconfig.redacted(config), indent=2, ensure_ascii=False))
     return 0
 
@@ -357,6 +367,31 @@ def _activity_set(text: str, settings: Settings, db: Database, now: datetime) ->
     removed = db.prune_activity(now - timedelta(days=settings.activity_days), activity_kinds(parts), now)
     print(f"The activity log is {'on for ' + ', '.join(parts) if parts else 'off'}. Agents follow at their next "
           f"check-in." + (f" Deleted {removed} entries of the parts now off." if removed else ""))
+    return 0
+
+
+def cmd_agent(args: argparse.Namespace, settings: Settings, db: Database) -> int:
+    build = agentconfig.agent_build(settings)
+    if args.step == "test":
+        if bool(args.pcs) == args.none:
+            raise UserError("name the test PCs, or give --none")
+        pcs = sorted({_known_pc(db, pc) for pc in args.pcs})
+        db.set_agent_test_pcs(pcs)
+        _changed(db, "agent test PCs", ", ".join(pcs) or "yok")
+    elif args.step == "release":
+        if build is None:
+            raise UserError("the server has no agent to hand out (MLAB_PCS_AGENT)")
+        db.set_agent_released(build["sha256"])
+        _changed(db, "agent released", build["version"])
+    elif args.step == "hold":
+        db.set_agent_released(None)
+        _changed(db, "agent held back", build["version"] if build else "")
+    rollout = db.agent_rollout()
+    print(f"On the server:  {build['version'] if build else '(none: MLAB_PCS_AGENT)'}")
+    print(f"Goes to:        {'every PC' if build and build['sha256'] == rollout.released else 'the test PCs only'}")
+    print(f"Test PCs:       {', '.join(rollout.test_pcs) or '(none)'}")
+    versions = Counter(pc.agent_version or "?" for pc in db.pcs())
+    print(f"PCs have:       {', '.join(f'{v} ({n})' for v, n in sorted(versions.items())) or '(no PCs)'}")
     return 0
 
 
@@ -492,7 +527,7 @@ COMMANDS = {
     "serve": cmd_serve, "rooms": cmd_rooms, "assign": cmd_assign, "pcs": cmd_pcs, "events": cmd_events,
     "code": cmd_code, "enroll": cmd_enroll, "maintenance": cmd_maintenance, "wipe": cmd_wipe, "config": cmd_config,
     "apps": cmd_apps, "role": cmd_role, "forget": cmd_forget, "veyon-rooms": cmd_veyon_rooms,
-    "activity": cmd_activity, "changes": cmd_changes,
+    "activity": cmd_activity, "changes": cmd_changes, "agent": cmd_agent,
 }
 
 

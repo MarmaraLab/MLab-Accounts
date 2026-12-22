@@ -19,8 +19,8 @@ from pathlib import Path
 from typing import Any
 
 from mlab_pcs import veyonkeys
-from mlab_pcs.config import TEACHER_APP as TEACHER_APP_NAME, VEYON_INSTALLER, Settings
-from mlab_pcs.db import App, Pc, Room
+from mlab_pcs.config import AGENT, TEACHER_APP as TEACHER_APP_NAME, VEYON_INSTALLER, Settings
+from mlab_pcs.db import AgentRollout, App, Pc, Room
 
 TEACHER = "teacher"
 # Sites never logged (ADR 0008): Windows' own connectivity checks and updates. The AD realm is
@@ -38,10 +38,12 @@ _KEY_NAME = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
 
 def build(s: Settings, room: Room | None, apps: list[App] | None = None, role: str = "lab",
-          rooms: list[dict[str, Any]] | None = None, activity_parts: tuple[str, ...] = ()) -> dict[str, Any]:
+          rooms: list[dict[str, Any]] | None = None, activity_parts: tuple[str, ...] = (),
+          agent: dict[str, str] | None = None) -> dict[str, Any]:
     """The config for a PC in `room`. Lab PCs in no room get everything except the offline unlock.
     `rooms` is the Veyon room list (see veyon_rooms), sent to teacher PCs only. `activity_parts` are
-    the activity log's parts that are on (Settings.activity_on), never sent to teacher PCs."""
+    the activity log's parts that are on (Settings.activity_on), never sent to teacher PCs. `agent` is the
+    agent version this PC is offered (agent_offer)."""
     teacher = role == TEACHER
     cfg: dict[str, Any] = {"checkInSeconds": s.checkin_seconds}
     if room is not None and not teacher:
@@ -74,6 +76,8 @@ def build(s: Settings, room: Room | None, apps: list[App] | None = None, role: s
         cfg["wallpaper"] = {"sha256": file_sha256(s.wallpaper)}
     if s.language:
         cfg["language"] = s.language
+    if agent:
+        cfg["agent"] = agent
     # Installers are fetched from /api/agent/apps/<sha256>; the agent checks the hash. It installs
     # them in this order, one at a time: Veyon and the teacher program first.
     listed = system_apps(s, teacher) + [
@@ -191,9 +195,23 @@ def system_apps(s: Settings, teacher: bool) -> list[dict[str, Any]]:
     return out
 
 
+def agent_build(s: Settings) -> dict[str, str] | None:
+    """The agent the server has to hand out (ADR 0017): its version and hash. None: there's none."""
+    if s.agent and Path(s.agent).is_file() and (m := AGENT.match(Path(s.agent).name)):
+        return {"version": m.group(1), "sha256": file_sha256(s.agent)}
+    return None
+
+
+def agent_offer(s: Settings, rollout: AgentRollout, pc: str) -> dict[str, str] | None:
+    """What this PC is offered: test PCs get the server's agent at once, the others once that very
+    file is released. The agent itself takes only a newer version than its own."""
+    found = agent_build(s)
+    return found if found and (pc in rollout.test_pcs or found["sha256"] == rollout.released) else None
+
+
 def system_installer(s: Settings, sha256: str) -> str | None:
     """The file of one of system_apps' installers, by its hash."""
-    for path in (s.veyon_installer, s.teacher_app):
+    for path in (s.veyon_installer, s.teacher_app, s.agent):
         if path and Path(path).is_file() and file_sha256(path) == sha256:
             return path
     return None
@@ -204,7 +222,7 @@ def file_sha256(path: str) -> str:
     return _sha256(path, st.st_mtime_ns, st.st_size)
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=8)
 def _sha256(path: str, mtime_ns: int, size: int) -> str:
     """Cached by modification time and size, since every check-in builds the config."""
     with open(path, "rb") as f:

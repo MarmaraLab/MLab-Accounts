@@ -12,6 +12,9 @@ USB=$STATE/usb                     # copy this folder to the USB stick for join-
 PROGRAMS=$STATE/pcs/files/programs
 VEYON_FILES=$STATE/pcs/files/veyon
 
+# The agent PCs update themselves to (ADR 0017), named with its version.
+agent_app() { compgen -G "$PROGRAMS/mlab-agent-*.exe" | sort -V | tail -n 1 || true; }
+
 # The teacher program the PC server hands out; empty before the first build.
 teacher_app() { compgen -G "$PROGRAMS/mlab-teacher-*.exe" | sort -V | tail -n 1 || true; }
 
@@ -19,7 +22,7 @@ teacher_app() { compgen -G "$PROGRAMS/mlab-teacher-*.exe" | sort -V | tail -n 1 
 # seconds when their code hasn't changed), and puts each where it's used. $1: --pull to build on
 # a fresh .NET image.
 build_programs() {
-  local out
+  local out version
   out=$(mktemp -d)
   docker build --quiet ${1:+"$1"} -f "$DEPLOY/images/programs/Dockerfile" \
     --output "type=local,dest=$out" "$DEPLOY/.." >/dev/null || die "building the agent and the teacher program failed"
@@ -30,18 +33,24 @@ build_programs() {
   install -m 644 "$out/mlab-agent.exe" "$USB/mlab-agent.exe"
   install -m 644 "$DEPLOY/pc/join-pc.ps1" "$USB/join-pc.ps1"
   install -d -m 750 -o "$PCS_UID" -g "$PCS_UID" "$PROGRAMS"
-  # A version already here is kept: teacher PCs reinstall the program whenever its file changes, so
-  # only a new <Version> (apps/lab-pcs/teacher-app/Directory.Build.props) replaces it.
+  version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$DEPLOY/../apps/lab-pcs/agent/Directory.Build.props")
+  [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "no agent version in apps/lab-pcs/agent/Directory.Build.props"
+  mv "$out/mlab-agent.exe" "$out/mlab-agent-$version.exe"
+  # A version already here is kept: PCs follow the file, and a released agent is released by its hash,
+  # so only a new <Version> (Directory.Build.props of the agent or the teacher program) replaces it.
   local exe
-  for exe in "$out"/mlab-teacher-*.exe; do
+  for exe in "$out"/mlab-teacher-*.exe "$out"/mlab-agent-*.exe; do
     [ -f "$PROGRAMS/$(basename "$exe")" ] || install -m 600 -o "$PCS_UID" -g "$PCS_UID" "$exe" "$PROGRAMS/$(basename "$exe")"
   done
-  # Only the newest teacher program is handed out: older ones go.
+  # Only the newest of each is handed out: older ones go.
   for exe in "$PROGRAMS"/mlab-teacher-*.exe; do
     [ "$exe" = "$(teacher_app)" ] || rm -f "$exe"
   done
+  for exe in "$PROGRAMS"/mlab-agent-*.exe; do
+    [ "$exe" = "$(agent_app)" ] || rm -f "$exe"
+  done
   rm -rf "$out"
-  note "agent and join-pc.ps1 in $USB, $(basename "$(teacher_app)") for teacher PCs"
+  note "agent and join-pc.ps1 in $USB, $(basename "$(teacher_app)") for teacher PCs, $(basename "$(agent_app)") for updates"
 }
 
 fetch_veyon() {

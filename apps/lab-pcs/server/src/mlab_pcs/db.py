@@ -318,6 +318,13 @@ LOOKUP_DAYS = 365
 MESSAGE_DAYS = 7
 
 
+@dataclass(frozen=True)
+class AgentRollout:
+    """Who gets the server's agent (ADR 0017)."""
+    test_pcs: tuple[str, ...] = ()
+    released: str | None = None      # the hash of the exe every PC may have
+
+
 class Database:
     def __init__(self, path: Path):
         self.path = path
@@ -563,6 +570,23 @@ class Database:
         with self.connect() as conn:
             row = conn.execute("SELECT value FROM setting WHERE key = 'activity'").fetchone()
         return tuple(part for part in (row[0] if row else "").split(",") if part)
+
+    def agent_rollout(self) -> AgentRollout:
+        with self.connect() as conn:
+            rows = dict(conn.execute("SELECT key, value FROM setting WHERE key IN ('agent-test-pcs', 'agent-released')").fetchall())
+        return AgentRollout(tuple(pc for pc in rows.get("agent-test-pcs", "").split(",") if pc),
+                            rows.get("agent-released") or None)
+
+    def set_agent_test_pcs(self, pcs: list[str]) -> None:
+        self._set("agent-test-pcs", ",".join(sorted(set(pcs))))
+
+    def set_agent_released(self, sha256: str | None) -> None:
+        self._set("agent-released", sha256 or "")
+
+    def _set(self, key: str, value: str) -> None:
+        with self.connect() as conn:
+            conn.execute("INSERT INTO setting (key, value) VALUES (?, ?) "
+                         "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (key, value))
 
     def set_activity_parts(self, parts: tuple[str, ...]) -> None:
         with self.connect() as conn:

@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react"
 import useSWR from "swr"
-import { KeyRoundIcon, LockIcon, SearchIcon, WifiIcon, WifiOffIcon } from "lucide-react"
+import { CircleArrowUpIcon, KeyRoundIcon, LockIcon, SearchIcon, WifiIcon, WifiOffIcon } from "lucide-react"
 
 import type { Pc } from "@/lib/api"
 import { ago, plural } from "@/lib/format"
@@ -15,6 +15,7 @@ import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/ca
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { OfflineCodeDialog } from "@/features/rooms/offline-code"
+import { AgentUpdateDialog } from "./agent-update"
 import { PcSheet } from "./pc-sheet"
 
 const ALL = "__all"
@@ -27,6 +28,7 @@ export function PcsView() {
   const [query, setQuery] = useState("")
   const [selected, setSelected] = useState<string | null>(null)
   const [codeOpen, setCodeOpen] = useState(false)
+  const [updateOpen, setUpdateOpen] = useState(false)
 
   const pcs = useMemo(() => {
     const q = query.trim().toLocaleLowerCase("tr")
@@ -56,6 +58,11 @@ export function PcsView() {
           me.role === "admin" ? undefined : `Dersliklerim: ${me.rooms.join(", ") || "henüz yok, yöneticiye başvurun"}`
         }
       >
+        {me.role === "admin" && (
+          <Button variant="outline" onClick={() => setUpdateOpen(true)}>
+            <CircleArrowUpIcon /> Ajan güncellemesi
+          </Button>
+        )}
         {me.rooms.length > 0 && (
           <Button variant="outline" onClick={() => setCodeOpen(true)}>
             <KeyRoundIcon /> Derslik kodu
@@ -135,6 +142,7 @@ export function PcsView() {
         </div>
       )}
       <PcSheet pc={current} onClose={() => setSelected(null)} />
+      {updateOpen && <AgentUpdateDialog pcs={all} onClose={() => setUpdateOpen(false)} />}
       {codeOpen && (
         <OfflineCodeDialog
           rooms={me.rooms}

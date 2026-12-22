@@ -777,6 +777,46 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             return {**activity_state(), "deleted": removed}
         return JSONResponse(await run_in_threadpool(apply))
 
+    def agent_state() -> dict[str, Any]:
+        """The agent the server has, who gets it, and how far it is (ADR 0017)."""
+        build, rollout = agentconfig.agent_build(settings), db.agent_rollout()
+        return {"version": build["version"] if build else None, "testPcs": list(rollout.test_pcs),
+                "released": bool(build) and build["sha256"] == rollout.released}
+
+    async def agent_update(request: Request, session: WebSession) -> Response:
+        return JSONResponse(await run_in_threadpool(agent_state))
+
+    async def set_agent_update(request: Request, session: WebSession) -> Response:
+        """testPcs: who gets a new agent first. release: the version everyone may have now, or null to
+        hold it back; named, so that a version that came meanwhile isn't released unseen."""
+        body = await _body(request)
+        if not body or not {"testPcs", "release"} & body.keys():
+            return error("testPcs or release is needed", 400)
+        names = body.get("testPcs")
+        if "testPcs" in body and (not isinstance(names, list) or len(names) > 100
+                                  or not all(isinstance(n, str) and _PC.match(n) for n in names)):
+            return error("testPcs is a list of at most 100 PC names", 400)
+
+        def apply() -> Response:
+            build = agentconfig.agent_build(settings)
+            if "testPcs" in body:
+                wanted = sorted({n.upper() for n in names})
+                if unknown := set(wanted) - {pc.name for pc in db.pcs()}:
+                    return error(f"böyle bir bilgisayar yok: {', '.join(sorted(unknown))}", 404)
+            if (release := body.get("release")) is not None and (build is None or release != build["version"]):
+                return error("sunucudaki ajan sürümü değişmiş, sayfayı yenileyin", 409)
+            before = db.agent_rollout()
+            if "testPcs" in body and tuple(wanted) != before.test_pcs:
+                db.set_agent_test_pcs(wanted)
+                changed(session, "agent test PCs", ", ".join(wanted) or "yok")
+            if "release" in body:
+                released = build["sha256"] if release is not None and build else None
+                if released != before.released:
+                    db.set_agent_released(released)
+                    changed(session, "agent released" if released else "agent held back", build["version"] if build else "")
+            return JSONResponse(agent_state())
+        return await run_in_threadpool(apply)
+
     async def list_changes(request: Request, session: WebSession) -> Response:
         changes = await run_in_threadpool(db.changes, 500, now() - timedelta(days=MESSAGE_DAYS))
         # message: a room message's text can be read (/messages/<id>) while it's kept.
@@ -809,6 +849,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/rooms/{{room}}/actions", guard(room_action, write=True), methods=["POST"]),
         Route(f"{p}/messages", guard(my_messages), methods=["GET"]),
         Route(f"{p}/messages/{{id:int}}", guard(read_message), methods=["GET"]),
+        Route(f"{p}/agent-update", guard(agent_update, admin=True), methods=["GET"]),
+        Route(f"{p}/agent-update", guard(set_agent_update, admin=True, write=True), methods=["PUT"]),
         Route(f"{p}/programs", guard(list_programs), methods=["GET"]),
         Route(f"{p}/programs", guard(add_program, admin=True, write=True), methods=["POST"]),
         Route(f"{p}/programs/{{id:int}}", guard(remove_program, admin=True, write=True), methods=["DELETE"]),

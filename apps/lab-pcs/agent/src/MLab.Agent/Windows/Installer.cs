@@ -14,7 +14,7 @@ namespace MLab.Agent.Windows;
 internal static class Installer
 {
     public const string ServiceName = "MLabAgent";
-    static string Target => Path.Combine(Paths.InstallDir, "mlab-agent.exe");
+    public static string Target => Path.Combine(Paths.InstallDir, "mlab-agent.exe");
 
     public static int Install(string[] args)
     {
@@ -27,6 +27,7 @@ internal static class Installer
             return 2;
         }
 
+        WinSelfUpdate.Cancel();
         using var service = Find();
         var source = Environment.ProcessPath ?? throw new InvalidOperationException("can't find my own exe");
         var changed = !SameFile(source, Target);
@@ -55,11 +56,7 @@ internal static class Installer
         else Sc($"config {ServiceName} start= auto"); // older installs started delayed
         using var installed = Find()!;
         if (changed || server is not null) Stop(installed);
-        if (installed.Status != ServiceControllerStatus.Running)
-        {
-            installed.Start();
-            installed.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(30));
-        }
+        Start(installed);
         Console.WriteLine("MLabAgent is running.");
         return 0;
     }
@@ -68,6 +65,7 @@ internal static class Installer
     /// and the closed folders.</summary>
     public static int Uninstall()
     {
+        WinSelfUpdate.Cancel();
         using var service = Find();
         Stop(service);
         var store = new DpapiStateStore(Paths.StateDir, NullLogger.Instance);
@@ -98,11 +96,37 @@ internal static class Installer
         }
         if (Directory.Exists(Paths.StateDir)) Directory.Delete(Paths.StateDir, recursive: true);
         if (Directory.Exists(WinWallpaper.Dir)) Directory.Delete(WinWallpaper.Dir, recursive: true);
+        WinSelfUpdate.Remove();
         if (Directory.Exists(WinApps.Dir)) Directory.Delete(WinApps.Dir, recursive: true); // apps it installed stay
         Console.WriteLine("MLabAgent removed. The Wi-Fi filter is lifted, the offline account disabled, closed folders reopened, and any DNS log cleared.");
         if (!string.Equals(Environment.ProcessPath, Target, StringComparison.OrdinalIgnoreCase) && File.Exists(Target))
             File.Delete(Target);
         return 0;
+    }
+
+    /// <summary>Puts another version of the exe in place, for the self-update (ADR 0017).</summary>
+    public static void Replace(string source)
+    {
+        using var service = Find() ?? throw new InvalidOperationException($"there's no {ServiceName} service");
+        Stop(service);
+        CopyWhenFree(source, Target);
+        Start(service);
+    }
+
+    public static void Restart()
+    {
+        using var service = Find();
+        if (service is null) return;
+        Stop(service);
+        Start(service);
+    }
+
+    static void Start(ServiceController service)
+    {
+        service.Refresh();
+        if (service.Status == ServiceControllerStatus.Running) return;
+        service.Start();
+        service.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(30));
     }
 
     static ServiceController? Find() =>
@@ -118,17 +142,25 @@ internal static class Installer
     }
 
     /// <summary>The service reports Stopped a moment before its process exits and lets go of the
-    /// exe, so the copy is retried for a while.</summary>
+    /// exe, so this is retried for a while. The new file is complete on disk before it takes the
+    /// old one's place, so a power cut leaves one or the other.</summary>
     static void CopyWhenFree(string source, string target)
     {
+        var temp = target + ".new";
+        using (var from = File.OpenRead(source))
+        using (var to = new FileStream(temp, FileMode.Create, FileAccess.Write))
+        {
+            from.CopyTo(to);
+            to.Flush(flushToDisk: true);
+        }
         for (var attempt = 1; ; attempt++)
         {
             try
             {
-                File.Copy(source, target, overwrite: true);
+                File.Move(temp, target, overwrite: true);
                 return;
             }
-            catch (IOException) when (attempt < 50)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException && attempt < 50)
             {
                 Thread.Sleep(200);
             }

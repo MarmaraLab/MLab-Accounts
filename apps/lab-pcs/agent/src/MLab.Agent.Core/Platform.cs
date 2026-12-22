@@ -15,7 +15,8 @@ public sealed record Platform(
     IWallpaper Wallpaper,
     IApps Apps,
     IActivitySource Activity,
-    ILanguage Language);
+    ILanguage Language,
+    ISelfUpdate Update);
 
 public interface IDcProbe
 {
@@ -233,6 +234,8 @@ public sealed class AgentState
     public string? AppliedLanguage { get; set; }
     /// <summary>Apps of the catalog this PC has, by ID, with the installer hash that put them there.</summary>
     public Dictionary<string, string> InstalledApps { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Agent updates that didn't work on this PC (ADR 0017), by the exe's hash.</summary>
+    public Dictionary<string, UpdateFailures> FailedUpdates { get; set; } = [];
     /// <summary>Resolved SIDs of the wipe keep list, so the wipe works with no DC.</summary>
     public Dictionary<string, string> KeepSids { get; set; } = [];
     /// <summary>Folders whose top level the agent closed to students, with their access lists

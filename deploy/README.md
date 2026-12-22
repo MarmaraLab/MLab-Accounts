@@ -54,6 +54,9 @@ only once Windows is done with updates. It asks for `MLAB\Administrator`, whose 
 agent checks in. The agent can go on a PC before the server exists (`mlab-agent install --server
 https://pcs.ad.<domain>:8443`): it waits, doing nothing, until it reaches the server.
 
+After that the agent updates itself (ADR 0017): `git pull`, run `bootstrap.sh`, and the new version
+goes to the test PCs. Release it for the others in the dashboard (Bilgisayarlar > Ajan güncellemesi).
+
 ## Day to day
 
 | Command | Does |

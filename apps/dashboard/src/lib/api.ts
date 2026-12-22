@@ -51,6 +51,14 @@ export interface Pc {
   maintenanceUntil: string | null
 }
 
+/** The agent the server has for PCs to update themselves to, and who gets it (ADR 0017). */
+export interface AgentUpdate {
+  version: string | null
+  testPcs: string[]
+  /** Every PC may have it, not only the test PCs. */
+  released: boolean
+}
+
 export interface Room {
   name: string
   pcs: number

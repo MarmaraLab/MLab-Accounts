@@ -128,6 +128,24 @@ The agent installs Veyon and the program, from files on the server:
 To move to a new Veyon, install it on one PC by hand and try it, then replace the file: every PC
 installs it at its next check-in.
 
+## Updating the agent (ADR 0017)
+
+From 0.10.0 on, agents update themselves to the version the server has (`MLAB_PCS_AGENT`, set by
+`deploy/bootstrap.sh`). Test PCs get a new version at once, the others when an admin releases it, in
+the dashboard (Bilgisayarlar > Ajan güncellemesi) or on the server:
+
+```sh
+mlab-pcs agent                    # the server's version, who gets it, and what the PCs have
+mlab-pcs agent test LAB1-PC01     # the PCs that get a new version first
+mlab-pcs agent release            # every PC may have this version
+mlab-pcs agent hold               # stop: only test PCs get it
+```
+
+A PC updates while nobody is signed in. If the new version doesn't check in with the server within 10
+minutes, the old one puts itself back and reports `agent-update-failed`. An agent never goes back to an
+older version on the server's word: to undo a released version, raise `<Version>` in
+`agent/Directory.Build.props` and build again. Every change to the agent needs a new `<Version>`.
+
 ## Dashboard (ADR 0009)
 
 Teachers and admins sign in with their Windows account (Kerberos). On other devices they can

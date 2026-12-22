@@ -18,6 +18,11 @@ public static partial class ConfigRules
         if (c.Wallpaper is { } wallpaper && !Sha256Hex().IsMatch(wallpaper.Sha256))
             errors.Add("wallpaper.sha256 must be 64 lowercase hex digits");
         ValidateApps(c.Apps, errors);
+        if (c.Agent is { } agent)
+        {
+            if (!Sha256Hex().IsMatch(agent.Sha256)) errors.Add("agent.sha256 must be 64 lowercase hex digits");
+            if (!AgentVersion().IsMatch(agent.Version)) errors.Add("agent.version must be a version such as 0.10.0");
+        }
         if (c.Veyon is { } veyon) ValidateVeyon(veyon, errors);
         if (c.VeyonRooms is { } rooms) ValidateRooms(rooms, errors);
         if (c.Language is { } language && !LanguageTag().IsMatch(language))
@@ -42,6 +47,9 @@ public static partial class ConfigRules
 
     [GeneratedRegex("^[0-9a-f]{64}$")]
     private static partial Regex Sha256Hex();
+
+    [GeneratedRegex(@"^\d{1,5}\.\d{1,5}\.\d{1,5}$")]
+    private static partial Regex AgentVersion();
 
     /// <summary>Also keeps the tag safe to put in the script that applies it.</summary>
     [GeneratedRegex("^[a-z]{2,3}-[A-Z]{2}$")]

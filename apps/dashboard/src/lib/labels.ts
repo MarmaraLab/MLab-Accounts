@@ -30,6 +30,9 @@ const ACTIONS: Record<string, string> = {
   "program added": "Program eklendi",
   "program removed": "Program çıkarıldı",
   "activity log switched": "Etkinlik kaydı",
+  "agent test PCs": "Ajan deneme bilgisayarları",
+  "agent released": "Ajan sürümü dağıtıldı",
+  "agent held back": "Ajan dağıtımı durduruldu",
   maintenance: "Bakım",
   "maintenance ended": "Bakım bitti",
   "profile wipe": "Profil silme",
@@ -55,6 +58,9 @@ export function actionLabel(action: string): string {
 // What lab PC agents report (the PC panel's events). Their details stay as sent.
 const EVENTS: Record<string, string> = {
   "agent-stopped": "Ajan durdu",
+  "agent-updating": "Ajan güncelleniyor",
+  "agent-updated": "Ajan güncellendi",
+  "agent-update-failed": "Ajan güncellenemedi",
   "app-installing": "Uygulama kuruluyor",
   "app-installed": "Uygulama kuruldu",
   "app-failed": "Uygulama kurulamadı",

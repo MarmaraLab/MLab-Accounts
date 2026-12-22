@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.EventLog;
 using MLab.Agent;
+using MLab.Agent.Core;
 using MLab.Agent.Windows;
 
 var command = args.Length > 0 ? args[0].ToLowerInvariant() : "service";
@@ -17,6 +18,7 @@ try
         "status" => Cli.Status(),
         "code" => Cli.Code(),
         "sweep" => Cli.Sweep(),
+        "finish-update" => await FinishUpdateAsync(),   // from the update's scheduled task (ADR 0017)
         "version" or "--version" => Print(AgentWorker.Version),
         _ => Print("""
             mlab-agent: the MLab lab PC agent (ADR 0006).
@@ -42,6 +44,12 @@ static int Print(string text, int code = 0)
 {
     Console.WriteLine(text);
     return code;
+}
+
+static async Task<int> FinishUpdateAsync()
+{
+    await new UpdateRunner(new WinSelfUpdate(), TimeProvider.System).RunAsync(CancellationToken.None);
+    return 0;
 }
 
 static async Task<int> RunHostAsync()

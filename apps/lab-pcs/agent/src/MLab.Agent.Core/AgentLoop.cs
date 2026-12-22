@@ -59,6 +59,12 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
     private AppConfig? _appInstalling;
     private Task<int>? _appInstall;
     private readonly Dictionary<string, DateTimeOffset> _appRetry = new(StringComparer.OrdinalIgnoreCase);
+    private Task<string?>? _updateDownload;
+    private AgentUpdateConfig? _updateTried;
+    private string? _updateReady;              // the hash of the exe that's downloaded and checked
+    private DateTimeOffset _nextUpdate = DateTimeOffset.MinValue;
+    private bool _updateFailureRead;
+    private bool _checkedIn;
     private Task<bool>? _probe;
     private SweepTarget? _sweepDue;
     private Task<SweepResult>? _sweep;
@@ -83,6 +89,8 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
     public TimeSpan InventoryEvery { get; init; } = TimeSpan.FromMinutes(1);
     /// <summary>A failed app install is tried again after this.</summary>
     public TimeSpan AppRetry { get; init; } = TimeSpan.FromMinutes(15);
+    /// <summary>An agent update that failed on this PC is tried again after these, then left alone.</summary>
+    public IReadOnlyList<TimeSpan> UpdateRetries { get; init; } = [TimeSpan.FromHours(1), TimeSpan.FromHours(6)];
     /// <summary>How often to retry Wi-Fi notifications when the WLAN service isn't available.</summary>
     public TimeSpan WatchRetry { get; init; } = TimeSpan.FromMinutes(1);
     /// <summary>After a wake-up, how long to let Windows settle before looking.</summary>
@@ -240,6 +248,7 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
         RunActivity(cfg, sessions, now);
         if (_checkIn is null && now >= _nextCheckIn) BeginCheckIn(sessions, interfaces, now, ct);
         if (_checkIn is { IsCompleted: true }) FinishCheckIn(now, ct);
+        RunUpdate(_state.Config, sessions, now, ct);
 
         if (_dirty && Try(() => p.Store.Save(_state), "save state", now)) _dirty = false;
     }
@@ -859,6 +868,94 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
         AddEvent(AgentEvent.Create("app-failed", now, ("id", app.Id), ("version", app.Version), ("error", error)));
     }
 
+    // --- Agent update (ADR 0017) ---------------------------------------------------------------
+
+    /// <summary>
+    /// Replaces the agent with the version the server offers, if it's newer: downloads and checks it
+    /// in the background, then hands over while nobody is signed in and nothing else is running. The
+    /// old version puts itself back if the new one doesn't check in; that comes back here as a failure.
+    /// </summary>
+    void RunUpdate(AgentConfig? cfg, IReadOnlyList<SessionInfo> sessions, DateTimeOffset now, CancellationToken ct)
+    {
+        if (!_updateFailureRead)
+        {
+            _updateFailureRead = true;
+            if (Get(() => p.Update.TakeFailure(), null, "read the last update's result") is { } failure)
+                UpdateFailed(failure.Version, failure.Sha256, failure.Error, now);
+        }
+        if (_updateDownload is { IsCompleted: true } done)
+        {
+            var tried = _updateTried!;
+            _updateDownload = null;
+            if (done.IsCompletedSuccessfully)
+            {
+                if (done.Result is { } wrong) UpdateFailed(tried.Version, tried.Sha256, wrong, now);
+                else _updateReady = tried.Sha256;
+            }
+            else if (!ct.IsCancellationRequested)
+            {
+                // Not the version's fault: the server or the Wi-Fi.
+                _nextUpdate = now + AppRetry;
+                log.LogWarning("Couldn't download agent {Version}: {Error}", tried.Version,
+                    done.Exception?.GetBaseException().Message ?? "canceled");
+            }
+        }
+        if (cfg?.Agent is not { } update || !AppVersions.IsOlder(version, update.Version)
+            || _updateDownload is not null || now < _nextUpdate || ct.IsCancellationRequested) return;
+        if (_state.FailedUpdates.TryGetValue(update.Sha256, out var failed)
+            && (failed.Count > UpdateRetries.Count || now < failed.Retry)) return;
+
+        if (_updateReady != update.Sha256)
+        {
+            _updateReady = null;
+            _updateTried = update;
+            _updateDownload = Begin(() => FetchAgentAsync(update, ct));
+            return;
+        }
+        if (!_checkedIn || _checkInFailures > 0 || _checkIn is not null || sessions.Count > 0 || OfflineModeOn
+            || _appInstall is not null || _languageSet is not null || _sweep is not null || _wipePendingSince is not null) return;
+        // If it doesn't stop this version, something is wrong with the hand-over: download again later.
+        _updateReady = null;
+        _nextUpdate = now + UpdateRetries[0];
+        AddEvent(AgentEvent.Create("agent-updating", now, ("from", version), ("to", update.Version)));
+        Try(() => p.Store.Save(_state), "save state", now);
+        try
+        {
+            p.Update.Start(update);
+        }
+        catch (Exception e)
+        {
+            UpdateFailed(update.Version, update.Sha256, $"couldn't hand over: {e.Message}", now);
+        }
+    }
+
+    /// <summary>Runs in the background: touches no agent state. Null when the new exe is good, or what's
+    /// wrong with it; throws when it couldn't be fetched.</summary>
+    async Task<string?> FetchAgentAsync(AgentUpdateConfig update, CancellationToken ct)
+    {
+        var got = await p.Server.DownloadAppAsync(update.Sha256, p.Update.NewFile(), ct);
+        if (got != update.Sha256) throw new InvalidDataException("the download doesn't match the config's hash");
+        try
+        {
+            p.Update.Check(update);
+            return null;
+        }
+        catch (Exception e)
+        {
+            return e.Message;
+        }
+    }
+
+    void UpdateFailed(string to, string sha256, string error, DateTimeOffset now)
+    {
+        var count = (_state.FailedUpdates.TryGetValue(sha256, out var before) ? before.Count : 0) + 1;
+        // Only this file's: an older one is never offered again.
+        _state.FailedUpdates = new() { [sha256] = new(count, now + UpdateRetries[Math.Min(count, UpdateRetries.Count) - 1]) };
+        _dirty = true;
+        log.LogWarning("Agent {Version} didn't work on this PC ({Count}): {Error}", to, count, error);
+        AddEvent(AgentEvent.Create("agent-update-failed", now, ("version", to), ("error", error)));
+    }
+
     // --- Activity log (ADR 0008) --------------------------------------------------------------
 
     void RunActivity(AgentConfig? cfg, IReadOnlyList<SessionInfo> sessions, DateTimeOffset now)
@@ -956,6 +1053,10 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
 
         var response = call.Result;
         _checkInFailures = 0;
+        if (!_checkedIn && Try(() =>
+            {
+                if (p.Update.CheckedIn(version)) AddEvent(AgentEvent.Create("agent-updated", now, ("version", version)));
+            }, "record the check-in", now)) _checkedIn = true;
         var sentIds = _checkInSent.Select(e => e.Id).ToHashSet();
         if (_state.PendingEvents.RemoveAll(e => sentIds.Contains(e.Id)) > 0) _dirty = true;
         var sentActivity = _activitySent.Select(r => r.Id).ToHashSet();

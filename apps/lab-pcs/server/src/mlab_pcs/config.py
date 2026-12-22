@@ -68,6 +68,7 @@ _HEX_KEY = re.compile(r"^[0-9A-Fa-f]{64}$")
 _LANGUAGE = re.compile(r"^[a-z]{2,3}-[A-Z]{2}$")  # the agent checks the same
 # Installers the server hands out by itself (ADR 0014), named as published, with the version in the name.
 VEYON_INSTALLER = re.compile(r"^veyon-(\d+\.\d+\.\d+(?:\.\d+)?)-win64-setup\.exe$")
+AGENT = re.compile(r"^mlab-agent-(\d{1,5}\.\d{1,5}\.\d{1,5})\.exe$")
 TEACHER_APP = re.compile(r"^mlab-teacher-(\d+\.\d+\.\d+)\.exe$")
 _LOCAL_PATH = re.compile(r'^[A-Za-z]:\\(?:[^\\/:*?"<>|\x00-\x1f]+(?:\\[^\\/:*?"<>|\x00-\x1f]+)*\\?)?$')
 _ROOM = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
@@ -158,6 +159,7 @@ class Settings:
     language: str = ""
     veyon_installer: str = ""
     teacher_app: str = ""
+    agent: str = ""   # the agent PCs update themselves to (ADR 0017)
     apps_dir: Path = Path("data/apps")
     issuer: str = "MLab"
     event_days: int = 90
@@ -235,6 +237,7 @@ class Settings:
             language=e("MLAB_PCS_LANGUAGE", "").strip(),
             veyon_installer=e("MLAB_PCS_VEYON_INSTALLER", "").strip(),
             teacher_app=e("MLAB_PCS_TEACHER_APP", "").strip(),
+            agent=e("MLAB_PCS_AGENT", "").strip(),
             apps_dir=Path(e("MLAB_PCS_APPS_DIR", "data/apps").strip() or "data/apps"),
             issuer=e("MLAB_PCS_ISSUER", "MLab").strip() or "MLab",
             event_days=_int("MLAB_PCS_EVENT_DAYS", 90),
@@ -362,7 +365,8 @@ class Settings:
             errors.append("MLAB_PCS_LANGUAGE must be a language tag such as tr-TR")
         for name, path, pattern, example in (
                 ("MLAB_PCS_VEYON_INSTALLER", self.veyon_installer, VEYON_INSTALLER, "veyon-4.11.7.0-win64-setup.exe"),
-                ("MLAB_PCS_TEACHER_APP", self.teacher_app, TEACHER_APP, "mlab-teacher-0.1.0.exe")):
+                ("MLAB_PCS_TEACHER_APP", self.teacher_app, TEACHER_APP, "mlab-teacher-0.1.0.exe"),
+                ("MLAB_PCS_AGENT", self.agent, AGENT, "mlab-agent-0.10.0.exe")):
             if not path:
                 continue
             if not Path(path).is_file():

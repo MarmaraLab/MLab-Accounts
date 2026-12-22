@@ -36,6 +36,7 @@ public class AgentLoopTests
         public readonly FakeApps Apps = new();
         public readonly FakeActivity Activity = new();
         public readonly FakeLanguage Language = new();
+        public readonly FakeUpdate Update = new();
         public readonly AgentLoop Loop;
         public bool ShuttingDown;
 
@@ -43,7 +44,7 @@ public class AgentLoopTests
         {
             Store.State.Config = saved;
             Wifi.Account = Account;
-            Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store, Shared, Wallpaper, Apps, Activity, Language),
+            Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store, Shared, Wallpaper, Apps, Activity, Language, Update),
                 NullLogger.Instance, Time, "0.1.0") { WakeSettle = TimeSpan.Zero, SystemShutdown = () => ShuttingDown };
             Loop.Start();
         }
@@ -1010,6 +1011,115 @@ public class AgentLoopTests
         Assert.Single(f.Apps.Entries); // still installed
     }
 
+    // --- Agent update (ADR 0017) ---
+
+    static readonly string NewSha = new('a', 64);
+    static readonly AgentConfig Offering = new() { Version = "v1", Agent = new() { Version = "0.2.0", Sha256 = NewSha } };
+
+    [Fact]
+    public async Task Updates_itself_once_nobody_is_signed_in()
+    {
+        var f = new Fakes(Offering);
+        f.Sessions.Current = [new(2, "MLAB", "26-385", "active")];
+        await f.Steps(60);
+        Assert.Equal([NewSha], f.Server.AppDownloads);   // fetched meanwhile, once
+        Assert.Empty(f.Update.Started);
+        f.Sessions.Current = [];
+        await f.Steps(130);                              // the sign-out's wipe first (it gives up after 10 minutes)
+        Assert.Equal(["0.2.0"], f.Update.Started);
+        Assert.Contains("agent-updating", f.Server.Reports.SelectMany(r => r.Events).Concat(f.Loop.State.PendingEvents).Select(e => e.Kind));
+    }
+
+    [Theory]
+    [InlineData("0.1.0")]
+    [InlineData("0.0.9")]
+    public async Task Never_goes_back_to_the_same_or_an_older_version(string offered)
+    {
+        var f = new Fakes(Offering with { Agent = new() { Version = offered, Sha256 = NewSha } });
+        await f.Steps(200);
+        Assert.Empty(f.Server.AppDownloads);
+        Assert.Empty(f.Update.Started);
+    }
+
+    [Fact]
+    public async Task Doesnt_update_while_the_server_is_out_of_reach()
+    {
+        var f = new Fakes(Offering);
+        f.Server.Fail = true;                            // the download still works, the check-ins don't
+        await f.Steps(200);
+        Assert.Empty(f.Update.Started);
+        f.Server.Fail = false;
+        await f.Steps(130);
+        Assert.Equal(["0.2.0"], f.Update.Started);
+    }
+
+    [Fact]
+    public async Task A_download_that_fails_or_doesnt_match_is_tried_again_and_never_used()
+    {
+        var f = new Fakes(Offering);
+        f.Server.AppDelivers = new string('b', 64);
+        await f.Steps(200);                              // 1000 s: at 0 and 900
+        Assert.Equal(2, f.Server.AppDownloads.Count);
+        Assert.Empty(f.Update.Started);
+        Assert.Empty(f.Loop.State.FailedUpdates);        // not the version's fault
+        f.Server.AppDelivers = null;
+        await f.Steps(200);
+        Assert.Equal(["0.2.0"], f.Update.Started);
+    }
+
+    [Fact]
+    public async Task A_version_that_keeps_failing_here_is_left_alone_until_another_comes()
+    {
+        var f = new Fakes(Offering);
+        f.Update.Broken = "won't run";
+        await f.Steps(10);
+        Assert.Single(f.Server.AppDownloads);
+        await f.Steps(60, 61);                           // past 1 h
+        Assert.Equal(2, f.Server.AppDownloads.Count);
+        await f.Steps(6 * 60, 61);                       // past 6 h more
+        Assert.Equal(3, f.Server.AppDownloads.Count);
+        await f.Steps(48 * 60, 61);                      // two days: no more
+        Assert.Equal(3, f.Server.AppDownloads.Count);
+        Assert.Empty(f.Update.Started);
+
+        f.Update.Broken = null;
+        f.Server.Responses.Enqueue(new CheckInResponse { Config = Offering with { Version = "v2", Agent = new() { Version = "0.2.1", Sha256 = new string('c', 64) } } });
+        await f.Steps(200);
+        Assert.Equal(["0.2.1"], f.Update.Started);
+    }
+
+    [Fact]
+    public async Task An_undone_update_is_reported_and_waits_before_the_next_try()
+    {
+        var f = new Fakes(Offering);
+        f.Update.Failure = new("0.2.0", NewSha, "the new version didn't check in within 10 minutes");
+        await f.Steps(200);
+        Assert.Empty(f.Server.AppDownloads);
+        var e = Assert.Single(f.Server.Reports.SelectMany(r => r.Events), e => e.Kind == "agent-update-failed");
+        Assert.Equal("0.2.0", e.Data["version"]);
+        Assert.Equal(1, f.Loop.State.FailedUpdates[NewSha].Count);
+    }
+
+    [Fact]
+    public async Task The_first_check_in_that_works_is_recorded_once()
+    {
+        var f = new Fakes(Config);
+        f.Update.Awaited = true;
+        f.Server.Fail = true;
+        await f.Steps(3);
+        Assert.Empty(f.Update.CheckIns);
+        f.Server.Fail = false;
+        await f.Steps(100);
+        Assert.Equal(["0.1.0"], f.Update.CheckIns);
+        Assert.Single(f.Server.Reports.SelectMany(r => r.Events), e => e.Kind == "agent-updated");
+    }
+
+    [Theory]
+    [InlineData("0.2", "aa")]
+    [InlineData("latest", null)]
+    public void A_bad_offer_is_rejected(string v, string? sha) =>
+        Assert.NotEmpty(ConfigRules.Validate(new AgentConfig { Agent = new() { Version = v, Sha256 = sha ?? NewSha } }));
+
     sealed class FakeDc : IDcProbe
     {
         public bool Reachable = true;
@@ -1127,6 +1237,20 @@ public class AgentLoopTests
 
         public int Resumed;
         void ILanguage.ResumeUpdates() => Resumed++;
+    }
+
+    sealed class FakeUpdate : ISelfUpdate
+    {
+        public readonly List<string> Started = [];
+        public readonly List<string> CheckIns = [];
+        public bool Awaited;
+        public string? Broken;
+        public FailedUpdate? Failure;
+        public string NewFile() => @"C:\ProgramData\MLab\Update\mlab-agent-new.exe";
+        public void Check(AgentUpdateConfig update) { if (Broken is not null) throw new InvalidDataException(Broken); }
+        public void Start(AgentUpdateConfig update) => Started.Add(update.Version);
+        public bool CheckedIn(string version) { CheckIns.Add(version); return Awaited; }
+        public FailedUpdate? TakeFailure() { var f = Failure; Failure = null; return f; }
     }
 
     sealed class FakeApps : IApps

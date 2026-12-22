@@ -113,7 +113,8 @@ def handle_checkin(db: Database, settings: Settings, pc: str, principal: str, re
     if role == agentconfig.TEACHER:
         rooms = agentconfig.veyon_rooms(settings, db.pcs(), [r.name for r, _ in db.rooms()], now)
     apps = catalog.learn_keys(db, pc, db.apps())
-    config = agentconfig.build(settings, room, apps, role, rooms, parts)
+    config = agentconfig.build(settings, room, apps, role, rooms, parts,
+                               agentconfig.agent_offer(settings, db.agent_rollout(), pc))
     response: dict[str, Any] = {"commands": commands}
     if report.config_version != config["version"]:
         response["config"] = config

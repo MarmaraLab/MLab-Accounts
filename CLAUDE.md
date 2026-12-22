@@ -91,6 +91,10 @@ ADRs 0001–0016 are accepted.
    sign out, restart and shut down, run by the PC server through Veyon's WebAPI and recorded in
    Değişiklikler. Message texts are kept 7 days. The WebAPI allows 40 connections; `mlab-teacher`
    0.3.0 has a "Veyon Master" button. Actions tested on VMs (2026-12-22).
+17. **Agent self-update**: ADR 0017 (proposed). From agent 0.10.0 on, PCs update themselves to the
+   version `bootstrap.sh` built: test PCs first, then all once an admin releases it (Bilgisayarlar >
+   Ajan güncellemesi, or `mlab-pcs agent`). A version that doesn't check in within 10 minutes is undone.
+   Every agent change needs a new `<Version>`. 0.10.0 itself goes on by hand.
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 
