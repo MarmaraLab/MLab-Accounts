@@ -16,7 +16,8 @@ public sealed record Platform(
     IApps Apps,
     IActivitySource Activity,
     ILanguage Language,
-    ISelfUpdate Update);
+    ISelfUpdate Update,
+    IWindowsUpdates Updates);
 
 public interface IDcProbe
 {
@@ -236,6 +237,12 @@ public sealed class AgentState
     public Dictionary<string, string> InstalledApps { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Agent updates that didn't work on this PC (ADR 0017), by the exe's hash.</summary>
     public Dictionary<string, UpdateFailures> FailedUpdates { get; set; } = [];
+    /// <summary>Whether the agent turned Windows' automatic updates off (ADR 0018), to give them back.</summary>
+    public bool UpdatesManaged { get; set; }
+    public Dictionary<string, UpdateFailures> UpdateFailures { get; set; } = [];
+    /// <summary>Updates installed since the last restart for updates.</summary>
+    public HashSet<string> UpdatesToFinish { get; set; } = [];
+    public DateTimeOffset? LastUpdateRestart { get; set; }
     /// <summary>Resolved SIDs of the wipe keep list, so the wipe works with no DC.</summary>
     public Dictionary<string, string> KeepSids { get; set; } = [];
     /// <summary>Folders whose top level the agent closed to students, with their access lists

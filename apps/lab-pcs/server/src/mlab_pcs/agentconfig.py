@@ -39,11 +39,11 @@ _KEY_NAME = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
 def build(s: Settings, room: Room | None, apps: list[App] | None = None, role: str = "lab",
           rooms: list[dict[str, Any]] | None = None, activity_parts: tuple[str, ...] = (),
-          agent: dict[str, str] | None = None) -> dict[str, Any]:
+          agent: dict[str, str] | None = None, updates: dict[str, Any] | None = None) -> dict[str, Any]:
     """The config for a PC in `room`. Lab PCs in no room get everything except the offline unlock.
     `rooms` is the Veyon room list (see veyon_rooms), sent to teacher PCs only. `activity_parts` are
     the activity log's parts that are on (Settings.activity_on), never sent to teacher PCs. `agent` is the
-    agent version this PC is offered (agent_offer)."""
+    agent version this PC is offered (agent_offer), `updates` its Windows updates (winupdates.offer)."""
     teacher = role == TEACHER
     cfg: dict[str, Any] = {"checkInSeconds": s.checkin_seconds}
     if room is not None and not teacher:
@@ -78,6 +78,8 @@ def build(s: Settings, room: Room | None, apps: list[App] | None = None, role: s
         cfg["language"] = s.language
     if agent:
         cfg["agent"] = agent
+    if updates:
+        cfg["updates"] = updates
     # Installers are fetched from /api/agent/apps/<sha256>; the agent checks the hash. It installs
     # them in this order, one at a time: Veyon and the teacher program first.
     listed = system_apps(s, teacher) + [

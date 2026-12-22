@@ -37,6 +37,7 @@ public class AgentLoopTests
         public readonly FakeActivity Activity = new();
         public readonly FakeLanguage Language = new();
         public readonly FakeUpdate Update = new();
+        public readonly FakeUpdates Updates = new();
         public readonly AgentLoop Loop;
         public bool ShuttingDown;
 
@@ -44,8 +45,8 @@ public class AgentLoopTests
         {
             Store.State.Config = saved;
             Wifi.Account = Account;
-            Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store, Shared, Wallpaper, Apps, Activity, Language, Update),
-                NullLogger.Instance, Time, "0.1.0") { WakeSettle = TimeSpan.Zero, SystemShutdown = () => ShuttingDown };
+            Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store, Shared, Wallpaper, Apps, Activity, Language, Update, Updates),
+                NullLogger.Instance, Time, "0.1.0") { WakeSettle = TimeSpan.Zero, UpdateSearchDelay = TimeSpan.Zero, SystemShutdown = () => ShuttingDown };
             Loop.Start();
         }
 
@@ -1120,6 +1121,154 @@ public class AgentLoopTests
     public void A_bad_offer_is_rejected(string v, string? sha) =>
         Assert.NotEmpty(ConfigRules.Validate(new AgentConfig { Agent = new() { Version = v, Sha256 = sha ?? NewSha } }));
 
+    // --- Windows updates (ADR 0018) ---
+
+    static string Uid(int n) => $"00000000-0000-0000-0000-{n:000000000000}";
+    static readonly WindowsUpdate November = new(Uid(1), "2026-11 (26300.9900)", "KB1", "26300.9900", "2026-11-10", true);
+    static readonly WindowsUpdate December = new(Uid(2), "2026-12 (26300.10251)", "KB2", "26300.10251", "2026-12-08", true);
+    static readonly WindowsUpdate DotNet = new(Uid(3), "2026-12 .NET", "KB3", null, "2026-12-08", true);
+
+    static AgentConfig Release(params WindowsUpdate[] updates) =>
+        new() { Version = "v1", Updates = new() { Install = updates.Select(u => u.Id).ToList(), RestartFrom = "00:00", RestartTo = "23:59" } };
+
+    static Fakes WithUpdates(AgentConfig cfg)
+    {
+        var f = new Fakes(cfg);
+        f.Updates.Offered = [November, December, DotNet];
+        return f;
+    }
+
+    static IEnumerable<AgentEvent> Sent(Fakes f) => f.Server.Reports.SelectMany(r => r.Events);
+
+    [Fact]
+    public async Task Unreleased_updates_are_reported_and_left_alone()
+    {
+        var f = WithUpdates(Release());
+        await f.Steps(200);
+        Assert.Equal([true], f.Updates.Managed);
+        Assert.Equal(3, Assert.Single(f.Server.Reports, r => r.Updates is not null).Updates!.Count);   // sent once
+        Assert.Empty(f.Updates.Downloaded);
+        Assert.Empty(f.Updates.Installed);
+        Assert.Equal(0, f.Updates.Restarts);
+    }
+
+    [Fact]
+    public async Task Installs_whats_released_though_a_newer_one_waits()
+    {
+        var f = WithUpdates(Release(November, DotNet));
+        await f.Steps(100);
+        Assert.Equal([November.Id, DotNet.Id], f.Updates.Installed);
+        Assert.Equal(1, f.Updates.Restarts);
+    }
+
+    [Fact]
+    public async Task Of_several_monthly_updates_only_the_newest_installs()
+    {
+        var f = WithUpdates(Release(November, December));
+        await f.Steps(20);
+        Assert.Equal(December.Id, f.Updates.Installed.First());
+        Assert.DoesNotContain(November.Id, f.Updates.Downloaded.Take(1));
+    }
+
+    [Fact]
+    public async Task Downloads_while_someone_works_but_installs_and_restarts_only_once_they_left()
+    {
+        var f = WithUpdates(Release(December));
+        f.Sessions.Current = [new(2, "MLAB", "26-385", "active")];
+        await f.Steps(100);
+        Assert.Equal([December.Id], f.Updates.Downloaded);
+        Assert.Empty(f.Updates.Installed);
+        f.Updates.Pending = true;                 // as if one from before still waited
+        await f.Steps(100);
+        Assert.Equal(0, f.Updates.Restarts);
+        f.Sessions.Current = [];
+        f.Updates.Pending = false;
+        await f.Steps(100);
+        Assert.Equal([December.Id], f.Updates.Installed);
+        Assert.Equal(1, f.Updates.Restarts);
+    }
+
+    [Fact]
+    public async Task The_server_knows_before_the_pc_restarts()
+    {
+        var f = WithUpdates(Release(December));
+        f.Updates.Pending = false;
+        await f.Steps(8);
+        var restart = Sent(f).SingleOrDefault(e => e.Kind == "update-restart");
+        if (f.Updates.Restarts > 0) Assert.NotNull(restart);
+        await f.Steps(50);
+        Assert.Equal(1, f.Updates.Restarts);
+        Assert.Equal(December.Id, Sent(f).Single(e => e.Kind == "update-restart").Data["ids"]);
+    }
+
+    [Fact]
+    public async Task Restarts_though_telling_the_server_takes_a_while()
+    {
+        var f = WithUpdates(Release());
+        await f.Steps(5);
+        f.Updates.Pending = true;
+        for (var i = 0; i < 40 && f.Updates.Restarts == 0; i++)
+        {
+            var answer = f.Server.Hang = new();   // a check-in is under way for a few steps, as over a network
+            await f.Steps(3);
+            answer.SetResult(new CheckInResponse());
+            await f.Steps(1);
+        }
+        Assert.Equal(1, f.Updates.Restarts);
+    }
+
+    [Fact]
+    public async Task Doesnt_restart_in_lesson_hours_nor_again_and_again()
+    {
+        var f = WithUpdates(Release());
+        f.Updates.Pending = true;
+        var local = TimeOnly.FromDateTime(f.Time.GetLocalNow().DateTime);
+        f.Loop.State.Config = Release() with { Updates = new() { RestartFrom = local.AddHours(3).ToString("HH:mm"), RestartTo = local.AddHours(4).ToString("HH:mm") } };
+        await f.Steps(60, 60);                    // the first hour
+        Assert.Equal(0, f.Updates.Restarts);
+        await f.Steps(150, 60);
+        Assert.Equal(1, f.Updates.Restarts);
+        f.Updates.Pending = true;                 // the restart didn't help
+        await f.Steps(20, 60);
+        Assert.Equal(1, f.Updates.Restarts);
+    }
+
+    [Fact]
+    public async Task A_failure_is_reported_the_second_time_and_only_once()
+    {
+        var f = WithUpdates(Release(DotNet));
+        f.Updates.InstallError = "0x800F0922";
+        await f.Steps(20);
+        Assert.Single(f.Updates.Installed);
+        Assert.DoesNotContain(Sent(f), e => e.Kind == "update-failed");
+        await f.Steps(4 * 24 * 60, 60);
+        Assert.InRange(f.Updates.Installed.Count, 4, 6);
+        Assert.Equal("0x800F0922", Assert.Single(Sent(f), e => e.Kind == "update-failed").Data["error"]);
+    }
+
+    [Fact]
+    public async Task Without_the_setting_windows_updates_itself_again()
+    {
+        var f = WithUpdates(Release());
+        await f.Steps(5);
+        f.Server.Responses.Enqueue(new CheckInResponse { Config = new() { Version = "v2" } });
+        await f.Steps(20);
+        Assert.Equal([true, false], f.Updates.Managed);
+        Assert.False(f.Loop.State.UpdatesManaged);
+        var never = new Fakes(Config);
+        await never.Steps(20);
+        Assert.Empty(never.Updates.Managed);
+        Assert.Equal(0, never.Updates.Searches);
+    }
+
+    [Fact]
+    public void A_bad_updates_config_is_rejected()
+    {
+        Assert.NotEmpty(ConfigRules.Validate(new() { Updates = new() { Install = ["x'; rm"] } }));
+        Assert.NotEmpty(ConfigRules.Validate(new() { Updates = new() { RestartFrom = "25:00" } }));
+        Assert.Empty(ConfigRules.Validate(new() { Updates = new() { Install = [Uid(1)] } }));
+    }
+
     sealed class FakeDc : IDcProbe
     {
         public bool Reachable = true;
@@ -1237,6 +1386,32 @@ public class AgentLoopTests
 
         public int Resumed;
         void ILanguage.ResumeUpdates() => Resumed++;
+    }
+
+    sealed class FakeUpdates : IWindowsUpdates
+    {
+        public List<WindowsUpdate> Offered = [];
+        public readonly List<bool> Managed = [];
+        public readonly List<string> Downloaded = [];
+        public readonly List<string> Installed = [];
+        public string? InstallError;
+        public bool Pending;
+        public int Searches, Restarts;
+        public void SetManaged(bool on) => Managed.Add(on);
+        public Task<IReadOnlyList<WindowsUpdate>> SearchAsync(CancellationToken ct)
+        {
+            Searches++;
+            return Task.FromResult<IReadOnlyList<WindowsUpdate>>(Offered.ToList());
+        }
+        public Task<IReadOnlyList<UpdateResult>> GetAsync(IReadOnlyList<string> ids, bool install, CancellationToken ct)
+        {
+            (install ? Installed : Downloaded).AddRange(ids);
+            if (install && InstallError is null) { Offered.RemoveAll(u => ids.Contains(u.Id)); Pending = true; }
+            return Task.FromResult<IReadOnlyList<UpdateResult>>(ids.Select(i => new UpdateResult(i, install ? InstallError : null)).ToList());
+        }
+        public bool RestartPending() => Pending;
+        public string Build() => "26300.10100";
+        public void Restart() { Restarts++; Pending = false; }
     }
 
     sealed class FakeUpdate : ISelfUpdate

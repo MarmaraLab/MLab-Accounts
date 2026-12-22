@@ -10,7 +10,7 @@ namespace MLab.Agent.Core;
 /// A step never waits on the network: the DC probe and the check-in run in the background, and a
 /// step picks up their results. So a Wi-Fi change that wakes the loop is handled at once.
 /// </summary>
-public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string version)
+public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time, string version)
 {
     public const int MaxPendingEvents = 500;
     /// <summary>Activity log entries kept while the server is unreachable; the oldest go first.</summary>
@@ -248,6 +248,7 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
         RunActivity(cfg, sessions, now);
         if (_checkIn is null && now >= _nextCheckIn) BeginCheckIn(sessions, interfaces, now, ct);
         if (_checkIn is { IsCompleted: true }) FinishCheckIn(now, ct);
+        RunWindowsUpdates(_state.Config, sessions, now, ct);
         RunUpdate(_state.Config, sessions, now, ct);
 
         if (_dirty && Try(() => p.Store.Save(_state), "save state", now)) _dirty = false;
@@ -746,7 +747,7 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
             }
         }
         var wanted = cfg?.Language;
-        if (wanted is null || wanted == _state.AppliedLanguage || _languageSet is not null || ct.IsCancellationRequested) return;
+        if (wanted is null || wanted == _state.AppliedLanguage || _languageSet is not null || _updateGet is not null || _updateSearch is not null || ct.IsCancellationRequested) return;
         if (wanted == _languageTried && now < _nextLanguage) return;
         _languageTried = wanted;
         _nextLanguage = now + ApplyRetry;
@@ -780,7 +781,7 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
             _installed = Get(() => p.Apps.List(), _installed, "list installed programs");
             _nextInventory = now + InventoryEvery;
         }
-        if (cfg is null || _installed is null || _appInstall is not null || ct.IsCancellationRequested) return;
+        if (cfg is null || _installed is null || _appInstall is not null || (_updateGet is not null && _updateInstalling) || ct.IsCancellationRequested) return;
 
         // Apps that left the catalog stay installed: uninstalling isn't supported yet.
         var gone = _state.InstalledApps.Keys.Where(id => !cfg.Apps.Any(a => Same(a.Id, id))).ToList();
@@ -912,8 +913,7 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
             _updateDownload = Begin(() => FetchAgentAsync(update, ct));
             return;
         }
-        if (!_checkedIn || _checkInFailures > 0 || _checkIn is not null || sessions.Count > 0 || OfflineModeOn
-            || _appInstall is not null || _languageSet is not null || _sweep is not null || _wipePendingSince is not null) return;
+        if (!Quiet(sessions)) return;
         // If it doesn't stop this version, something is wrong with the hand-over: download again later.
         _updateReady = null;
         _nextUpdate = now + UpdateRetries[0];
@@ -1020,6 +1020,8 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
         // The installed-programs list only when it changed since the server last got it.
         var apps = _installed is null ? null : Json.Fingerprint(_installed);
         _appsSending = apps != _appsAcked ? apps : null;
+        var updates = _updates is null ? null : Json.Fingerprint(_updates);
+        _updatesSending = updates != _updatesAcked ? updates : null;
         var report = new StatusReport
         {
             AgentVersion = version,
@@ -1032,6 +1034,9 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
             MaintenanceUntil = _state.MaintenanceUntil,
             Events = _checkInSent,
             Apps = _appsSending is null ? null : _installed,
+            Updates = _updatesSending is null ? null : _updates,
+            WindowsBuild = Get<string?>(() => p.Updates.Build(), null, "read Windows' build"),
+            RestartPending = Get(() => p.Updates.RestartPending(), false, "see whether an update waits for a restart"),
             Activity = _activitySent,
         };
         _checkIn = Begin(() => p.Server.CheckInAsync(report, ct));
@@ -1062,6 +1067,7 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
         var sentActivity = _activitySent.Select(r => r.Id).ToHashSet();
         _state.PendingActivity.RemoveAll(r => sentActivity.Contains(r.Id));
         if (_appsSending is not null) _appsAcked = _appsSending;
+        if (_updatesSending is not null) _updatesAcked = _updatesSending;
         if (response.Config is { } config) ApplyConfig(config, now);
         foreach (var command in response.Commands) RunCommand(command, now);
         _nextCheckIn = now + TimeSpan.FromSeconds(_state.Config?.CheckInSeconds ?? 30);

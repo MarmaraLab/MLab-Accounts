@@ -72,6 +72,7 @@ internal static class Installer
         var state = Directory.Exists(Paths.StateDir) ? store.Load() : new AgentState();
         if (state.LockedSsids is { } locked) new WinWifi(NullLogger.Instance).ClearFilters(locked);
         if (state.OfflineAccount is { } account) new WinOfflineAccount().Disable(account);
+        if (state.UpdatesManaged) new WinUpdates().SetManaged(false);
         if (state.WebLogOn) new WinActivity().SetWebLog(false); // stops and clears the DNS log
         var shared = new WinSharedFolders();
         var notReopened = 0;

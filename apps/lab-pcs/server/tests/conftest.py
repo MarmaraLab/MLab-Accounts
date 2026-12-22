@@ -20,6 +20,14 @@ def small_veyon_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(veyonkeys, "KEY_BITS", 1024)
 
 
+def before_updates(conn) -> None:
+    """Takes out what schema 10 added (ADR 0018), for tests that upgrade an older database."""
+    for table in ("win_update", "pc_update"):
+        conn.execute(f"DROP TABLE {table}")
+    for column in ("build", "build_since", "update_restart_at", "update_restart_ids"):
+        conn.execute(f"ALTER TABLE pc DROP COLUMN {column}")
+
+
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     return Settings(

@@ -18,6 +18,12 @@ public static partial class ConfigRules
         if (c.Wallpaper is { } wallpaper && !Sha256Hex().IsMatch(wallpaper.Sha256))
             errors.Add("wallpaper.sha256 must be 64 lowercase hex digits");
         ValidateApps(c.Apps, errors);
+        if (c.Updates is { } updates)
+        {
+            if (updates.Install.Count > 200 || updates.Install.Any(id => !UpdateId().IsMatch(id))) errors.Add("updates.install has an invalid ID");
+            if (!TimeOnly.TryParseExact(updates.RestartFrom, "HH:mm", out _) || !TimeOnly.TryParseExact(updates.RestartTo, "HH:mm", out _))
+                errors.Add("updates.restartFrom and restartTo must be times such as 17:00");
+        }
         if (c.Agent is { } agent)
         {
             if (!Sha256Hex().IsMatch(agent.Sha256)) errors.Add("agent.sha256 must be 64 lowercase hex digits");
@@ -47,6 +53,9 @@ public static partial class ConfigRules
 
     [GeneratedRegex("^[0-9a-f]{64}$")]
     private static partial Regex Sha256Hex();
+
+    [GeneratedRegex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
+    public static partial Regex UpdateId();
 
     [GeneratedRegex(@"^\d{1,5}\.\d{1,5}\.\d{1,5}$")]
     private static partial Regex AgentVersion();

@@ -65,6 +65,8 @@ _PREFIX = re.compile(r"^[A-Za-z0-9\-_.!]{0,16}$")
 _PASSPHRASE = re.compile(r"^[\x20-\x7e]{8,63}$")
 _HEX_KEY = re.compile(r"^[0-9A-Fa-f]{64}$")
 # An absolute local Windows path, matching the agent's check.
+UPDATE_MODES = {"auto": "üç hafta sonra otomatik", "approve": "onay bekler"}  # for the change log
+_HOURS = re.compile(r"^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$")
 _LANGUAGE = re.compile(r"^[a-z]{2,3}-[A-Z]{2}$")  # the agent checks the same
 # Installers the server hands out by itself (ADR 0014), named as published, with the version in the name.
 VEYON_INSTALLER = re.compile(r"^veyon-(\d+\.\d+\.\d+(?:\.\d+)?)-win64-setup\.exe$")
@@ -157,6 +159,8 @@ class Settings:
     veyon_key_group: str = ""
     wallpaper: str = ""
     language: str = ""
+    updates: bool = False                    # Windows updates wait for a release (ADR 0018)
+    update_hours: str = "17:00-07:00"        # when a PC may be restarted for one, local time
     veyon_installer: str = ""
     teacher_app: str = ""
     agent: str = ""   # the agent PCs update themselves to (ADR 0017)
@@ -235,6 +239,8 @@ class Settings:
             veyon_key_group=e("MLAB_PCS_VEYON_KEY_GROUP", "").strip(),
             wallpaper=e("MLAB_PCS_WALLPAPER", "").strip(),
             language=e("MLAB_PCS_LANGUAGE", "").strip(),
+            updates=_bool("MLAB_PCS_UPDATES", False),
+            update_hours=e("MLAB_PCS_UPDATE_HOURS", "").strip() or "17:00-07:00",
             veyon_installer=e("MLAB_PCS_VEYON_INSTALLER", "").strip(),
             teacher_app=e("MLAB_PCS_TEACHER_APP", "").strip(),
             agent=e("MLAB_PCS_AGENT", "").strip(),
@@ -361,6 +367,8 @@ class Settings:
                                   f"(names starting with {veyonkeys.PREFIX} are the rooms')")
         if self.wallpaper and (problem := wallpaper_problem(Path(self.wallpaper))):
             errors.append(f"MLAB_PCS_WALLPAPER {problem}")
+        if not _HOURS.match(self.update_hours):
+            errors.append("MLAB_PCS_UPDATE_HOURS must be two times such as 17:00-07:00")
         if self.language and not _LANGUAGE.match(self.language):
             errors.append("MLAB_PCS_LANGUAGE must be a language tag such as tr-TR")
         for name, path, pattern, example in (

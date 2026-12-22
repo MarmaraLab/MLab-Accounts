@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -181,11 +181,42 @@ CREATE INDEX message_at ON message (at);
 -- A room message's entry points at its text, which goes after MESSAGE_DAYS
 ALTER TABLE change ADD COLUMN message INTEGER;
 """,
+    9: """
+CREATE TABLE win_update (                     -- Windows updates agents reported (ADR 0018)
+    id         TEXT PRIMARY KEY,              -- Windows Update's own ID, the same on every PC
+    title      TEXT NOT NULL,                 -- in the language of the first PC that reported it
+    kb         TEXT,
+    build      TEXT,                          -- the Windows build a monthly update brings
+    published  TEXT,
+    security   INTEGER NOT NULL DEFAULT 0,
+    first_seen TEXT NOT NULL,                 -- the wait starts here
+    state      TEXT,                          -- released or held, NULL while nobody decided
+    reason     TEXT,                          -- why the server held it
+    decided_at TEXT
+);
+
+CREATE TABLE pc_update (                      -- what each PC lacks, as last reported
+    pc        TEXT NOT NULL,
+    update_id TEXT NOT NULL,
+    PRIMARY KEY (pc, update_id)
+);
+
+ALTER TABLE pc ADD COLUMN build TEXT;
+ALTER TABLE pc ADD COLUMN build_since TEXT;
+
+-- Set when the agent restarts the PC for updates, until its next check-in
+ALTER TABLE pc ADD COLUMN update_restart_at TEXT;
+ALTER TABLE pc ADD COLUMN update_restart_ids TEXT
+""",
 }
 
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def parse_iso(t: str) -> datetime:
+    return datetime.strptime(t, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
 def iso(t: datetime) -> str:
@@ -213,6 +244,21 @@ class Pc:
     address: str | None
     status: dict[str, Any] | None
     role: str = "lab"                        # lab, or teacher: the teacher's PC in a room
+    build: str | None = None                 # Windows' build, such as 26300.10251
+    build_since: str | None = None
+
+
+@dataclass(frozen=True)
+class WinUpdate:
+    id: str
+    title: str
+    kb: str | None
+    build: str | None
+    published: str | None
+    security: bool
+    first_seen: str = ""
+    state: str | None = None                 # released, held, or None: nobody decided
+    reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -427,6 +473,7 @@ class Database:
         as history. A PC that checks in again comes back, in no room."""
         with self.connect() as conn:
             conn.execute("DELETE FROM pc_app WHERE pc = ?", (pc,))
+            conn.execute("DELETE FROM pc_update WHERE pc = ?", (pc,))
             conn.execute("DELETE FROM command WHERE pc = ? AND delivered_at IS NULL", (pc,))
             return conn.execute("DELETE FROM pc WHERE name = ?", (pc,)).rowcount == 1
 
@@ -570,6 +617,73 @@ class Database:
         with self.connect() as conn:
             row = conn.execute("SELECT value FROM setting WHERE key = 'activity'").fetchone()
         return tuple(part for part in (row[0] if row else "").split(",") if part)
+
+    def record_updates(self, pc: str, build: str | None, missing: list[WinUpdate] | None, now: datetime) -> None:
+        """A PC's Windows build, and the updates it lacks (None: as last reported)."""
+        t = iso(now)
+        with self.connect() as conn:
+            if build:
+                conn.execute("UPDATE pc SET build_since = CASE WHEN build IS ? THEN build_since ELSE ? END, build = ? "
+                             "WHERE name = ?", (build, t, build, pc))
+            if missing is None:
+                return
+            conn.executemany(
+                "INSERT INTO win_update (id, title, kb, build, published, security, first_seen) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
+                [(u.id, u.title, u.kb, u.build, u.published, u.security, t) for u in missing])
+            conn.execute("DELETE FROM pc_update WHERE pc = ?", (pc,))
+            conn.executemany("INSERT OR IGNORE INTO pc_update (pc, update_id) VALUES (?, ?)", [(pc, u.id) for u in missing])
+
+    def pc_updates(self, pc: str) -> tuple[str | None, list[WinUpdate]]:
+        """Since when the PC has had its build, and the updates it lacks."""
+        with self.connect() as conn:
+            row = conn.execute("SELECT build_since FROM pc WHERE name = ?", (pc,)).fetchone()
+            rows = conn.execute("SELECT win_update.* FROM pc_update JOIN win_update ON win_update.id = update_id "
+                                "WHERE pc = ?", (pc,)).fetchall()
+        return row["build_since"] if row else None, [_win_update(r) for r in rows]
+
+    def win_updates(self) -> list[tuple[WinUpdate, list[str]]]:
+        """Every update a PC lacks or someone decided on, newest first, with the PCs that lack it."""
+        with self.connect() as conn:
+            updates = [_win_update(r) for r in conn.execute("SELECT * FROM win_update ORDER BY first_seen DESC, title")]
+            missing: dict[str, list[str]] = {}
+            for pc, update in conn.execute("SELECT pc, update_id FROM pc_update"):
+                missing.setdefault(update, []).append(pc)
+        return [(u, missing.get(u.id, [])) for u in updates]
+
+    def decide_update(self, update: str, state: str | None, now: datetime) -> WinUpdate | None:
+        """An admin's word on an update: released, held, or None to leave it to the setting."""
+        with self.connect() as conn:
+            conn.execute("UPDATE win_update SET state = ?, reason = NULL, decided_at = ? WHERE id = ?", (state, iso(now), update))
+            row = conn.execute("SELECT * FROM win_update WHERE id = ?", (update,)).fetchone()
+        return _win_update(row) if row else None
+
+    def hold_update(self, update: str, reason: str, now: datetime) -> WinUpdate | None:
+        """Holds an update nobody decided on. None: there's nothing to hold."""
+        with self.connect() as conn:
+            done = conn.execute("UPDATE win_update SET state = 'held', reason = ?, decided_at = ? "
+                                "WHERE id = ? AND state IS NULL", (reason, iso(now), update)).rowcount
+            row = conn.execute("SELECT * FROM win_update WHERE id = ?", (update,)).fetchone()
+        return _win_update(row) if done else None
+
+    def set_update_restart(self, pc: str, at: datetime | None, ids: list[str]) -> None:
+        with self.connect() as conn:
+            conn.execute("UPDATE pc SET update_restart_at = ?, update_restart_ids = ? WHERE name = ? "
+                         "AND (update_restart_at IS NOT NULL OR ? IS NOT NULL)",
+                         (iso(at) if at else None, ",".join(ids) or None, pc, iso(at) if at else None))
+
+    def lost_restarts(self, before: datetime) -> list[tuple[str, list[str]]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT name, update_restart_ids FROM pc WHERE update_restart_at <= ?", (iso(before),)).fetchall()
+        return [(r[0], (r[1] or "").split(",")) for r in rows]
+
+    def update_mode(self) -> str:
+        with self.connect() as conn:
+            row = conn.execute("SELECT value FROM setting WHERE key = 'update-mode'").fetchone()
+        return row[0] if row else "auto"
+
+    def set_update_mode(self, mode: str) -> None:
+        self._set("update-mode", mode)
 
     def agent_rollout(self) -> AgentRollout:
         with self.connect() as conn:
@@ -748,4 +862,9 @@ class Database:
 def _pc(row: sqlite3.Row) -> Pc:
     return Pc(row["name"], row["principal"], row["room"], row["first_seen"], row["last_seen"],
               row["agent_version"], row["config_version"], row["address"],
-              json.loads(row["status"]) if row["status"] else None, row["role"])
+              json.loads(row["status"]) if row["status"] else None, row["role"], row["build"], row["build_since"])
+
+
+def _win_update(row: sqlite3.Row) -> WinUpdate:
+    return WinUpdate(row["id"], row["title"], row["kb"], row["build"], row["published"],
+                     bool(row["security"]), row["first_seen"], row["state"], row["reason"])

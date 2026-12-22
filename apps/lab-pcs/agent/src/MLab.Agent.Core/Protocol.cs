@@ -40,6 +40,10 @@ public sealed record StatusReport
     public IReadOnlyList<AgentEvent> Events { get; init; } = [];
     /// <summary>The installed-programs list, sent only when it changed since the server last got it.</summary>
     public IReadOnlyList<InstalledApp>? Apps { get; init; }
+    /// <summary>The Windows updates this PC lacks (ADR 0018), sent like <see cref="Apps"/>.</summary>
+    public IReadOnlyList<WindowsUpdate>? Updates { get; init; }
+    public string? WindowsBuild { get; init; }
+    public bool RestartPending { get; init; }
     /// <summary>Activity log entries not yet delivered (ADR 0008): empty while the log is off.</summary>
     public IReadOnlyList<ActivityRecord> Activity { get; init; } = [];
 }

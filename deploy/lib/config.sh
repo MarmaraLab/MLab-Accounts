@@ -97,6 +97,7 @@ EOF
     [MLAB_PCS_LDAP_CA_FILE]="$CONFIG/pcs/ca.crt"
     [MLAB_PCS_SERVICE_ACCOUNT]=mlab-pcs-svc
     [MLAB_PCS_DASHBOARD]=/opt/mlab-pcs/dashboard
+    [MLAB_PCS_UPDATES]=true
     [MLAB_PCS_REGISTRY_URL]=http://127.0.0.1:8450
     [MLAB_PCS_REGISTRY_TOKEN]="$(cat "$SECRETS/registry.token")"
     [MLAB_PCS_OIDC_ISSUER]="$(auth_url)"

@@ -95,6 +95,9 @@ ADRs 0001–0016 are accepted.
    version `bootstrap.sh` built: test PCs first, then all once an admin releases it (Bilgisayarlar >
    Ajan güncellemesi, or `mlab-pcs agent`). A version that doesn't check in within 10 minutes is undone.
    Every agent change needs a new `<Version>`. 0.10.0 itself goes on by hand.
+18. **Windows updates**: ADR 0018. With `MLAB_PCS_UPDATES` (on in `deploy/`), agent 0.11.3 turns Windows'
+   automatic updates off and installs only released ones: test PCs at once, the others 21 days later or
+   when an admin approves, by a setting in the dashboard (Güncellemeler). Held if a test PC fails.
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 

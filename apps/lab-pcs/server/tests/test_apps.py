@@ -18,7 +18,7 @@ from mlab_pcs.app import create_app
 from mlab_pcs.cli import main
 from mlab_pcs.db import SCHEMA_VERSION, App, Database, InstalledApp
 
-from conftest import REALM, T0
+from conftest import REALM, T0, before_updates
 from test_app import PC, checkin, client, report  # noqa: F401 (client is a fixture)
 
 INSTALLER = b"MZ synthetic installer"
@@ -242,6 +242,7 @@ def test_version_1_database_is_upgraded(tmp_path: Path) -> None:
     for table in ("setting", "room_teacher", "web_session", "change", "program", "message"):
         conn.execute(f"DROP TABLE {table}")
     conn.execute("ALTER TABLE room DROP COLUMN veyon_key")
+    before_updates(conn)
     conn.execute("UPDATE meta SET value = '1'")
     conn.commit()
     conn.close()
@@ -334,6 +335,7 @@ def test_a_failed_migration_leaves_nothing_behind(tmp_path: Path, monkeypatch: p
     conn.execute("ALTER TABLE room DROP COLUMN veyon_key")
     conn.execute("DROP TABLE program")
     conn.execute("DROP TABLE message")
+    before_updates(conn)
     conn.execute("UPDATE meta SET value = '4'")
     conn.commit()
     conn.close()

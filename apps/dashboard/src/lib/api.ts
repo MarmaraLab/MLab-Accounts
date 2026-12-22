@@ -25,6 +25,8 @@ export interface Me {
   screens: boolean
   /** The teacher program (ADR 0014) can be downloaded, at TEACHER_APP_DOWNLOAD. */
   teacherApp: boolean
+  /** Windows updates wait for a release (ADR 0018). */
+  updates: boolean
 }
 
 export interface WifiStatus {
@@ -57,6 +59,38 @@ export interface AgentUpdate {
   testPcs: string[]
   /** Every PC may have it, not only the test PCs. */
   released: boolean
+}
+
+export type UpdateMode = "auto" | "approve"
+
+export interface WindowsUpdate {
+  id: string
+  title: string
+  kb: string | null
+  build: string | null
+  security: boolean
+  firstSeen: string
+  /** Days since the server first heard of it. */
+  days: number
+  /** The PCs that lack it. */
+  missing: string[]
+  /** What an admin (or, for held, the server) decided; null: the setting decides. */
+  state: "released" | "held" | null
+  /** Why the server held it. */
+  reason: string | null
+  /** Every PC may install it, not only the test PCs. */
+  everyone: boolean
+  /** Until it goes to everyone by itself; null when it won't. */
+  daysLeft: number | null
+}
+
+export interface WindowsUpdates {
+  mode: UpdateMode
+  testPcs: string[]
+  hours: string
+  oldestWaiting: number | null
+  pcs: { name: string; build: string | null; restartPending: boolean; behindDays: number | null }[]
+  updates: WindowsUpdate[]
 }
 
 export interface Room {

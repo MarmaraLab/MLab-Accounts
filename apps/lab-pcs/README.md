@@ -146,6 +146,23 @@ minutes, the old one puts itself back and reports `agent-update-failed`. An agen
 older version on the server's word: to undo a released version, raise `<Version>` in
 `agent/Directory.Build.props` and build again. Every change to the agent needs a new `<Version>`.
 
+## Windows updates (ADR 0018)
+
+With `MLAB_PCS_UPDATES=true`, agents from 0.11.3 on turn Windows' automatic updates off and install only
+released updates. The test PCs (the same ones as for the agent) get an update at once. The others get it
+after three weeks, or only when an admin releases it: that's the setting in the dashboard's Güncellemeler.
+
+```sh
+mlab-pcs updates                    # the updates, who gets them, and the PCs that lack them
+mlab-pcs updates mode approve       # wait for an admin (auto: after three weeks)
+mlab-pcs updates release KB5143579  # to every PC now; hold: to none; undecide: back to the setting
+```
+
+A PC installs while nobody is signed in and restarts within `MLAB_PCS_UPDATE_HOURS`. An update that fails
+twice on a test PC, or after which a test PC doesn't come back, is held. Antivirus definitions always
+install; drivers, optional updates and yearly versions never do. Before joining a new PC, let Windows
+Update finish on it: from then on it's three weeks behind.
+
 ## Dashboard (ADR 0009)
 
 Teachers and admins sign in with their Windows account (Kerberos). On other devices they can

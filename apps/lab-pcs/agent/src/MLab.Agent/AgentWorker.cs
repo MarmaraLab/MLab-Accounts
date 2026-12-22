@@ -53,7 +53,8 @@ internal sealed class AgentWorker(ILogger<AgentWorker> log, IHostLifetime lifeti
             new WinApps(),
             new WinActivity(),
             new WinLanguage(),
-            new WinSelfUpdate());
+            new WinSelfUpdate(),
+            new WinUpdates());
 
         log.LogInformation("mlab-agent {Version} starting, server {Server}", Version, url?.AbsoluteUri ?? "none");
         try

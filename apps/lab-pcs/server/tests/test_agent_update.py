@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import os
 from pathlib import Path
 
 import pytest
@@ -91,7 +92,9 @@ def test_bad_requests(dash: TestClient, body: dict) -> None:
     assert dash.put(URL, json=body, headers=WRITE).status_code == 400
 
 
-def test_the_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_the_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in [k for k in os.environ if k.startswith("MLAB_PCS_")]:
+        monkeypatch.delenv(key)   # what an earlier test's command line loaded
     exe = tmp_path / "mlab-agent-0.10.0.exe"
     exe.write_bytes(EXE)
     env = tmp_path / ".env"

@@ -34,10 +34,10 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from mlab_pcs import actions, agentconfig, catalog, codes, winget
+from mlab_pcs import actions, agentconfig, catalog, codes, winget, winupdates
 from mlab_pcs.accounts import Proxy
 from mlab_pcs.auth import Authenticator
-from mlab_pcs.config import ACTIVITY_KINDS, ROLE_NAMES, Settings, activity_kinds, activity_text, valid_room
+from mlab_pcs.config import ACTIVITY_KINDS, ROLE_NAMES, UPDATE_MODES, Settings, activity_kinds, activity_text, valid_room
 from mlab_pcs.db import MESSAGE_DAYS, Database, Message, Pc, Room, WebSession, iso
 from mlab_pcs.oidc import Oidc, OidcError, safe_next
 from mlab_pcs.screens import Screens, ScreenError, VeyonKey, key_for
@@ -158,7 +158,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
                 "accounts": {"on": settings.accounts_on, "admin": session.accounts},
                 "screens": screens is not None and session.role is not None,
                 # ADR 0014: the program can be downloaded from the dashboard, for staff's own Windows PCs.
-                "teacherApp": bool(settings.teacher_app)}
+                "teacherApp": bool(settings.teacher_app),
+                "updates": settings.updates}
 
     def activity_state() -> dict[str, Any]:
         return {"on": list(settings.activity_on(db.activity_parts())), "allowed": list(settings.activity_allowed),
@@ -817,6 +818,37 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             return JSONResponse(agent_state())
         return await run_in_threadpool(apply)
 
+    async def list_updates(request: Request, session: WebSession) -> Response:
+        return JSONResponse(await run_in_threadpool(lambda: winupdates.overview(settings, db, db.pcs(), now())))
+
+    async def set_update_mode(request: Request, session: WebSession) -> Response:
+        """auto: three weeks after the server first heard of an update; approve: only when an admin says so."""
+        mode = (await _body(request) or {}).get("mode")
+        if mode not in winupdates.MODES:
+            return error("mode is auto or approve", 400)
+
+        def apply() -> None:
+            if mode != db.update_mode():
+                db.set_update_mode(mode)
+                changed(session, "update mode", UPDATE_MODES[mode])
+        await run_in_threadpool(apply)
+        return await list_updates(request, session)
+
+    async def decide_update(request: Request, session: WebSession) -> Response:
+        body = await _body(request)
+        if not body or "state" not in body or body["state"] not in (winupdates.RELEASED, winupdates.HELD, None):
+            return error("state is released, held or null", 400)
+
+        def apply() -> bool:
+            u = db.decide_update(request.path_params["id"], body["state"], now())
+            if u is not None:
+                action = {winupdates.RELEASED: "update released", winupdates.HELD: "update held"}.get(body["state"], "update undecided")
+                changed(session, action, u.kb or u.title)
+            return u is not None
+        if not await run_in_threadpool(apply):
+            return error("böyle bir güncelleme yok", 404)
+        return await list_updates(request, session)
+
     async def list_changes(request: Request, session: WebSession) -> Response:
         changes = await run_in_threadpool(db.changes, 500, now() - timedelta(days=MESSAGE_DAYS))
         # message: a room message's text can be read (/messages/<id>) while it's kept.
@@ -849,6 +881,9 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/rooms/{{room}}/actions", guard(room_action, write=True), methods=["POST"]),
         Route(f"{p}/messages", guard(my_messages), methods=["GET"]),
         Route(f"{p}/messages/{{id:int}}", guard(read_message), methods=["GET"]),
+        Route(f"{p}/updates", guard(list_updates, admin=True), methods=["GET"]),
+        Route(f"{p}/updates", guard(set_update_mode, admin=True, write=True), methods=["PUT"]),
+        Route(f"{p}/updates/{{id}}", guard(decide_update, admin=True, write=True), methods=["PUT"]),
         Route(f"{p}/agent-update", guard(agent_update, admin=True), methods=["GET"]),
         Route(f"{p}/agent-update", guard(set_agent_update, admin=True, write=True), methods=["PUT"]),
         Route(f"{p}/programs", guard(list_programs), methods=["GET"]),

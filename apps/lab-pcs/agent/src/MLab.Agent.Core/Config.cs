@@ -28,6 +28,8 @@ public sealed record AgentConfig
     public string? Language { get; init; }
     /// <summary>The agent version this PC should run (ADR 0017). Absent: it keeps its own.</summary>
     public AgentUpdateConfig? Agent { get; init; }
+    /// <summary>Windows updates (ADR 0018). Absent: Windows updates itself.</summary>
+    public UpdatesConfig? Updates { get; init; }
 }
 
 /// <summary>Which parts of the activity log (ADR 0008) the server has switched on.</summary>

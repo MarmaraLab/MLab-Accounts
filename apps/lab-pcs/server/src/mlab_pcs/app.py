@@ -29,13 +29,13 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from mlab_pcs import agentconfig, catalog, manage, veyonkeys
+from mlab_pcs import agentconfig, catalog, manage, veyonkeys, winupdates
 from mlab_pcs.auth import Authenticator, computer_name
 from mlab_pcs.config import Settings, activity_kinds
 from mlab_pcs.oidc import Oidc
 from mlab_pcs.screens import Screens
 from mlab_pcs.staff import Directory
-from mlab_pcs.db import MESSAGE_DAYS, Activity, Database, Event, InstalledApp, iso, utc_now
+from mlab_pcs.db import MESSAGE_DAYS, Activity, Database, Event, InstalledApp, WinUpdate, iso, utc_now
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +43,9 @@ MAX_BODY = 1_000_000
 MAX_EVENTS = 500
 MAX_INSTALLED = 2000
 MAX_ACTIVITY = 1000
+MAX_UPDATES = 200
+_UPDATE_ID = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+_BUILD = re.compile(r"^\d{5}\.\d{1,6}$")
 
 
 class BadReport(ValueError):
@@ -57,6 +60,8 @@ class Report:
     events: list[Event]
     installed: list[InstalledApp] | None = None
     activity: list[Activity] = field(default_factory=list)
+    updates: list[WinUpdate] | None = None   # the Windows updates it lacks; None: as last reported
+    build: str | None = None
 
 
 def parse_report(body: Any, pc: str) -> Report:
@@ -82,6 +87,7 @@ def parse_report(body: Any, pc: str) -> Report:
         "wifiLocked": body.get("wifiLocked") is True,
         "offlineMode": body.get("offlineMode") is True,
         "maintenanceUntil": _text(body.get("maintenanceUntil"), 40),
+        "restartPending": body.get("restartPending") is True,
     }
 
     # The installed-programs list comes only when it changed since the agent last sent it.
@@ -96,7 +102,24 @@ def parse_report(body: Any, pc: str) -> Report:
     if not isinstance(raw_activity, list) or len(raw_activity) > MAX_ACTIVITY:
         raise BadReport(f"activity must be a list of at most {MAX_ACTIVITY}")
     activity = [a for a in (_activity(raw, pc) for raw in raw_activity) if a is not None]
-    return Report(agent_version, config_version, status, events, installed, activity)
+    updates = None
+    if (raw_updates := body.get("updates")) is not None:
+        if not isinstance(raw_updates, list) or len(raw_updates) > MAX_UPDATES:
+            raise BadReport(f"updates must be a list of at most {MAX_UPDATES}")
+        updates = [u for u in map(_update, raw_updates) if u is not None]
+    build = _text(body.get("windowsBuild"), 16)
+    return Report(agent_version, config_version, status, events, installed, activity, updates,
+                  build if build and _BUILD.match(build) else None)
+
+
+def _update(raw: Any) -> WinUpdate | None:
+    if not isinstance(raw, dict) or not (title := _text(raw.get("title"), 256)):
+        return None
+    if not (update := _text(raw.get("id"), 36)) or not _UPDATE_ID.match(update):
+        return None
+    build = _text(raw.get("build"), 16)
+    return WinUpdate(update, title, _text(raw.get("kb"), 16), build if build and _BUILD.match(build) else None,
+                     _text(raw.get("published"), 10), raw.get("security") is True)
 
 
 def handle_checkin(db: Database, settings: Settings, pc: str, principal: str, report: Report,
@@ -112,9 +135,13 @@ def handle_checkin(db: Database, settings: Settings, pc: str, principal: str, re
     rooms = None
     if role == agentconfig.TEACHER:
         rooms = agentconfig.veyon_rooms(settings, db.pcs(), [r.name for r, _ in db.rooms()], now)
+    if settings.updates:
+        db.record_updates(pc, report.build, report.updates, now)
+        winupdates.learn(db, pc, report.events, now)
     apps = catalog.learn_keys(db, pc, db.apps())
     config = agentconfig.build(settings, room, apps, role, rooms, parts,
-                               agentconfig.agent_offer(settings, db.agent_rollout(), pc))
+                               agentconfig.agent_offer(settings, db.agent_rollout(), pc),
+                               winupdates.offer(settings, db, pc, now))
     response: dict[str, Any] = {"commands": commands}
     if report.config_version != config["version"]:
         response["config"] = config
@@ -243,6 +270,8 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
                 removed = await run_in_threadpool(db.prune_messages, now() - timedelta(days=MESSAGE_DAYS))
                 if removed:
                     log.info("Deleted %d room messages older than %d days", removed, MESSAGE_DAYS)
+                if settings.updates:
+                    await run_in_threadpool(winupdates.check_restarts, db, now())
                 await asyncio.sleep(3600)
 
         task = asyncio.create_task(prune())

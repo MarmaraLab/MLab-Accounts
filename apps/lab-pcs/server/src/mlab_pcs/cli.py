@@ -12,8 +12,8 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from mlab_pcs import agentconfig, catalog, codes, veyonkeys, winget
-from mlab_pcs.config import (ACTIVITY_KINDS, ROLE_NAMES, ConfigError, Settings, activity_kinds, activity_text,
+from mlab_pcs import agentconfig, catalog, codes, veyonkeys, winget, winupdates
+from mlab_pcs.config import (ACTIVITY_KINDS, ROLE_NAMES, UPDATE_MODES, ConfigError, Settings, activity_kinds, activity_text,
                              load_env_file, valid_room)
 from mlab_pcs.db import Database, Pc, utc_now
 
@@ -102,6 +102,13 @@ def build_parser() -> argparse.ArgumentParser:
     test.add_argument("--none", action="store_true", help="no test PCs")
     step.add_parser("release", help="let every PC have the server's agent")
     step.add_parser("hold", help="stop handing it to PCs that aren't test PCs")
+
+    updates = sub.add_parser("updates", help="Windows updates (ADR 0018): the list, the setting, release or hold one")
+    step = updates.add_subparsers(dest="step")
+    step.add_parser("mode", help="auto: three weeks after an update appears; approve: only when released"
+                    ).add_argument("mode", choices=winupdates.MODES)
+    for name, text in (("release", "let every PC have it"), ("hold", "no PC gets it"), ("undecide", "back to the setting")):
+        step.add_parser(name, help=text).add_argument("kb", metavar="KB")
 
     changes = sub.add_parser("changes", help="what was changed, by whom, from the dashboard or the command line")
     changes.add_argument("--limit", type=int, default=100)
@@ -308,7 +315,8 @@ def cmd_config(args: argparse.Namespace, settings: Settings, db: Database) -> in
     if role == agentconfig.TEACHER:
         rooms = agentconfig.veyon_rooms(settings, db.pcs(), [r.name for r, _ in db.rooms()], utc_now())
     config = agentconfig.build(settings, room, db.apps(), role, rooms, settings.activity_on(db.activity_parts()),
-                               agentconfig.agent_offer(settings, db.agent_rollout(), pc.name) if pc else None)
+                               agentconfig.agent_offer(settings, db.agent_rollout(), pc.name) if pc else None,
+                               winupdates.offer(settings, db, pc.name, utc_now()) if pc else None)
     print(json.dumps(agentconfig.redacted(config), indent=2, ensure_ascii=False))
     return 0
 
@@ -392,6 +400,28 @@ def cmd_agent(args: argparse.Namespace, settings: Settings, db: Database) -> int
     print(f"Test PCs:       {', '.join(rollout.test_pcs) or '(none)'}")
     versions = Counter(pc.agent_version or "?" for pc in db.pcs())
     print(f"PCs have:       {', '.join(f'{v} ({n})' for v, n in sorted(versions.items())) or '(no PCs)'}")
+    return 0
+
+
+def cmd_updates(args: argparse.Namespace, settings: Settings, db: Database) -> int:
+    now = utc_now()
+    if args.step == "mode":
+        db.set_update_mode(args.mode)
+        _changed(db, "update mode", UPDATE_MODES[args.mode])
+    elif args.step:
+        found = [u for u, _ in db.win_updates() if args.kb.lower() in ((u.kb or "").lower(), u.id)]
+        if not found:
+            raise UserError(f"no update {args.kb} has been reported")
+        state = {"release": winupdates.RELEASED, "hold": winupdates.HELD}.get(args.step)
+        for u in found:
+            db.decide_update(u.id, state, now)
+        _changed(db, f"update {state or 'undecided'}", found[0].kb or found[0].title)
+    data = winupdates.overview(settings, db, db.pcs(), now)
+    print(f"Windows updates: {'managed' if data['on'] else 'left to Windows (MLAB_PCS_UPDATES)'}, mode {data['mode']}")
+    rows = [[u["kb"] or "-", u["state"] or ("everyone" if u["everyone"] else "test PCs"), str(u["days"]), str(len(u["missing"])),
+             u["title"]] for u in data["updates"]]
+    if rows:
+        _table(["KB", "GOES TO", "DAYS", "MISSING ON", "TITLE"], rows)
     return 0
 
 
@@ -527,7 +557,7 @@ COMMANDS = {
     "serve": cmd_serve, "rooms": cmd_rooms, "assign": cmd_assign, "pcs": cmd_pcs, "events": cmd_events,
     "code": cmd_code, "enroll": cmd_enroll, "maintenance": cmd_maintenance, "wipe": cmd_wipe, "config": cmd_config,
     "apps": cmd_apps, "role": cmd_role, "forget": cmd_forget, "veyon-rooms": cmd_veyon_rooms,
-    "activity": cmd_activity, "changes": cmd_changes, "agent": cmd_agent,
+    "activity": cmd_activity, "changes": cmd_changes, "agent": cmd_agent, "updates": cmd_updates,
 }
 
 

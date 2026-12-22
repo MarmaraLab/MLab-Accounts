@@ -55,8 +55,10 @@ internal sealed class WinLanguage : ILanguage
             } catch { Wait ("can't ask Windows Update: " + $_.Exception.Message) }
             # Optional updates (BrowseOnly) wait for someone to choose them, and antivirus
             # definitions don't go through Windows' servicing: neither counts.
+            # Held back by us (ADR 0018), they'd be left for a month, and nothing installs by itself.
+            $held = (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' -ErrorAction SilentlyContinue).NoAutoUpdate -eq 1
             $left = @($found | Where-Object { -not ($_.Categories | Where-Object CategoryID -eq 'e0789628-ce08-4437-be74-2495b842f43b') })
-            if ($left.Count -gt 0) { Wait ("Windows Update has " + $left.Count + " update(s) to install") }
+            if ($left.Count -gt 0 -and -not $held) { Wait ("Windows Update has " + $left.Count + " update(s) to install") }
 
             if ("$((Get-InstalledLanguage -Language $tag -ErrorAction SilentlyContinue).LanguagePacks)" -notmatch 'LpCab') {
                 $ours = Pause 4
