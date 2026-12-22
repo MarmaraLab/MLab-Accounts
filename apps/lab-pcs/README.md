@@ -109,6 +109,13 @@ disabled features are, in order: screenshots, Wake-on-LAN (the PCs are on Wi-Fi)
 user identification, and "install updates and shut down". Master opens on the teacher's own room
 and hides the teacher's PC.
 
+Its `VncConnection` section works around a fault in Veyon 4.11.7 (4.11.6 doesn't have it): the control
+window often opened black and drew only what changed, because the first full picture got lost and was asked
+for again only after 10 seconds without any change. With these times it's asked for again after 0.15
+seconds. Tested 2026-12-22 on VMs: black in 18 of 24 tries before, in 1 of 26 after; with constant fast changes
+on the student's screen, in 1 of 5. A black window fills in after 15 seconds without changes, or opens
+fine the next time. Try without this section when Veyon is updated.
+
 Each room has a Veyon key pair of its own, made by the server. The room's lab PCs trust its public
 half, and its teacher PC gets the private half (agent 0.9.0), so a teacher PC controls its own room
 only. Set `MLAB_PCS_VEYON_KEY_GROUP` to the AD group that may use it (such as MLab Teachers): on the

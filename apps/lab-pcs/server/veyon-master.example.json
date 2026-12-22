@@ -21,5 +21,11 @@
         "HideEmptyLocations": "true",
         "AutoAdjustMonitoringIconSize": "true",
         "ConfirmUnsafeActions": "true"
+    },
+    "VncConnection": {
+        "UseCustomSettings": "true",
+        "MessageWaitTimeout": 50,
+        "InitialFramebufferUpdateTimeout": 150,
+        "FramebufferUpdateTimeout": 15000
     }
 }
