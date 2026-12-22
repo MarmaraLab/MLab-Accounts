@@ -42,6 +42,10 @@ class FakeWebApi:
         self.down: set[str] = set()                    # sign-ins time out (408)
         self.hang: set[str] = set()                    # sign-ins that never answer
         self.missing: set[str] = set()                 # features this Veyon doesn't list
+        self.setup = 0                                 # 503s for the screen until a new connection is up
+        self._setup: dict[str, int] = {}               # connections not up yet: they report nothing...
+        self._queued: dict[str, list] = {}             # ...and hold commands, lost if they're closed first
+        self.reported_at_start: list[set[str]] = []    # what the PC had last reported when a feature started
         self.lag = 0                                   # feature lists still showing the old state after a command
         self.gate: threading.Event | None = None       # sign-ins wait for it
         self.entered = threading.Event()
@@ -55,12 +59,14 @@ class FakeWebApi:
         if path.startswith("/api/v1/authentication/"):
             host = path.rsplit("/", 1)[1]
             if method == "DELETE":
+                self._queued.pop(request.headers.get("connection-uid", ""), None)
                 if self.connections.pop(request.headers.get("connection-uid", ""), None):
                     self.sign_outs.append(host)
                 return httpx.Response(200, json={})
             body = json.loads(request.content)
             assert body["method"] == KEY_SIGN_IN
             self.sign_ins.append(host)
+            uid = f"{{uid-{len(self.sign_ins)}}}"      # before the wait: others sign in meanwhile
             self.in_flight += 1
             self.most_in_flight = max(self.most_in_flight, self.in_flight)
             self.entered.set()
@@ -76,32 +82,47 @@ class FakeWebApi:
                 return httpx.Response(401, json={"error": {"code": 3, "message": "Authentication failed"}})
             if host in self.down:
                 return httpx.Response(408, json={"error": {"code": 8, "message": "Connection timed out"}})
-            uid = f"{{uid-{len(self.sign_ins)}}}"
             self.connections[uid] = host
+            self._setup[uid] = self.setup
             return httpx.Response(200, json={"connection-uid": uid, "validUntil": 0})
         host = self.connections.get(request.headers.get("connection-uid", ""))
         if host is None:
             return httpx.Response(401, json={"error": {"code": 2, "message": "Invalid connection"}})
+        connection = request.headers["connection-uid"]
         active = self.active.setdefault(host, set())
         if path == "/api/v1/framebuffer":
+            if self._setup[connection]:
+                self._setup[connection] -= 1
+                return httpx.Response(503, json={"error": {"code": 5, "message": "Framebuffer not available"}})
+            for name, body in self._queued.pop(connection, []):
+                self._command(host, name, body)
             return httpx.Response(200, content=b"jpeg", headers={"content-type": "image/jpeg"})
         if path == "/api/v1/feature":
             if self._lag.get(host):
                 self._lag[host] -= 1                   # the PC hasn't reported the change yet
             else:
                 self._reported[host] = set(active)
-            shown = self._reported.get(host, set())
+            shown = set() if self._setup[connection] else self._reported.get(host, set())
             return httpx.Response(200, json=[{"name": name, "uid": uid, "parentUid": "", "active": name in shown}
                                              for name, uid in FEATURES.items() if name not in self.missing])
         if path.startswith("/api/v1/feature/") and method == "PUT":
             name = NAMES[path.rsplit("/", 1)[1]]
             body = json.loads(request.content)
-            self._lag[host] = self.lag
-            self.commands.append((host, name, body["active"], body.get("arguments")))
-            if name in (SCREEN_LOCK, INPUT_LOCK):
-                (active.add if body["active"] else active.discard)(name)
+            if self._setup[connection]:
+                self._queued.setdefault(connection, []).append((name, body))
+            else:
+                self._command(host, name, body)
             return httpx.Response(200, json={})
         return httpx.Response(404)
+
+    def _command(self, host: str, name: str, body: dict) -> None:
+        if body["active"]:
+            self.reported_at_start.append(set(self._reported.get(host, set())))
+        self._lag[host] = self.lag
+        self.commands.append((host, name, body["active"], body.get("arguments")))
+        if name in (SCREEN_LOCK, INPUT_LOCK):
+            active = self.active.setdefault(host, set())
+            (active.add if body["active"] else active.discard)(name)
 
     def started(self, feature: str) -> list[str]:
         return [h for h, f, a, _ in self.commands if f == feature and a]
@@ -393,6 +414,38 @@ def test_a_feature_veyon_lacks_or_a_lock_the_pc_never_reports_fails(web: TestCli
     webapi.lag = 100                                           # never, within 3 s
     r = act(web, "lab-1", "unlock", pcs=["LAB1-PC01"])
     assert r.json()["results"] == [{"pc": "LAB1-PC01", "result": "failed", "error": "bilgisayar kilidi bildirmedi"}]
+
+
+def test_nothing_is_sent_or_believed_before_the_connection_is_up(web: TestClient, webapi: FakeWebApi) -> None:
+    """The WebAPI answers the sign-in before the PC's connection is up. Until then it shows no active
+    features, and closing it drops the commands: an unlock looked done while the PC stayed locked."""
+    sign_in(web, "ogretmen1")
+    webapi.setup = 10
+    assert act(web, "lab-1", "lock", pcs=["LAB1-PC01"]).json()["counts"] == {"done": 1}
+    assert webapi.active["10.0.1.11"] == {SCREEN_LOCK}
+    assert act(web, "lab-1", "unlock", pcs=["LAB1-PC01"]).json()["counts"] == {"done": 1}
+    assert webapi.active["10.0.1.11"] == set()
+    act(web, "lab-1", "message", pcs=["LAB1-PC01"], text="Merhaba")
+    assert webapi.started("TextMessage") == ["10.0.1.11"]
+    assert webapi.connections == {}
+
+
+def test_one_lock_is_gone_before_the_other_starts(web: TestClient, webapi: FakeWebApi) -> None:
+    """The keyboard lock shows the screen as it was when it started: the padlock, if that's still there."""
+    sign_in(web, "ogretmen1")
+    act(web, "lab-1", "lock", pcs=["LAB1-PC01"])
+    webapi.lag = 3
+    webapi.reported_at_start.clear()
+    assert act(web, "lab-1", "input-lock", pcs=["LAB1-PC01"]).json()["counts"] == {"done": 1}
+    assert webapi.reported_at_start == [set()]
+
+
+def test_a_connection_that_never_comes_up_is_unreachable(web: TestClient, webapi: FakeWebApi) -> None:
+    sign_in(web, "ogretmen1")
+    webapi.setup = 10_000
+    r = act(web, "lab-1", "reboot", pcs=["LAB1-PC01"])
+    assert r.json()["results"] == [{"pc": "LAB1-PC01", "result": "unreachable", "error": "bilgisayar yanıt vermedi"}]
+    assert webapi.commands == [] and webapi.connections == {}
 
 
 def test_eight_pcs_at_a_time(web: TestClient, webapi: FakeWebApi, lab: Database) -> None:

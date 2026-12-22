@@ -40,5 +40,12 @@
     "class": "USER",
     "type": "REG_SZ",
     "data": "4"
+  },
+  {
+    "keyname": "Software\\Policies\\Microsoft\\Edge",
+    "valuename": "HideFirstRunExperience",
+    "class": "MACHINE",
+    "type": "REG_DWORD",
+    "data": 1
   }
 ]

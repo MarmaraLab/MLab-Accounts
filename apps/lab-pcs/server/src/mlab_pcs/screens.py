@@ -38,8 +38,9 @@ READY_SECONDS = 3.0    # how long to wait for the first picture after signing in
 READY_POLL = 0.15
 FEATURE_SECONDS = 3.0  # the PC reports a lock or unlock about a second after it's asked
 SIGN_IN_TIMEOUT = 20   # the WebAPI itself gives up on a PC after 15 s
+UP_SECONDS = 8.0       # how long a new connection may take to come up before a command
 COMMAND_SECONDS = 5    # the WebAPI queues a command on the connection and answers at once
-CLOSE_DELAY = 1.0      # an action's own connection is closed this long after its command: at once could drop it
+CLOSE_DELAY = 1.0      # an action's own connection stays open this long after its command: at once could drop it
 
 
 class ScreenError(Exception):
@@ -150,6 +151,7 @@ class Screens:
     async def _feature(self, host: str, key: VeyonKey, name: str) -> dict[str, Any]:
         for attempt in (1, 2):
             c = await self._connection(host, key)
+            await self._up(c)
             r = await self._call("GET", "feature", c.uid)
             if r.status_code == 401 and attempt == 1:
                 self._connections.pop(host, None)
@@ -205,6 +207,7 @@ class Screens:
         try:
             for attempt in (1, 2):
                 c = await self._connection(host, key, action=True)
+                await self._up(c)
                 r = await self._call("GET", "feature", c.uid, timeout=COMMAND_SECONDS)
                 if r.status_code == 401 and attempt == 1:
                     self._drop(host, c)   # the WebAPI dropped it (idle a minute, or 3 h old): sign in again
@@ -215,7 +218,12 @@ class Screens:
             features = {f.get("name"): f for f in r.json() if isinstance(f, dict)}
             if missing := [name for name in (*stop, *start) if name not in features]:
                 raise ScreenError(f"Veyon'da {', '.join(missing)} yok", 502)
+            showing = [name for name in stop if features[name].get("active")]
             for name, active in [*((n, False) for n in stop), *((n, True) for n in start)]:
+                if active and showing:
+                    # The keyboard lock keeps showing what's on the screen as it starts: not the other lock's.
+                    await self._confirm(c, (), tuple(showing))
+                    showing = []
                 body: dict[str, Any] = {"active": active}
                 if active and arguments:
                     body["arguments"] = arguments
@@ -232,8 +240,25 @@ class Screens:
                 del self._connections[host]
                 await self._sign_out(host, c)
 
+    async def _up(self, c: _Connection) -> None:
+        """Waits until a new connection to a PC is up, which its first picture shows. The WebAPI answers
+        the sign-in earlier: until then it shows every feature as not active and only queues commands,
+        which are lost if the connection is closed."""
+        deadline = self._clock() + UP_SECONDS
+        while c.fresh:
+            r = await self._call("GET", "framebuffer", c.uid, timeout=COMMAND_SECONDS,
+                                 params={"format": "jpeg", "quality": "10", "width": "16"})
+            if r.status_code == 503 and self._clock() < deadline:
+                await self._sleep(READY_POLL)
+            elif r.status_code == 503:
+                raise Unreachable("bilgisayar yanıt vermedi", 504)
+            else:
+                c.fresh = False   # up, or an error the next call reports
+
     async def _confirm(self, c: _Connection, start: tuple[str, ...], stop: tuple[str, ...]) -> None:
         """Waits until the PC reports `start` active and `stop` not (about a second for a lock)."""
+        if not start:
+            await self._sleep(CLOSE_DELAY)   # "not active" is also what a PC that hasn't reported yet looks like
         deadline = self._clock() + FEATURE_SECONDS
         while True:
             r = await self._call("GET", "feature", c.uid, timeout=COMMAND_SECONDS)

@@ -94,8 +94,14 @@ keys and rules as the screens (ADR 0013).
     confirmation 3 s, as for one PC.
   - A PC that failed in the last 30 seconds isn't tried again (ADR 0013).
   - What's left at 30 seconds is reported as "zaman aşımı".
+  - **A new connection is waited for, up to 8 s, before anything is sent** (found on a test VM,
+    2026-12-22). The WebAPI answers the sign-in before the connection is up; until the first
+    picture arrives it shows every lock as off, and closing it drops the command. An unlock was
+    reported as done while the PC stayed locked.
+  - **A lock that's showing is gone before the other starts:** the keyboard lock keeps the picture
+    that was on the screen when it started.
 - **What "done" means:**
-  - Locks: the PC reports the lock.
+  - Locks: the PC reports the lock. For an unlock, it's asked a second after the command.
   - Everything else: Veyon accepted the command. The WebAPI only queues it on the connection, and
     can't tell whether the PC carried it out. Sign-outs and shutdowns show in the PC list at the
     next check-in.

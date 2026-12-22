@@ -90,7 +90,7 @@ ADRs 0001–0016 are accepted.
    unlock, lock keyboard and mouse, a message, a website, a program from a list admins keep,
    sign out, restart and shut down, run by the PC server through Veyon's WebAPI and recorded in
    Değişiklikler. Message texts are kept 7 days. The WebAPI allows 40 connections; `mlab-teacher`
-   0.3.0 has a "Veyon Master" button. Built; not yet tested on the trial.
+   0.3.0 has a "Veyon Master" button. Actions tested on VMs (2026-12-22).
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 

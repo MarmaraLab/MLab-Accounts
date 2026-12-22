@@ -19,6 +19,9 @@ is loaded again at the next run; a value taken out of a file is removed from its
 signs in on a lab PC doesn't get the lockdown (ADR 0006). Teacher PCs go in `OU=TeacherPCs`,
 which gets only the browser sign-in, the domain DNS rule and the CA.
 
+The lockdown also hides Edge's welcome screen: lab profiles are wiped at sign-out, so it would
+come up at every sign-in, on top of any site a teacher opens (ADR 0016).
+
 The domain DNS rule keeps in place what `deploy/pc/join-pc.ps1` set before the join: PCs keep the
 school's own DNS server and ask the DC only about the domain's names, so the internet still works
 on them while the DC is down. If the server's address changes, a PC can't reach the DC to get the
