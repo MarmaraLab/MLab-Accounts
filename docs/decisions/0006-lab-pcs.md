@@ -247,11 +247,11 @@ users.
   internet), then the system display language, the locale for non-Unicode programs, the region,
   and SYSTEM's settings copied to the sign-in screen and to new profiles
   (`Copy-UserInternationalSettingsToSystem`). A failure is retried later.
-- **Never switched while an update waits for its restart** (agent 0.9.3). Test PCs stopped
-  booting (2026-12-21, Automatic Repair) when Windows was switched to the new language while an
-  update waited for its restart, and installing a language is itself such a case: Windows Update
-  then installs the month's cumulative update again, for the new language. A PC switched with
-  nothing pending booted. So the agent works in two steps, each only when Windows Update has
+- **Never switched while an update waits for its restart** (agent 0.9.3). A precaution, to keep
+  the switch apart from servicing: installing a language makes Windows Update install the month's
+  cumulative update again, for the new language. It was built because test VMs stopped booting
+  (2026-12-21), but the language wasn't the cause: see "Credential Guard in test VMs" below. The
+  agent works in two steps, each only when Windows Update has
   nothing installing, nothing waiting for a restart and nothing left to install (optional updates
   and antivirus definitions don't count), and asks again every 30 minutes otherwise:
   1. Install the language. The update it brings waits for the PC's next restart.
@@ -269,6 +269,16 @@ users.
 - **Why not Group Policy:** a GPO can't install a language, set the system locale or set new
   profiles' formats, and a Local Experience Pack alone isn't enough for the system language.
   Tested on the trial laptop (en-GB to tr-TR, 2026-12-19).
+
+### Credential Guard in test VMs (found 2026-12-22)
+
+Windows 11 Enterprise and Education turn Credential Guard on by themselves once a PC joins a
+domain, and it starts Windows' hypervisor at a later restart. In our KVM test VMs, which passed the
+host CPU's virtualization through, that restart ended in Automatic Repair, whatever else had
+been installed. Two broken VMs, one still in English and one already in Turkish, booted unchanged
+once `vmx` was hidden from the VM's CPU (and Hyper-V's `evmcs` turned off). So joined Windows
+VMs on such a host need both. This is a limit of nested virtualization there, not of the agent,
+the GPOs or the update; the trial laptop, joined and on Education, restarts normally.
 
 ### Teacher PCs and the room list (tested 2026-12-14)
 

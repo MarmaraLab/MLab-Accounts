@@ -704,8 +704,7 @@ public sealed class AgentLoop(Platform p, ILogger log, TimeProvider time, string
     /// language, so it runs in the background; a failure is tried again after ApplyRetry. A config
     /// without a language leaves Windows as it is: nothing is undone. It runs only while Windows
     /// Update has nothing to do, and a missing language is installed first, in a run of its own,
-    /// so that Windows is never switched while an update waits for its restart: on test PCs that
-    /// left Windows unable to start (0.9.3).
+    /// so that Windows is never switched while an update waits for its restart (0.9.3).
     /// </summary>
     void RunLanguage(AgentConfig? cfg, DateTimeOffset now, CancellationToken ct)
     {

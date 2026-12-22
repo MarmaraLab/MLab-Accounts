@@ -29,8 +29,7 @@ screen monitoring. Our agent handles the rest:
   installs it from Windows Update if needed, then sets it for the system, the sign-in screen and
   new profiles. Two steps, each only when Windows Update has nothing to install or restart for
   (0.9.3): install the language, then, after the next restart, switch to it, holding Windows
-  Update until the restart after that. Test PCs switched while an update waited for its restart
-  didn't boot again.
+  Update until the restart after that.
 - **Apps (ADR 0007):** installs the server's app catalog silently as SYSTEM, from installers the
   server downloaded from winget's catalog and checked by SHA-256. It reports its installed-programs
   list, so an admin can pick an app from one PC for all of them. An app whose winget manifest

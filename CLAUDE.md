@@ -45,7 +45,7 @@ ADRs 0001–0016 are accepted.
    Windows 11 Education was tested on the laptop (2026-12-14). Its extra GPO,
    `spikes/samba-ad-trial/gpo/lab-pc-education.json`, sets the school image on the lock and sign-in
    screens, turns diagnostic data off and hides the first-sign-in screens. Agent 0.8.0 sets Windows'
-   language on every PC (`MLAB_PCS_LANGUAGE`, `tr-TR`); 0.9.3 switches only when no update waits for a restart (test VMs switched with one pending didn't boot). Agent 0.9.0 brings a Veyon key pair per room:
+   language on every PC (`MLAB_PCS_LANGUAGE`, `tr-TR`); 0.9.3 switches only when no update waits for a restart. Joined Windows test VMs need `vmx` hidden, or Credential Guard stops them booting (ADR 0006). Agent 0.9.0 brings a Veyon key pair per room:
    the room's lab PCs trust it, and its teacher PC gets the private half (tested 2026-12-20).
 7. **Lab PC apps**: ADR 0007. The agent reports installed programs; the server matches
    them to winget's catalog, downloads and hash-checks installers, and every agent installs them

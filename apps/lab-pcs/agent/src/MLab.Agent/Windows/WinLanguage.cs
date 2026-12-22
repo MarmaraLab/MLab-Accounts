@@ -16,10 +16,8 @@ internal sealed class WinLanguage : ILanguage
     // Install-Language returns at once when the full language is there. A Local Experience Pack
     // alone isn't enough: Set-SystemPreferredUILanguage refuses it.
     //
-    // Test PCs stopped booting (2026-12-21) when Windows was switched to a language while an update
-    // waited for its restart: installing a language makes Windows Update install the month's
-    // cumulative update again, for the new language, and the restart that finishes it failed
-    // whenever the switch had come first. A PC switched with nothing pending booted. So both steps
+    // Installing a language makes Windows Update install the month's cumulative update again, for the
+    // new language. As a precaution the switch is kept apart from servicing: both steps
     // run only when Windows Update has nothing installing, nothing waiting for a restart and nothing
     // left to install ("wait: ...", exit 3), one step per run:
     // 1. Install the language, under Windows Update's own pause (the one Settings sets), lifted at
