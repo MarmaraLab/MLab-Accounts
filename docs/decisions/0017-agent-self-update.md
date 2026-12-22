@@ -1,6 +1,6 @@
 # 0017: The lab PC agent updates itself
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-22
 
 ## Context
