@@ -25,6 +25,7 @@ the old one `Superseded by NNNN`.
 | 0015 | PCs find the domain through an NRPT rule, not DHCP              | Accepted |
 | 0016 | Room actions in the dashboard, through Veyon's WebAPI           | Accepted |
 | 0017 | The lab PC agent updates itself                                 | Proposed |
+| 0018 | Windows updates wait for a release                              | Accepted |
 
 ## Template
 
