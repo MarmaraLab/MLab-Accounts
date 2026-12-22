@@ -284,6 +284,13 @@ function MessageDialog(props: { scope: string; onClose: () => void; onSend: (tex
         <Textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            // As in chat apps: Enter sends, Shift+Enter starts a new line.
+            if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return
+            e.preventDefault()
+            // The button itself: disabled (no text, or still sending), it does nothing.
+            e.currentTarget.form?.querySelector<HTMLButtonElement>("[type=submit]")?.click()
+          }}
           maxLength={MAX_MESSAGE}
           rows={4}
           autoFocus
