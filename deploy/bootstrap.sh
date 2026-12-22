@@ -35,6 +35,9 @@ flock -n 9 || die "another bootstrap.sh is running"
 start_all() {
   step "Starting"
   compose up -d --build --wait --remove-orphans
+  # Every upgrade leaves old images and build cache behind, and would fill the disk in time.
+  docker image prune -f >/dev/null
+  docker builder prune -f --max-used-space 4GB >/dev/null 2>&1 || true
   if [ "${MLAB_SCREENS:-false}" != true ]; then  # a profile's services aren't orphans
     docker compose --project-directory "$DEPLOY" -f "$DEPLOY/compose.yml" --env-file "$CONFIG/compose.env" \
       --profile screens rm -sf veyon-webapi >/dev/null 2>&1 || true
