@@ -69,7 +69,8 @@ internal sealed class WinLanguage : ILanguage
             }
             if ((Get-SystemPreferredUILanguage) -ne $tag -or (Get-WinSystemLocale).Name -ne $tag) {
                 if ($from = Pause (24 * 7)) {
-                    New-Item 'HKLM:\{marker}' -Force | Out-Null
+                    # Never -Force on a key that's there: it empties it, the server's address included.
+                    if (-not (Test-Path 'HKLM:\{marker}')) { New-Item 'HKLM:\{marker}' -Force | Out-Null }
                     Set-ItemProperty 'HKLM:\{marker}' LanguagePause $from
                 }
             }
