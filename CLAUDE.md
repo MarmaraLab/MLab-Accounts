@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0018 are accepted, 0019 is proposed.
+ADRs 0001–0019 are accepted.
 
 1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
@@ -98,7 +98,7 @@ ADRs 0001–0018 are accepted, 0019 is proposed.
 18. **Windows updates**: ADR 0018. With `MLAB_PCS_UPDATES` (on in `deploy/`), agent 0.11.3 turns Windows'
    automatic updates off and installs only released ones: test PCs at once, the others 21 days later or
    when an admin approves, by a setting in the dashboard (Güncellemeler). Held if a test PC fails.
-19. **Installing Windows**: ADR 0019 (proposed). `deploy/pc/make-usb.sh` makes a USB stick from Microsoft's
+19. **Installing Windows**: ADR 0019. `deploy/pc/make-usb.sh` makes a USB stick from Microsoft's
    normal ISO: Education without activation, the school Wi-Fi, a local admin and a "MLab - Join" shortcut.
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.

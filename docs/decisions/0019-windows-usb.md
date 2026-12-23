@@ -1,6 +1,6 @@
 # 0019: Lab PCs get Windows from a USB stick we prepare
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-23
 
 ## Context
