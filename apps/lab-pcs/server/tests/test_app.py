@@ -84,6 +84,24 @@ def test_events_are_stored_once(client: TestClient, db: Database) -> None:
     assert [(e.id, e.kind, e.data) for e in events] == [("e1", "offline-mode-on", {"room": "lab-1"})]
 
 
+def test_the_start_menu_is_stored_and_replaced(client: TestClient, db: Database) -> None:
+    draw, notes = '"C:\\Draw\\draw.exe"', '"C:\\Notes\\notes.exe" --new'
+    checkin(client, report(programs=[{"name": " Çizim ", "command": draw}, {"name": "Notes", "command": notes},
+                                     {"name": "", "command": draw}, {"name": "Bad", "command": '"C:\\x.exe'}, "nonsense"]))
+    checkin(client, report(programs=[{"name": "Çizim", "command": draw.upper()}]), principal=f"LAB1-PC08$@{REALM}")
+    assert sorted((c.lower(), n) for _, c, n in db.found_programs()) == [(draw.lower(), 2), (notes.lower(), 1)]
+    checkin(client, report())   # not sent: as last reported
+    assert len(db.found_programs()) == 2
+    db.add_program("Notes", notes, T0)   # in the admins' list already: not offered again
+    assert [n for _, _, n in db.found_programs()] == [2]
+    checkin(client, report(programs=[]))   # sent, and empty
+    assert [n for _, _, n in db.found_programs()] == [1]
+    db.forget("LAB1-PC08")
+    assert db.found_programs() == []
+    assert checkin(client, report(programs=[{}] * 501)).status_code == 400
+    assert checkin(client, report(programs="x")).status_code == 400
+
+
 def test_malformed_events_are_dropped_not_fatal(client: TestClient, db: Database) -> None:
     junk = [{"id": "", "time": "x", "kind": "k"}, "nonsense", {"id": "ok", "time": "t", "kind": "k", "data": {"a": 1}}]
     assert checkin(client, report(events=junk)).status_code == 200

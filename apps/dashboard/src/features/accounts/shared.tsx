@@ -29,15 +29,6 @@ export function schoolYear(year: number): string {
   return `${year}-${String(year + 1).slice(2)}`
 }
 
-/** For matching names as people type them: Turkish lower case, then ASCII (ç→c, ı→i, …). */
-export function fold(text: string): string {
-  return text
-    .toLocaleLowerCase("tr")
-    .normalize("NFKD")
-    .replace(/ı/g, "i")
-    .replace(/[\u0300-\u036f]/g, "")
-}
-
 /**
  * Opens the slips in a new tab to print. The page is made here from the server's answer and
  * never saved: it holds new passwords.

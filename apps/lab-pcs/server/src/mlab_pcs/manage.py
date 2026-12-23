@@ -626,6 +626,10 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         return JSONResponse({"programs": [{"id": p.id, "name": p.name, "command": p.command, "addedAt": p.added_at}
                                           for p in programs]})
 
+    async def found_programs(request: Request, session: WebSession) -> Response:
+        found = await run_in_threadpool(db.found_programs)
+        return JSONResponse({"programs": [{"name": name, "command": command, "pcs": pcs} for name, command, pcs in found]})
+
     async def add_program(request: Request, session: WebSession) -> Response:
         body = await _body(request) or {}
         fields = actions.program_fields(body.get("name"), body.get("command"))
@@ -887,6 +891,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/agent-update", guard(agent_update, admin=True), methods=["GET"]),
         Route(f"{p}/agent-update", guard(set_agent_update, admin=True, write=True), methods=["PUT"]),
         Route(f"{p}/programs", guard(list_programs), methods=["GET"]),
+        Route(f"{p}/programs/found", guard(found_programs, admin=True), methods=["GET"]),
         Route(f"{p}/programs", guard(add_program, admin=True, write=True), methods=["POST"]),
         Route(f"{p}/programs/{{id:int}}", guard(remove_program, admin=True, write=True), methods=["DELETE"]),
         Route(f"{p}/staff", guard(list_staff, admin=True), methods=["GET"]),

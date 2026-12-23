@@ -29,7 +29,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from mlab_pcs import agentconfig, catalog, manage, veyonkeys, winupdates
+from mlab_pcs import actions, agentconfig, catalog, manage, veyonkeys, winupdates
 from mlab_pcs.auth import Authenticator, computer_name
 from mlab_pcs.config import Settings, activity_kinds
 from mlab_pcs.oidc import Oidc
@@ -44,6 +44,7 @@ MAX_EVENTS = 500
 MAX_INSTALLED = 2000
 MAX_ACTIVITY = 1000
 MAX_UPDATES = 200
+MAX_PROGRAMS = 500
 _UPDATE_ID = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 _BUILD = re.compile(r"^\d{5}\.\d{1,6}$")
 
@@ -62,6 +63,7 @@ class Report:
     activity: list[Activity] = field(default_factory=list)
     updates: list[WinUpdate] | None = None   # the Windows updates it lacks; None: as last reported
     build: str | None = None
+    programs: list[tuple[str, str]] | None = None   # its Start menu: names and command lines; None: as last reported
 
 
 def parse_report(body: Any, pc: str) -> Report:
@@ -107,9 +109,15 @@ def parse_report(body: Any, pc: str) -> Report:
         if not isinstance(raw_updates, list) or len(raw_updates) > MAX_UPDATES:
             raise BadReport(f"updates must be a list of at most {MAX_UPDATES}")
         updates = [u for u in map(_update, raw_updates) if u is not None]
+    programs = None
+    if (raw_programs := body.get("programs")) is not None:
+        if not isinstance(raw_programs, list) or len(raw_programs) > MAX_PROGRAMS:
+            raise BadReport(f"programs must be a list of at most {MAX_PROGRAMS}")
+        programs = [p for raw in raw_programs if isinstance(raw, dict)
+                    and (p := actions.program_fields(raw.get("name"), raw.get("command")))]
     build = _text(body.get("windowsBuild"), 16)
     return Report(agent_version, config_version, status, events, installed, activity, updates,
-                  build if build and _BUILD.match(build) else None)
+                  build if build and _BUILD.match(build) else None, programs)
 
 
 def _update(raw: Any) -> WinUpdate | None:
@@ -132,6 +140,8 @@ def handle_checkin(db: Database, settings: Settings, pc: str, principal: str, re
     activity = [a for a in report.activity if a.kind in kinds]
     room, commands = db.record_checkin(pc, principal, now, report.agent_version, report.config_version,
                                        address, report.status, report.events, report.installed, activity)
+    if report.programs is not None:
+        db.record_start_menu(pc, report.programs)
     rooms = None
     if role == agentconfig.TEACHER:
         rooms = agentconfig.veyon_rooms(settings, db.pcs(), [r.name for r, _ in db.rooms()], now)

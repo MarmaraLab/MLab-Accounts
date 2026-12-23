@@ -56,6 +56,9 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
     private DateTimeOffset _nextInventory = DateTimeOffset.MinValue;
     private string? _appsAcked;
     private string? _appsSending;
+    private IReadOnlyList<StartProgram>? _programs;
+    private string? _programsAcked;
+    private string? _programsSending;
     private AppConfig? _appInstalling;
     private Task<int>? _appInstall;
     private readonly Dictionary<string, DateTimeOffset> _appRetry = new(StringComparer.OrdinalIgnoreCase);
@@ -779,6 +782,7 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
         if (now >= _nextInventory)
         {
             _installed = Get(() => p.Apps.List(), _installed, "list installed programs");
+            _programs = Get(() => p.Apps.StartMenu(), _programs, "read the Start menu");
             _nextInventory = now + InventoryEvery;
         }
         if (cfg is null || _installed is null || _appInstall is not null || (_updateGet is not null && _updateInstalling) || ct.IsCancellationRequested) return;
@@ -1020,6 +1024,8 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
         // The installed-programs list only when it changed since the server last got it.
         var apps = _installed is null ? null : Json.Fingerprint(_installed);
         _appsSending = apps != _appsAcked ? apps : null;
+        var programs = _programs is null ? null : Json.Fingerprint(_programs);
+        _programsSending = programs != _programsAcked ? programs : null;
         var updates = _updates is null ? null : Json.Fingerprint(_updates);
         _updatesSending = updates != _updatesAcked ? updates : null;
         var report = new StatusReport
@@ -1034,6 +1040,7 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
             MaintenanceUntil = _state.MaintenanceUntil,
             Events = _checkInSent,
             Apps = _appsSending is null ? null : _installed,
+            Programs = _programsSending is null ? null : _programs,
             Updates = _updatesSending is null ? null : _updates,
             WindowsBuild = Get<string?>(() => p.Updates.Build(), null, "read Windows' build"),
             RestartPending = Get(() => p.Updates.RestartPending(), false, "see whether an update waits for a restart"),
@@ -1067,6 +1074,7 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
         var sentActivity = _activitySent.Select(r => r.Id).ToHashSet();
         _state.PendingActivity.RemoveAll(r => sentActivity.Contains(r.Id));
         if (_appsSending is not null) _appsAcked = _appsSending;
+        if (_programsSending is not null) _programsAcked = _programsSending;
         if (_updatesSending is not null) _updatesAcked = _updatesSending;
         if (response.Config is { } config) ApplyConfig(config, now);
         foreach (var command in response.Commands) RunCommand(command, now);

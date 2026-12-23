@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -207,6 +207,14 @@ ALTER TABLE pc ADD COLUMN build_since TEXT;
 -- Set when the agent restarts the PC for updates, until its next check-in
 ALTER TABLE pc ADD COLUMN update_restart_at TEXT;
 ALTER TABLE pc ADD COLUMN update_restart_ids TEXT
+""",
+    10: """
+CREATE TABLE pc_program (                     -- each PC's Start menu, as last reported (ADR 0016)
+    pc      TEXT NOT NULL,
+    name    TEXT NOT NULL,
+    command TEXT NOT NULL,
+    PRIMARY KEY (pc, command)
+);
 """,
 }
 
@@ -473,6 +481,7 @@ class Database:
         as history. A PC that checks in again comes back, in no room."""
         with self.connect() as conn:
             conn.execute("DELETE FROM pc_app WHERE pc = ?", (pc,))
+            conn.execute("DELETE FROM pc_program WHERE pc = ?", (pc,))
             conn.execute("DELETE FROM pc_update WHERE pc = ?", (pc,))
             conn.execute("DELETE FROM command WHERE pc = ? AND delivered_at IS NULL", (pc,))
             return conn.execute("DELETE FROM pc WHERE name = ?", (pc,)).rowcount == 1
@@ -809,6 +818,23 @@ class Database:
             return None
         assert program_id is not None
         return Program(program_id, name, command, iso(now))
+
+    def record_start_menu(self, pc: str, programs: list[tuple[str, str]]) -> None:
+        """Replaces the programs (name, command line) a PC's Start menu can start."""
+        with self.connect() as conn:
+            conn.execute("DELETE FROM pc_program WHERE pc = ?", (pc,))
+            conn.executemany("INSERT OR IGNORE INTO pc_program (pc, name, command) VALUES (?, ?, ?)",
+                             [(pc, name, command) for name, command in programs])
+
+    def found_programs(self) -> list[tuple[str, str, int]]:
+        """What PCs' Start menus can start and the admins' list lacks: name, command line, and on how
+        many PCs. SQLite's NOCASE covers ASCII only, enough for paths that differ in case."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT min(name) AS name, min(command) AS command, count(DISTINCT pc) AS pcs FROM pc_program "
+                "WHERE command COLLATE NOCASE NOT IN (SELECT command FROM program) "
+                "GROUP BY command COLLATE NOCASE ORDER BY name").fetchall()
+        return [(r["name"], r["command"], r["pcs"]) for r in rows]
 
     def remove_program(self, program_id: int) -> Program | None:
         with self.connect() as conn:

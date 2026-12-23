@@ -895,6 +895,21 @@ public class AgentLoopTests
     }
 
     [Fact]
+    public async Task Sends_the_start_menus_programs_only_when_they_changed()
+    {
+        var f = new Fakes(Config);
+        f.Apps.Programs = [new StartProgram("Notes", "\"C:\\Notes\\notes.exe\"")];
+        await f.Steps(7);
+        Assert.Equal(["Notes"], f.Server.Reports[0].Programs!.Select(a => a.Name));
+        Assert.Null(f.Server.Reports[1].Programs);
+
+        f.Apps.Programs.Clear(); // an empty list is news too
+        await f.Steps(12);
+        Assert.Single(f.Server.Reports, r => r.Programs is { Count: 0 });
+        Assert.Single(f.Server.Reports, r => r.Apps is not null);
+    }
+
+    [Fact]
     public async Task A_list_that_couldnt_be_read_is_never_sent_as_empty()
     {
         var f = new Fakes(Config);
@@ -1435,6 +1450,8 @@ public class AgentLoopTests
         public readonly List<string> Deleted = [];
         public int ExitCode;
         public bool ListFails;
+        public List<StartProgram> Programs = [];
+        public IReadOnlyList<StartProgram> StartMenu() => Programs.ToList();
 
         public IReadOnlyList<InstalledApp> List() => ListFails ? throw new IOException("registry") : Entries.ToList();
         public string InstallerPath(AppConfig app) => $@"C:\ProgramData\MLab\Apps\{app.Sha256}.{app.Type}";

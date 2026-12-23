@@ -81,15 +81,18 @@ public class ContractTests
             Wifi = [new WifiStatus("Wi-Fi", true, true, true, "Okul")],
             Events = [AgentEvent.Create("wifi", DateTimeOffset.UnixEpoch, ("condition", "ok"))],
             Apps = [new InstalledApp("Zipper", "Zipper 2.0", "2.0", "Example")],
+            Programs = [new StartProgram("Zipper", "\"C:\\Zipper\\zipper.exe\"")],
             Activity = [ActivityRecord.Create(DateTimeOffset.UnixEpoch, @"MLAB\25-1409", "web", "youtube.com", "Google Chrome")],
         };
         var json = JsonDocument.Parse(JsonSerializer.Serialize(report, Json.Options)).RootElement;
         // The keys mlab_pcs.app.parse_report reads.
-        foreach (var key in new[] { "agentVersion", "configVersion", "time", "sessions", "wifi", "wifiLocked", "offlineMode", "events", "apps", "activity" })
+        foreach (var key in new[] { "agentVersion", "configVersion", "time", "sessions", "wifi", "wifiLocked", "offlineMode", "events", "apps", "programs", "activity" })
             Assert.True(json.TryGetProperty(key, out _), key);
         var app = json.GetProperty("apps")[0];
         Assert.Equal(("Zipper", "Zipper 2.0", "2.0", "Example"), (app.GetProperty("key").GetString(), app.GetProperty("name").GetString(),
             app.GetProperty("version").GetString(), app.GetProperty("publisher").GetString()));
+        var program = json.GetProperty("programs")[0];
+        Assert.Equal(("Zipper", "\"C:\\Zipper\\zipper.exe\""), (program.GetProperty("name").GetString(), program.GetProperty("command").GetString()));
         Assert.Equal("25-1409", json.GetProperty("sessions")[0].GetProperty("user").GetString());
         Assert.True(json.GetProperty("wifi")[0].GetProperty("hardwareRadioOn").GetBoolean());
         var e = json.GetProperty("events")[0];

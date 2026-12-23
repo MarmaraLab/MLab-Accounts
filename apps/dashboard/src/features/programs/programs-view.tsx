@@ -3,10 +3,10 @@
 import { useState, type FormEvent } from "react"
 import useSWR, { useSWRConfig } from "swr"
 import { toast } from "sonner"
-import { PlusIcon, Trash2Icon } from "lucide-react"
+import { PlusIcon, SearchIcon, Trash2Icon } from "lucide-react"
 
-import { send, type Program } from "@/lib/api"
-import { ago } from "@/lib/format"
+import { send, type FoundProgram, type Program } from "@/lib/api"
+import { ago, fold } from "@/lib/format"
 import { useMe } from "@/components/session"
 import { LoadError, PageHeader, TableSkeleton } from "@/components/states"
 import { Button } from "@/components/ui/button"
@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 
@@ -94,7 +95,7 @@ export function ProgramsView() {
           </Table>
         </div>
       )}
-      {adding && <AddProgramDialog onClose={() => setAdding(false)} />}
+      {adding && <AddProgramDialog programs={programs} onClose={() => setAdding(false)} />}
       <Dialog open={removing !== null} onOpenChange={(open) => !open && setRemoving(null)}>
         <DialogContent>
           <DialogHeader>
@@ -112,60 +113,142 @@ export function ProgramsView() {
   )
 }
 
-function AddProgramDialog({ onClose }: { onClose: () => void }) {
+/** The programs PCs have in their Start menus, to pick from; a command line by hand for the rest. */
+function AddProgramDialog({ programs, onClose }: { programs: Program[]; onClose: () => void }) {
   const { mutate } = useSWRConfig()
+  const { data, error, isLoading } = useSWR<{ programs: FoundProgram[] }>("/programs/found")
+  const [query, setQuery] = useState("")
+  const [byHand, setByHand] = useState(false)
   const [name, setName] = useState("")
   const [command, setCommand] = useState("")
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<string | null>(null)
+
+  const q = fold(query.trim())
+  const found = (data?.programs ?? [])
+    .filter((p) => !q || fold(p.name).includes(q) || fold(p.command).includes(q))
+    .sort((a, b) => a.name.localeCompare(b.name, "tr"))
+
+  async function add(name: string, command: string) {
+    setBusy(command)
+    try {
+      const program = await send<Program>("POST", "/programs", { name, command })
+      await Promise.all([mutate("/programs"), mutate("/programs/found")])
+      toast.success(`${program.name} eklendi`)
+      return true
+    } catch (e) {
+      toast.error("Eklenemedi", { description: e instanceof Error ? e.message : undefined })
+      return false
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  function pick(p: FoundProgram) {
+    // Names are unique in the list: another program with this one's name needs its own.
+    const taken = programs.some((x) => x.name.toLocaleLowerCase("tr") === p.name.toLocaleLowerCase("tr"))
+    if (!taken) return void add(p.name, p.command)
+    setName(p.name)
+    setCommand(p.command)
+    setByHand(true)
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault()
-    setBusy(true)
-    try {
-      const program = await send<Program>("POST", "/programs", { name: name.trim(), command: command.trim() })
-      await mutate("/programs")
-      toast.success(`${program.name} eklendi`)
-      onClose()
-    } catch (e) {
-      toast.error("Eklenemedi", { description: e instanceof Error ? e.message : undefined })
-    } finally {
-      setBusy(false)
-    }
+    if (await add(name.trim(), command.trim())) onClose()
   }
 
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent className="sm:max-w-lg">
-        <form onSubmit={(e) => void submit(e)} className="grid gap-4">
-          <DialogHeader>
-            <DialogTitle>Program ekle</DialogTitle>
-          </DialogHeader>
-          <div className="grid gap-2">
-            <Label htmlFor="program-name">Ad</Label>
-            <Input id="program-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} autoFocus />
-          </div>
-          <div className="grid gap-2">
-            <Label htmlFor="program-command">Komut satırı</Label>
-            <Input
-              id="program-command"
-              value={command}
-              onChange={(e) => setCommand(e.target.value)}
-              maxLength={1000}
-              placeholder={'"C:\\Program Files\\GeoGebra\\GeoGebra.exe"'}
-              spellCheck={false}
-              autoComplete="off"
-              className="font-mono text-xs"
-            />
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
-              Vazgeç
-            </Button>
-            <Button type="submit" disabled={busy || !name.trim() || !command.trim()}>
-              {busy && <Spinner />} Ekle
-            </Button>
-          </DialogFooter>
-        </form>
+        <DialogHeader>
+          <DialogTitle>Program ekle</DialogTitle>
+        </DialogHeader>
+        {byHand ? (
+          <form onSubmit={(e) => void submit(e)} className="grid gap-4">
+            <div className="grid gap-2">
+              <Label htmlFor="program-name">Ad</Label>
+              <Input id="program-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} autoFocus />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="program-command">Komut satırı</Label>
+              <Input
+                id="program-command"
+                value={command}
+                onChange={(e) => setCommand(e.target.value)}
+                maxLength={1000}
+                placeholder={'"C:\\Program Files\\GeoGebra\\GeoGebra.exe"'}
+                spellCheck={false}
+                autoComplete="off"
+                className="font-mono text-xs"
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={busy !== null} onClick={() => setByHand(false)}>
+                Geri
+              </Button>
+              <Button type="submit" disabled={busy !== null || !name.trim() || !command.trim()}>
+                {busy !== null && <Spinner />} Ekle
+              </Button>
+            </DialogFooter>
+          </form>
+        ) : (
+          <>
+            <div className="relative min-w-0">
+              <SearchIcon className="text-muted-foreground absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
+              <Input
+                autoFocus
+                placeholder="Bilgisayarlardaki programlarda ara"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                className="pl-8"
+                aria-label="Bilgisayarlardaki programlarda ara"
+              />
+            </div>
+            <ScrollArea className="h-80 min-w-0">
+              {error ? (
+                <LoadError error={error} />
+              ) : isLoading || !data ? (
+                <TableSkeleton rows={6} />
+              ) : found.length === 0 ? (
+                <p className="text-muted-foreground p-2 text-sm">Sonuç yok.</p>
+              ) : (
+                <ul className="divide-y pr-3 text-sm">
+                  {found.map((p) => (
+                    <li key={p.command} className="flex items-center gap-3 py-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium">{p.name}</div>
+                        <div className="text-muted-foreground truncate text-xs" title={p.command}>
+                          {p.pcs} bilgisayar · {p.command}
+                        </div>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy !== null}
+                        aria-label={`${p.name} ekle`}
+                        onClick={() => pick(p)}
+                      >
+                        {busy === p.command ? <Spinner /> : <PlusIcon />} Ekle
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </ScrollArea>
+            <DialogFooter>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setName("")
+                  setCommand("")
+                  setByHand(true)
+                }}
+              >
+                Elle ekle
+              </Button>
+            </DialogFooter>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   )

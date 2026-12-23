@@ -358,7 +358,12 @@ def test_programs_come_only_from_the_admins_list(web: TestClient, webapi: FakeWe
                 {"name": "X", "command": "a.exe\nb.exe"}, {"name": "X" * 65, "command": "x.exe"}):
         assert web.post("/api/manage/programs", json=bad, headers=WRITE).status_code == 400, bad
 
+    lab.record_start_menu("LAB1-PC01", [("GeoGebra", command), ("Draw", '"C:\\Draw\\draw.exe"')])
+    assert web.get("/api/manage/programs/found").json() == {
+        "programs": [{"name": "Draw", "command": '"C:\\Draw\\draw.exe"', "pcs": 1}]}
+
     sign_in(web, "ogretmen1")
+    assert web.get("/api/manage/programs/found").status_code == 403
     assert [p["name"] for p in web.get("/api/manage/programs").json()["programs"]] == ["GeoGebra"]
     # A command line in the request is never run: only the list's entry, by its ID.
     r = act(web, "lab-1", "program", program=program, command="cmd.exe /c del", applications=["cmd.exe"])

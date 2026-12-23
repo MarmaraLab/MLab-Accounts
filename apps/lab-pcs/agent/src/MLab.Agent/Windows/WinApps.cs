@@ -43,6 +43,9 @@ internal sealed class WinApps : IApps
         return found.Values.OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase).ThenBy(a => a.Key, StringComparer.Ordinal).ToList();
     }
 
+    public IReadOnlyList<StartProgram> StartMenu() =>
+        Core.StartMenu.Programs(WinShortcuts.CommonStartMenu(), Environment.GetFolderPath(Environment.SpecialFolder.Windows));
+
     public string InstallerPath(AppConfig app)
     {
         ProtectedFolder.Ensure(Dir, usersRead: false);

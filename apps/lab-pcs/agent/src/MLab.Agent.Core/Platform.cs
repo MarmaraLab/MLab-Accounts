@@ -148,6 +148,9 @@ public interface IApps
     /// without system components and updates.</summary>
     IReadOnlyList<InstalledApp> List();
 
+    /// <summary>The programs in the Start menu that every user of the PC gets.</summary>
+    IReadOnlyList<StartProgram> StartMenu();
+
     /// <summary>Where to download this installer: a folder only SYSTEM and Administrators can
     /// write to, so nobody can swap the file between the hash check and the run.</summary>
     string InstallerPath(AppConfig app);

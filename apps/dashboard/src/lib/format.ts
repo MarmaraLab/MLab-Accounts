@@ -35,3 +35,12 @@ export function ago(iso: string | null | undefined): string {
 export function plural(n: number, noun: string): string {
   return `${n} ${noun}`
 }
+
+/** For matching names as people type them: Turkish lower case, then ASCII (ç→c, ı→i, …). */
+export function fold(text: string): string {
+  return text
+    .toLocaleLowerCase("tr")
+    .normalize("NFKD")
+    .replace(/ı/g, "i")
+    .replace(/[\u0300-\u036f]/g, "")
+}

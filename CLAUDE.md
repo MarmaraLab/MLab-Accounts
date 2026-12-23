@@ -89,7 +89,7 @@ ADRs 0001–0018 are accepted.
 16. **Room actions**: ADR 0016. Ekranlar gets a bar for a whole room or the ticked PCs: lock and
    unlock, lock keyboard and mouse, a message, a website, a program from a list admins keep,
    sign out, restart and shut down, run by the PC server through Veyon's WebAPI and recorded in
-   Değişiklikler. Message texts are kept 7 days. The WebAPI allows 40 connections; `mlab-teacher`
+   Değişiklikler. Admins pick the programs from the PCs' Start menus (agent 0.12.0). Message texts are kept 7 days. The WebAPI allows 40 connections; `mlab-teacher`
    0.3.0 has a "Veyon Master" button. Actions tested on VMs (2026-12-22).
 17. **Agent self-update**: ADR 0017. From agent 0.10.0 on, PCs update themselves to the
    version `bootstrap.sh` built: test PCs first, then all once an admin releases it (Bilgisayarlar >

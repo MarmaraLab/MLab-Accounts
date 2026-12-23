@@ -243,7 +243,9 @@ to set up, except:
   every start (`veyon-cli config set WebAPI/ConnectionLimit 40`).
 - **Programs come only from a list admins keep** (Programlar in the dashboard): a name and a command
   line, such as `"C:\Program Files\GeoGebra\GeoGebra.exe"`. One list for the whole school; a program
-  a PC lacks just doesn't start there.
+  a PC lacks just doesn't start there. "Program ekle" offers what the PCs have: the agent (0.12.0)
+  reports the Start menu every user gets, without uninstallers and Windows' own tools. Store apps
+  aren't in it, nor what a user installed for themselves; add those with "Elle ekle".
 
 How the server runs one: 8 PCs at a time across the server, one action per room at a time, and an
 answer within 30 seconds. Teacher PCs are never part of one; PCs that are off, have no Veyon key or

@@ -5,7 +5,7 @@ import useSWR from "swr"
 import { CircleArrowUpIcon, KeyRoundIcon, LockIcon, SearchIcon, WifiIcon, WifiOffIcon } from "lucide-react"
 
 import type { Pc } from "@/lib/api"
-import { ago, plural } from "@/lib/format"
+import { ago, fold, plural } from "@/lib/format"
 import { useMe } from "@/components/session"
 import { SimpleSelect } from "@/components/simple-select"
 import { LoadError, PageHeader, StatusDot, TableSkeleton } from "@/components/states"
@@ -31,11 +31,11 @@ export function PcsView() {
   const [updateOpen, setUpdateOpen] = useState(false)
 
   const pcs = useMemo(() => {
-    const q = query.trim().toLocaleLowerCase("tr")
+    const q = fold(query.trim())
     return (data?.pcs ?? []).filter(
       (pc) =>
         (room === ALL || (room === NO_ROOM ? pc.room === null : pc.room === room)) &&
-        (!q || pc.name.toLocaleLowerCase("tr").includes(q) || pc.users.some((u) => u.toLocaleLowerCase("tr").includes(q))),
+        (!q || fold(pc.name).includes(q) || pc.users.some((u) => fold(u).includes(q))),
     )
   }, [data, room, query])
 

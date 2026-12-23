@@ -237,6 +237,13 @@ export interface Program {
   addedAt: string
 }
 
+/** A program in PCs' Start menus that isn't in the admins' list. */
+export interface FoundProgram {
+  name: string
+  command: string
+  pcs: number
+}
+
 /** A room message's text: the sender's own, or any for admins. Kept 7 days. */
 export interface SentMessage {
   id: number
