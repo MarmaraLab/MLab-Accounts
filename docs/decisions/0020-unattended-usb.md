@@ -1,6 +1,6 @@
 # 0020: The USB stick can install a lab PC without anyone at it
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-23
 - Changes ADR 0019 in one point: Setup no longer always asks for the disk.
 

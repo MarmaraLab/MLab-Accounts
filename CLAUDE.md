@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0019 are accepted.
+ADRs 0001–0020 are accepted.
 
 1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
@@ -100,7 +100,7 @@ ADRs 0001–0019 are accepted.
    when an admin approves, by a setting in the dashboard (Güncellemeler). Held if a test PC fails.
 19. **Installing Windows**: ADR 0019. `deploy/pc/make-usb.sh` makes a USB stick from Microsoft's
    normal ISO: Education without activation, the school Wi-Fi, a local admin and a "MLab - Join" shortcut.
-20. **Installing without anyone at the PC**: ADR 0020 (proposed). The stick is needed only until the first
+20. **Installing without anyone at the PC**: ADR 0020. The stick is needed only until the first
    restart, names come from a serial number list (`pcs.csv`), and with `MLAB_USB_ERASE_MODEL` a PC of
    exactly that model is erased after a 60-second countdown instead of Setup's disk page.
 
