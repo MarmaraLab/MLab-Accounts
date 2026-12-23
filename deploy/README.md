@@ -12,7 +12,7 @@ and, if wanted, Veyon's WebAPI for screens, as Docker containers built from this
 - A second disk or partition for the home folders (`H:`), and somewhere for backups: a USB disk,
   or another machine the school controls.
 - From the school: its subnets (and which are guest networks), the server's static address or
-  DHCP reservation, and DHCP handing out the server as the DNS server.
+  DHCP reservation. The school's DHCP and DNS stay as they are (ADR 0015).
 
 ## Install
 
@@ -126,7 +126,7 @@ sudo deploy/bootstrap.sh restore --format-homes /dev/disk/by-id/<the homes disk>
 
 This puts back `/var/lib/mlab` and the home folders, unpacks the domain under its old name and
 sets the folders' quotas again. The PCs keep their domain membership. If the new machine's address
-differs, change `MLAB_SERVER_IP` first and update DHCP. If the restore stops partway, fix the cause
+differs, change `MLAB_SERVER_IP` first, and afterwards run `join-pc.ps1` on each PC again (ADR 0015). If the restore stops partway, fix the cause
 and run the same command again: it carries on.
 
 A PC that changed its machine password (every 30 days) after the last backup can't sign anyone in
