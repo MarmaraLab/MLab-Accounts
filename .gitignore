@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+usb.env
 CLAUDE.local.md
 secrets/
 .claude/settings.local.json
@@ -24,4 +25,6 @@ bin/
 obj/
 build/
 *.log
+*.img
+*.iso
 .DS_Store

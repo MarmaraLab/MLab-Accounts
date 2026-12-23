@@ -33,6 +33,32 @@ sudo mlab first-admin ayse.yilmaz "Ayşe Yılmaz"   # prints a one-time password
 
 Keep a copy of `deploy/.env` away from the server: it holds the backup password.
 
+## Installing Windows on the PCs
+
+`pc/make-usb.sh` makes a USB stick that installs Windows 11 Education with the answers filled in
+(ADR 0019). It runs on any Linux machine with `7z`, `wimlib`, `mtools` and `dosfstools`, and 20 GB free:
+
+1. Download the normal Windows 11 ISO (x64, Turkish) from microsoft.com/software-download/windows11.
+   Not the evaluation one: it can never be activated.
+2. Copy `pc/usb/usb.env.example` to `pc/usb/usb.env` and fill it in. Get `mlab-agent.exe` from
+   `/var/lib/mlab/usb/` on the server, or build it.
+3. `pc/make-usb.sh --iso Win11.iso --agent mlab-agent.exe --out usb.img`
+4. `pc/make-usb.sh --write usb.img /dev/sdX`, for each stick (16 GB or more). It writes only to USB
+   disks and asks first. Then delete `usb.img`: it holds passwords.
+
+On each PC:
+
+1. Start it from the stick (F12 on a ThinkPad). On the disk page, delete every partition of the
+   internal disk, choose the empty space that's left and press Next. **Everything on that disk is
+   lost, and Setup deletes without asking again.** Leave the stick's own line, `MLAB-USB`, alone.
+2. After 15 to 20 minutes it signs in by itself and asks for the PC's name. If the Start menu covers
+   the window, press Esc.
+3. After the restart, let Windows Update finish. Then run "MLab - Join" on the desktop: it does what
+   the next section describes.
+
+Once the school has its Education key, on each PC as an administrator: `slmgr /ipk <key>`, then
+`slmgr /ato`.
+
 ## Putting a PC on the domain
 
 Copy `/var/lib/mlab/usb/` from the server to a USB stick: `bootstrap.sh` puts `join-pc.ps1` and
