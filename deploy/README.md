@@ -42,18 +42,27 @@ Keep a copy of `deploy/.env` away from the server: it holds the backup password.
    Not the evaluation one: it can never be activated.
 2. Copy `pc/usb/usb.env.example` to `pc/usb/usb.env` and fill it in. Get `mlab-agent.exe` from
    `/var/lib/mlab/usb/` on the server, or build it.
-3. `pc/make-usb.sh --iso Win11.iso --agent mlab-agent.exe --out usb.img`
-4. `pc/make-usb.sh --write usb.img /dev/sdX`, for each stick (16 GB or more). It writes only to USB
+3. Optional, for a whole room (ADR 0020):
+   - Names: list the PCs' serial numbers and names in `pc/usb/pcs.csv` (see `pcs.csv.example`).
+   - No disk page: set `MLAB_USB_ERASE_MODEL` in `usb.env` to the PCs' exact model. **A PC of that
+     model started from the stick is then erased after 60 seconds**, unless someone presses Enter or
+     Esc. With a list, only the PCs on it go ahead by themselves, so use both.
+4. `pc/make-usb.sh --iso Win11.iso --agent mlab-agent.exe --out usb.img`
+5. `pc/make-usb.sh --write usb.img /dev/sdX`, for each stick (16 GB or more). It writes only to USB
    disks and asks first. Then delete `usb.img`: it holds passwords.
 
 On each PC:
 
-1. Start it from the stick (F12 on a ThinkPad). On the disk page, delete every partition of the
-   internal disk, choose the empty space that's left and press Next. **Everything on that disk is
-   lost, and Setup deletes without asking again.** Leave the stick's own line, `MLAB-USB`, alone.
-2. After 15 to 20 minutes it signs in by itself and asks for the PC's name. If the Start menu covers
-   the window, press Esc.
-3. After the restart, let Windows Update finish. Then run "MLab - Join" on the desktop: it does what
+1. Start it from the stick (F12 on a ThinkPad), with nothing else plugged in. If the disk page comes
+   up, delete every partition of the internal disk, choose the empty space that's left and press
+   Next. **Everything on that disk is lost, and Setup deletes without asking again.** Leave the
+   stick's own line, `MLAB-USB`, alone.
+2. After the first restart, take the stick out: it's free for the next PC. If the PC says Windows was
+   already put on it, it started from the stick again: take the stick out, press Cancel, and turn
+   the PC on.
+3. After 15 to 20 minutes it signs in by itself. If it isn't on the list it asks for its name (press
+   Esc if the Start menu covers the window). Then it restarts.
+4. Let Windows Update finish. Then run "MLab - Join" on the desktop: it does what
    the next section describes.
 
 Once the school has its Education key, on each PC as an administrator: `slmgr /ipk <key>`, then

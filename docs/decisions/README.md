@@ -27,6 +27,7 @@ the old one `Superseded by NNNN`.
 | 0017 | The lab PC agent updates itself                                 | Accepted |
 | 0018 | Windows updates wait for a release                              | Accepted |
 | 0019 | Lab PCs get Windows from a USB stick we prepare                 | Accepted |
+| 0020 | The USB stick can install a lab PC without anyone at it         | Proposed |
 
 ## Template
 

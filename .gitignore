@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 usb.env
+pcs.csv
 CLAUDE.local.md
 secrets/
 .claude/settings.local.json

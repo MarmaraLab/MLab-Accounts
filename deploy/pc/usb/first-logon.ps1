@@ -1,9 +1,9 @@
 # Runs once on a PC installed from the MLab USB stick (ADR 0019), at the administrator's first
-# sign-in: Wi-Fi, the PC's name, and a desktop shortcut that joins the domain later.
+# sign-in: Wi-Fi, the PC's name, and a desktop shortcut that joins the domain later. Setup has copied
+# it to C:\MLab with the rest of the kit, so the stick can be gone by now (ADR 0020).
 $ErrorActionPreference = 'Stop'
 trap { Write-Host "error: $_" -ForegroundColor Red; Read-Host 'Press Enter to close' | Out-Null; exit 1 }
-$kit = 'C:\MLab'
-New-Item -ItemType Directory -Force $kit | Out-Null
+$kit = $PSScriptRoot
 Start-Transcript -Path (Join-Path $kit 'first-logon.log') -Append | Out-Null
 function Step([string] $text) { Write-Host "==> $text" -ForegroundColor Cyan }
 function Note([string] $text) { Write-Host "    $text" }
@@ -21,19 +21,16 @@ $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
 Set-ItemProperty $winlogon AutoAdminLogon '0'
 Remove-ItemProperty $winlogon AutoLogonCount, DefaultPassword -ErrorAction SilentlyContinue
 
-$wifi = Join-Path $PSScriptRoot 'wifi.xml'
+$wifi = Join-Path $kit 'wifi.xml'
 if (Test-Path $wifi) {
     Step 'Wi-Fi'
     Start-Service WlanSvc -ErrorAction SilentlyContinue
     & netsh.exe wlan add profile "filename=$wifi" user=all
     if ($LASTEXITCODE -ne 0) { Note 'Windows did not take the Wi-Fi profile: connect by hand.' }
+    Remove-Item $wifi   # it has the password in it; Windows keeps its own copy, encrypted
 }
 
-Step 'Files for joining the domain'
-foreach ($file in 'join-pc.ps1', 'join.ps1', 'mlab-agent.exe', 'kit.json') {
-    $from = Join-Path $PSScriptRoot $file
-    if (Test-Path $from) { Copy-Item $from $kit -Force }
-}
+Step 'Settings and the shortcut'
 # Plugged in, a lab PC doesn't sleep: an asleep PC can't be reached or updated.
 & powercfg.exe /change standby-timeout-ac 0
 
@@ -49,19 +46,29 @@ $bytes[0x15] = $bytes[0x15] -bor 0x20
 [IO.File]::WriteAllBytes($link.FullName, $bytes)
 
 Step "This PC's name"
-Note "Serial number: $((Get-CimInstance Win32_BIOS).SerialNumber)"
-do {
-    $name = (Read-Host '    Name, such as LAB1-PC07').Trim().ToUpperInvariant()
+$serial = (Get-CimInstance Win32_BIOS).SerialNumber
+Note "Serial number: $serial"
+$name = $null
+$list = Join-Path $kit 'pcs.txt'
+if (Test-Path $list) {
+    $plain = $serial.ToUpperInvariant() -replace '[^A-Z0-9]'
+    $name = Get-Content $list | ForEach-Object { , ($_ -split ' ') } | Where-Object { $plain -and $_[0] -eq $plain } |
+        ForEach-Object { $_[1] } | Select-Object -First 1
+    if (-not $name) { Note 'Not on the list of PCs.' }
+    Remove-Item $list
+}
+while (-not $name) {
+    $typed = (Read-Host '    Name, such as LAB1-PC07').Trim().ToUpperInvariant()
     # NetBIOS: 15 characters, and not digits alone.
-    $good = $name -match '^[A-Z0-9]([A-Z0-9-]{0,13}[A-Z0-9])?$' -and $name -notmatch '^\d+$'
-    if (-not $good) { Note 'Up to 15 letters (no Turkish ones), digits and hyphens.' }
-} until ($good)
+    if ($typed -match '^[A-Z0-9]([A-Z0-9-]{0,13}[A-Z0-9])?$' -and $typed -notmatch '^\d+$') { $name = $typed }
+    else { Note 'Up to 15 letters (no Turkish ones), digits and hyphens.' }
+}
 if ($name -ne $env:COMPUTERNAME) { Rename-Computer -NewName $name -Force -WarningAction SilentlyContinue }
 Note "$name, after the restart."
 
 Stop-Transcript | Out-Null
 Write-Host ''
-Write-Host 'Done. Take the USB stick out and press Enter: the PC restarts.' -ForegroundColor Green
+Write-Host 'Done. The PC restarts in 15 seconds. If the USB stick is still in, take it out.' -ForegroundColor Green
 Write-Host 'Then let Windows Update finish, and run "MLab - Join" on the desktop.' -ForegroundColor Green
-Read-Host | Out-Null
+Start-Sleep 15
 Restart-Computer -Force

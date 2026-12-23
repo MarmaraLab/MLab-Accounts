@@ -100,6 +100,9 @@ ADRs 0001–0019 are accepted.
    when an admin approves, by a setting in the dashboard (Güncellemeler). Held if a test PC fails.
 19. **Installing Windows**: ADR 0019. `deploy/pc/make-usb.sh` makes a USB stick from Microsoft's
    normal ISO: Education without activation, the school Wi-Fi, a local admin and a "MLab - Join" shortcut.
+20. **Installing without anyone at the PC**: ADR 0020 (proposed). The stick is needed only until the first
+   restart, names come from a serial number list (`pcs.csv`), and with `MLAB_USB_ERASE_MODEL` a PC of
+   exactly that model is erased after a 60-second countdown instead of Setup's disk page.
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 

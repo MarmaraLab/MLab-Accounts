@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Builds the USB stick that installs Windows on a lab PC, ready to join the domain (ADR 0019).
+# Builds the USB stick that installs Windows on a lab PC, ready to join the domain (ADRs 0019, 0020).
 #
-#   deploy/pc/make-usb.sh --iso Win11.iso [--env usb.env] [--agent mlab-agent.exe] [--out usb.img]
+#   deploy/pc/make-usb.sh --iso Win11.iso [--env usb.env] [--pcs pcs.csv] [--agent mlab-agent.exe] [--out usb.img]
 #   deploy/pc/make-usb.sh --write usb.img /dev/sdX
 #
 # The first makes an image file and needs no root. The second writes it to a stick, erasing it.
@@ -57,10 +57,11 @@ load_settings() {
   done < "$1"
 }
 
-# usb/autounattend.xml with the settings filled in.
+# usb/autounattend.xml with the settings filled in. $1: what goes in place of the disk's comment.
 answers() {
   local text name
   text=$(<"$HERE/usb/autounattend.xml")
+  text=${text/'<!-- @DISK_CHOICE@ -->'/"$1"}
   for name in LANGUAGE KEYBOARD REGION TIMEZONE SETUP_KEY ADMIN ADMIN_PASSWORD; do
     local setting=MLAB_USB_$name value
     value=$(xml "${!setting}")
@@ -88,8 +89,46 @@ wifi_profile() {
 XML
 }
 
+# The PC list as "SERIAL NAME" lines, serials in capitals without hyphens.
+pc_list() {
+  local file=$1 line serial name n=0 LC_ALL=C   # or A-Z takes Turkish letters too
+  local -A serials=() names=()
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    line=${line#$'\xef\xbb\xbf'}; line=${line//[$' \t\r"']/}
+    [[ -z $line || $line == '#'* ]] && continue
+    [[ $line =~ ^([A-Za-z0-9-]+)[,\;]([A-Za-z0-9-]+)[,\;]*$ ]] || die "$file, line $n: expected a serial number and a name, such as PF-0AAAAA,LAB1-PC01"
+    serial=${BASH_REMATCH[1]//-/} name=${BASH_REMATCH[2]}
+    serial=${serial^^} name=${name^^}
+    # NetBIOS: 15 characters, and not digits alone.
+    [[ $name =~ ^[A-Z0-9]([A-Z0-9-]{0,13}[A-Z0-9])?$ && ! $name =~ ^[0-9]+$ ]] || die "$file, line $n: $name can't be a PC's name (up to 15 letters, digits and hyphens)"
+    [ ${#serial} -ge 6 ] || die "$file, line $n: $serial is too short for a serial number"
+    [ -z "${serials[$serial]:-}" ] || die "$file, line $n: serial number $serial is there twice"
+    [ -z "${names[$name]:-}" ] || die "$file, line $n: the name $name is there twice"
+    serials[$serial]=1 names[$name]=1
+    printf '%s %s\n' "$serial" "$name"
+  done < "$file"
+}
+
+# Puts usb/boot/ in Setup's boot image, to run before Setup (ADR 0020).
+add_erase() {
+  local files=$1 boot=$WORK/boot file index
+  mkdir "$boot"
+  for file in start.cmd start.js; do sed 's/$/\r/' "$HERE/usb/boot/$file" > "$boot/$file"; done
+  sed 's/$/\r/' "$HERE/usb/boot/winpeshl.ini" > "$WORK/winpeshl.ini"
+  printf '%s\n' "$MLAB_USB_ERASE_MODEL" > "$boot/model.txt"
+  [ ! -f "$WORK/pcs.txt" ] || cp "$WORK/pcs.txt" "$boot/"
+  answers '<ImageInstall><OSImage><InstallTo><DiskID>@DISK@</DiskID><PartitionID>3</PartitionID></InstallTo></OSImage></ImageInstall>' > "$boot/answers-disk.xml"
+  index=$(wimlib-imagex info "$files/sources/boot.wim" | sed -n 's/^Boot Index: *//p')
+  chmod u+w "$files/sources/boot.wim"
+  wimlib-imagex update "$files/sources/boot.wim" "$index" >/dev/null <<CMDS
+add '$boot' /mlab
+add '$WORK/winpeshl.ini' /Windows/System32/winpeshl.ini
+CMDS
+}
+
 build() {
-  local iso=$1 settings=$2 agent=$3 out=$4 tool
+  local iso=$1 settings=$2 agent=$3 out=$4 pcs=$5 tool
   for tool in 7z wimlib-imagex mcopy mkfs.vfat sfdisk; do
     command -v "$tool" >/dev/null || die "$tool is missing (packages: 7zip, wimlib or wimtools, mtools, dosfstools, fdisk)"
   done
@@ -99,11 +138,12 @@ build() {
 
   local MLAB_USB_EDITION='Windows 11 Education' MLAB_USB_SETUP_KEY='' MLAB_USB_ADMIN=mlabadmin MLAB_USB_ADMIN_PASSWORD='' \
     MLAB_USB_REGION=tr-TR MLAB_USB_KEYBOARD=041f:0000041f MLAB_USB_TIMEZONE='Turkey Standard Time' \
-    MLAB_USB_WIFI_SSID='' MLAB_USB_WIFI_KEY='' MLAB_USB_DOMAIN='' MLAB_USB_SERVER='' MLAB_USB_LANGUAGE=''
+    MLAB_USB_WIFI_SSID='' MLAB_USB_WIFI_KEY='' MLAB_USB_DOMAIN='' MLAB_USB_SERVER='' MLAB_USB_LANGUAGE='' \
+    MLAB_USB_ERASE_MODEL=''
   load_settings "$settings"
   [ ${#MLAB_USB_ADMIN_PASSWORD} -ge 12 ] || die "MLAB_USB_ADMIN_PASSWORD needs at least 12 characters"
   [[ $MLAB_USB_SETUP_KEY =~ ^([A-Z0-9]{5}-){4}[A-Z0-9]{5}$ ]] || die "MLAB_USB_SETUP_KEY isn't a product key"
-  [[ $MLAB_USB_ADMIN =~ ^[A-Za-z][A-Za-z0-9._-]{0,19}$ ]] || die "MLAB_USB_ADMIN isn't a usable account name"
+  (LC_ALL=C; [[ $MLAB_USB_ADMIN =~ ^[A-Za-z][A-Za-z0-9._-]{0,19}$ ]]) || die "MLAB_USB_ADMIN isn't a usable account name"
   [[ $MLAB_USB_DOMAIN =~ ^([a-z0-9-]+(\.[a-z0-9-]+)+)?$ ]] || die "MLAB_USB_DOMAIN isn't a domain name"
   [[ $MLAB_USB_SERVER =~ ^([0-9]+(\.[0-9]+){3})?$ ]] || die "MLAB_USB_SERVER isn't an IPv4 address"
   if [ -n "$MLAB_USB_WIFI_SSID" ]; then
@@ -112,7 +152,13 @@ build() {
 
   WORK=$(mktemp -d "$(dirname "$(readlink -m "$out")")/.make-usb.XXXXXX")
   trap 'rm -rf "$WORK"' EXIT
-  local files=$WORK/files source index
+  if [ -n "$pcs" ]; then
+    [ -f "$pcs" ] || die "no such PC list: $pcs"
+    pc_list "$pcs" > "$WORK/pcs.txt"
+    [ -s "$WORK/pcs.txt" ] || die "$pcs has no PCs in it"
+    note "$(wc -l < "$WORK/pcs.txt") PCs on the list"
+  fi
+  local files=$WORK/files source index kit
   step "Unpacking the ISO"
   7z x -y -bso0 -bsp0 -o"$files" "$iso"
   source=$files/sources/install.wim
@@ -135,12 +181,19 @@ build() {
   rm "$WORK/install.wim"
 
   step "Adding the answers and the domain kit"
-  answers > "$files/autounattend.xml"
-  mkdir "$files/mlab"
-  cp "$HERE/usb/first-logon.ps1" "$HERE/usb/join.ps1" "$HERE/join-pc.ps1" "$files/mlab/"
-  cp "$agent" "$files/mlab/mlab-agent.exe"
-  printf '{"domain": "%s", "server": "%s"}\n' "$MLAB_USB_DOMAIN" "$MLAB_USB_SERVER" > "$files/mlab/kit.json"
-  [ -z "$MLAB_USB_WIFI_SSID" ] || wifi_profile > "$files/mlab/wifi.xml"
+  answers '' > "$files/autounattend.xml"
+  # Setup copies $OEM$/$1 to C:\ while the stick is still in.
+  kit="$files/sources/\$OEM\$/\$1/MLab"
+  mkdir -p "$kit"
+  cp "$HERE/usb/first-logon.ps1" "$HERE/usb/join.ps1" "$HERE/join-pc.ps1" "$kit/"
+  cp "$agent" "$kit/mlab-agent.exe"
+  printf '{"domain": "%s", "server": "%s"}\n' "$MLAB_USB_DOMAIN" "$MLAB_USB_SERVER" > "$kit/kit.json"
+  [ -z "$MLAB_USB_WIFI_SSID" ] || wifi_profile > "$kit/wifi.xml"
+  [ -z "$pcs" ] || cp "$WORK/pcs.txt" "$kit/"
+  if [ -n "$MLAB_USB_ERASE_MODEL" ]; then
+    add_erase "$files"
+    note "A \"$MLAB_USB_ERASE_MODEL\" started from this stick is erased without the disk page."
+  fi
 
   step "Making the image"
   local mb
@@ -154,18 +207,19 @@ build() {
   note "Next: $0 --write $out /dev/sdX"
 }
 
-iso='' settings=$HERE/usb/usb.env agent=$HERE/../../apps/lab-pcs/agent/dist/mlab-agent.exe out=mlab-usb.img
+iso='' settings=$HERE/usb/usb.env agent=$HERE/../../apps/lab-pcs/agent/dist/mlab-agent.exe out=mlab-usb.img pcs=''
+[ ! -f "$HERE/usb/pcs.csv" ] || pcs=$HERE/usb/pcs.csv
 [ $# -gt 0 ] || usage 1
 while [ $# -gt 0 ]; do
   case $1 in
     --write) [ $# -eq 3 ] || usage 1; write_stick "$2" "$3"; exit ;;
-    --iso|--env|--agent|--out)
+    --iso|--env|--pcs|--agent|--out)
       [ $# -ge 2 ] || usage 1
-      case $1 in --iso) iso=$2 ;; --env) settings=$2 ;; --agent) agent=$2 ;; --out) out=$2 ;; esac
+      case $1 in --iso) iso=$2 ;; --env) settings=$2 ;; --pcs) pcs=$2 ;; --agent) agent=$2 ;; --out) out=$2 ;; esac
       shift 2 ;;
     -h|--help) usage ;;
     *) usage 1 ;;
   esac
 done
 [ -n "$iso" ] || usage 1
-build "$iso" "$settings" "$agent" "$out"
+build "$iso" "$settings" "$agent" "$out" "$pcs"

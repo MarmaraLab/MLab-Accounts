@@ -1,0 +1,4 @@
+# The PCs' names by serial number (ADR 0020). Copy to pcs.csv (gitignored). One PC per line; a
+# semicolon works too. The serial number is on the PC's label ("S/N"); hyphens don't matter.
+PF-0AAAAA,LAB1-PC01
+PF-0BBBBB,LAB1-PC02

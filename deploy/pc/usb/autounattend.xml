@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Windows Setup's answers (ADR 0019). make-usb.sh fills in the @NAME@ values. There is no disk
-     here on purpose: Setup asks which one to install on. -->
+<!-- Windows Setup's answers (ADR 0019). make-usb.sh fills in the @NAME@ values. The stick's own copy
+     has no disk in it, so Setup asks; only boot/start.js uses one that does (ADR 0020). -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
   <settings pass="windowsPE">
     <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
@@ -16,6 +16,7 @@
         <ProductKey><Key>@SETUP_KEY@</Key><WillShowUI>OnError</WillShowUI></ProductKey>
         <AcceptEula>true</AcceptEula>
       </UserData>
+      <!-- @DISK_CHOICE@ -->
     </component>
   </settings>
   <settings pass="specialize">
@@ -60,7 +61,7 @@
       <FirstLogonCommands>
         <SynchronousCommand wcm:action="add">
           <Order>1</Order>
-          <CommandLine>powershell -NoProfile -ExecutionPolicy Bypass -Command "&amp; ((Get-Volume -FileSystemLabel MLAB-USB | Select-Object -First 1).DriveLetter + ':\mlab\first-logon.ps1')"</CommandLine>
+          <CommandLine>powershell -NoProfile -ExecutionPolicy Bypass -File C:\MLab\first-logon.ps1</CommandLine>
         </SynchronousCommand>
       </FirstLogonCommands>
     </component>
