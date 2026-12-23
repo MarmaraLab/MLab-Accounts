@@ -1,5 +1,7 @@
 # MLab Accounts
 
+English | [Türkçe](README.tr.md)
+
 School accounts and computer lab management that a school runs on its own server. Each student gets
 one account, made from the school's student list. It signs them in to the lab PCs, opens their files
 and works on the school's web apps. Teachers and admins run the lab from one dashboard.
