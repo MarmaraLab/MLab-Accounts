@@ -4,6 +4,7 @@ STATE=/var/lib/mlab                # all state, in the backup
 HOMES=/srv/mlab/homes              # home folders, on their own XFS filesystem
 SECRETS=$STATE/secrets
 CONFIG=$STATE/config
+RPC_PORTS=49152-49251              # the DC's dynamic RPC ports (also in images/dc/entrypoint.sh)
 PCS_UID=10001                      # the PC server's user in its image
 AUTHELIA_UID=10002
 AUTHELIA_IMAGE=authelia/authelia:4.39.28

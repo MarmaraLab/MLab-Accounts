@@ -7,7 +7,7 @@ and, if wanted, Veyon's WebAPI for screens, as Docker containers built from this
 ## What you need
 
 - A machine running Ubuntu LTS or Debian (other Linux: install the packages in
-  `lib/packages.sh` yourself and pass `--no-packages`), with about 2 GB of RAM or more for the
+  `lib/packages.sh` yourself and pass `--no-packages`; an installed docker-ce is kept), with about 2 GB of RAM or more for the
   stack (6 GB is comfortable), and a fixed address on the school network.
 - A second disk or partition for the home folders (`H:`), and somewhere for backups: a USB disk,
   or another machine the school controls.

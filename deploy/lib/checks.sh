@@ -56,12 +56,12 @@ check_host() {
     || warn "the clock isn't synchronised: Kerberos needs PCs within 5 minutes of the server"
   local mem disk
   mem=$(awk '/MemTotal/ {print int($2 / 1024)}' /proc/meminfo)
-  disk=$(df -Pm / | awk 'NR == 2 {print $4}')
+  disk=$(df -P -B1M / | awk 'NR == 2 {print $4}')
   [ "$mem" -ge 1800 ] || warn "${mem} MB of RAM: building the images needs about 2 GB (swap helps)"
   # What earlier builds left behind can go: it only makes the next build slower.
   if [ "$disk" -lt 8000 ] && command -v docker >/dev/null; then
     docker builder prune -af >/dev/null 2>&1 || true
-    disk=$(df -Pm / | awk 'NR == 2 {print $4}')
+    disk=$(df -P -B1M / | awk 'NR == 2 {print $4}')
   fi
   [ "$disk" -ge 8000 ] || die "${disk} MB free on /: at least 8 GB is needed for the images"
   if [ "$MLAB_HOMES_DEVICE" != none ]; then

@@ -19,7 +19,7 @@ PY
 }
 
 render_firewall() {
-  local lan_tcp="53, 88, 135, 389, 445, 464, 3268, 8443, 9091, 49152-49251"
+  local lan_tcp="53, 88, 135, 389, 445, 464, 3268, 8443, 9091, $RPC_PORTS"
   local lan_udp="53, 88, 123, 389, 464"
   cat <<NFT
 # Written by deploy/bootstrap.sh from deploy/.env: edit those, not this file (ADR 0011).
@@ -66,8 +66,19 @@ ssh_clients() {
   ss -Htn state established '( sport = :22 )' 2>/dev/null | awk '{print $4}' | sed -E 's/^\[?([^]]*)\]?:[0-9]+$/\1/; s/^::ffff://'
 }
 
+# Linux gives outgoing connections ports from 32768-60999, which includes the DC's. One such
+# connection (Docker's, a VPN's) on one of them, and Samba doesn't start: they're kept for the DC.
+reserve_ports() {
+  write_if_changed /etc/sysctl.d/60-mlab.conf 644 root:root <<EOF || true
+# Written by deploy/bootstrap.sh: the domain controller's RPC ports, not for outgoing connections.
+net.ipv4.ip_local_reserved_ports = $RPC_PORTS
+EOF
+  sysctl -q -p /etc/sysctl.d/60-mlab.conf
+}
+
 apply_firewall() {
   local client new old
+  reserve_ports
   for client in $(ssh_clients | sort -u); do
     in_networks "$client" "$MLAB_ADMIN_SSH_FROM" \
       || die "an SSH session comes from $client, which MLAB_ADMIN_SSH_FROM doesn't allow: the firewall would lock it out"

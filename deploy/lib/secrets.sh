@@ -22,7 +22,7 @@ leaf() {  # name, SAN list
   (umask 077
    openssl req -new -newkey rsa:2048 -nodes -subj "/CN=$cn" -keyout "$SECRETS/$name.key" -out "$SECRETS/$name.csr" 2>/dev/null
    openssl x509 -req -in "$SECRETS/$name.csr" -CA "$SECRETS/ca.crt" -CAkey "$SECRETS/ca.key" -CAcreateserial \
-     -days 730 -out "$SECRETS/$name.crt" -extfile <(printf 'subjectAltName=%s\nextendedKeyUsage=serverAuth\nkeyUsage=critical,digitalSignature,keyEncipherment\n' "${san//,/, }") 2>/dev/null)
+     -days 730 -out "$SECRETS/$name.crt" -extfile <(printf 'subjectAltName=%s\nextendedKeyUsage=serverAuth\nkeyUsage=critical,digitalSignature,keyEncipherment\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n' "${san//,/, }") 2>/dev/null)
   rm -f "$SECRETS/$name.csr"
   note "certificate for ${san//DNS:/}" >&2
   return 0
@@ -33,6 +33,7 @@ make_ca() {
   (umask 077
    openssl req -x509 -newkey rsa:4096 -nodes -days 3650 -subj "/CN=MLab CA (${MLAB_DOMAIN,,})" \
      -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+     -addext "subjectKeyIdentifier=hash" \
      -keyout "$SECRETS/ca.key" -out "$SECRETS/ca.crt" 2>/dev/null)
   note "made the internal CA (10 years)"
 }
