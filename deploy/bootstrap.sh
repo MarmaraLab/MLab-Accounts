@@ -2,7 +2,7 @@
 # The MLab server, from nothing to running (ADR 0011). Run as root from the repository checkout,
 # with deploy/.env filled in (see deploy/.env.example and deploy/README.md):
 #
-#   deploy/bootstrap.sh [--format-homes DEVICE] [--no-packages]
+#   deploy/bootstrap.sh [--format-homes DEVICE] [--format-state DEVICE] [--no-packages]
 #       install, apply changed settings, upgrade (after checking out a newer release)
 #   deploy/bootstrap.sh restore [SNAPSHOT]     a fresh machine from the backup, then as above
 #   deploy/bootstrap.sh backup                 the nightly backup (a timer runs it)
@@ -15,13 +15,14 @@ DEPLOY=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 . "$DEPLOY/lib/common.sh"
 for lib in "$DEPLOY"/lib/*.sh; do [ "$lib" = "$DEPLOY/lib/common.sh" ] || . "$lib"; done
 
-COMMAND=install NO_PACKAGES=0 FORMAT_HOMES="" SNAPSHOT="" KEYTAB_CHANGED=0
+COMMAND=install NO_PACKAGES=0 FORMAT_HOMES="" FORMAT_STATE="" SNAPSHOT="" KEYTAB_CHANGED=0
 while [ $# -gt 0 ]; do
   case "$1" in
     install|backup|renew|refresh) COMMAND=$1 ;;
     restore) COMMAND=restore; [ $# -gt 1 ] && [[ $2 != -* ]] && { SNAPSHOT=$2; shift; } ;;
     --no-packages) NO_PACKAGES=1 ;;
     --format-homes) [ $# -gt 1 ] || die "--format-homes needs a device"; FORMAT_HOMES=$2; shift ;;
+    --format-state) [ $# -gt 1 ] || die "--format-state needs a device"; FORMAT_STATE=$2; shift ;;
     -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1 (see --help)" ;;
   esac
@@ -30,7 +31,9 @@ done
 
 load_env "$DEPLOY/.env"
 exec 9>/run/mlab-bootstrap.lock
-flock -n 9 || die "another bootstrap.sh is running"
+# The timers' jobs wait: after a long power cut they all start at once, and a backup must not be skipped.
+case "$COMMAND" in backup|renew|refresh) wait=3600 ;; *) wait=0 ;; esac
+flock -w "$wait" 9 || die "another bootstrap.sh is running"
 
 start_all() {
   step "Starting"
@@ -47,6 +50,7 @@ start_all() {
   compose ps --format '{{.Service}}: {{.Status}}' | sed 's/^/    /'
 }
 
+case "$COMMAND" in backup|refresh|renew) require_volumes ;; esac
 case "$COMMAND" in
   backup)
     run_backup
@@ -74,8 +78,9 @@ step "Packages"
 install_packages
 step "Firewall"
 apply_firewall
-step "Home folders' filesystem"
-prepare_homes
+step "Storage"
+prepare_storage
+check_pc_files
 if [ "$COMMAND" = restore ]; then
   step "Restoring from the backup"
   run_restore "${SNAPSHOT:-latest}"

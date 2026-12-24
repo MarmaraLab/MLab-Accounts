@@ -10,6 +10,6 @@ install_packages() {
     DEBIAN_FRONTEND=noninteractive apt-get update -qq
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing[@]}" >/dev/null
   fi
-  systemctl enable --now docker >/dev/null 2>&1
+  systemctl enable docker >/dev/null 2>&1   # started once its volumes are mounted (lib/storage.sh)
   docker compose version >/dev/null || die "docker compose doesn't work"
 }

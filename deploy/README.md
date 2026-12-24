@@ -23,6 +23,15 @@ $EDITOR deploy/.env                      # every setting is explained there
 sudo deploy/bootstrap.sh --format-homes /dev/disk/by-id/<the homes disk>
 ```
 
+If the server has one big disk or a RAID array beside its system disk, let it hold all the data, not
+only the home folders (ADR 0021):
+
+```sh
+sudo deploy/make-volumes.sh /dev/md0     # erases it; refuses if it holds any file
+# in deploy/.env: MLAB_HOMES_DEVICE=/dev/mlab/homes and MLAB_STATE_DEVICE=/dev/mlab/state
+sudo deploy/bootstrap.sh --format-homes /dev/mlab/homes --format-state /dev/mlab/state
+```
+
 The first run takes a while: it builds the images (the dashboard needs about 1.5 GB of free
 memory while it builds). At the end it prints what's left by hand: putting the PCs on the domain,
 and the first admin:
@@ -116,6 +125,11 @@ hand out a new build. Files of your own (a wallpaper, your own Veyon settings) g
 `/var/lib/mlab/pcs/files/`; point the `MLAB_PCS_*` settings at them there, which wins over
 what the script sets.
 
+If the containers don't start after a reboot, check `systemctl status docker`: a missing data volume
+keeps them off on purpose. `cat /proc/mdstat`, `sudo lvs` and `findmnt /var/lib/mlab` show which part is gone.
+Bring the disk back, then `sudo systemctl start docker`. To grow a volume:
+`sudo lvextend -r -L +100G /dev/mlab/homes`.
+
 ## Moving to a new machine
 
 On the new machine, with the same `deploy/.env` and the backup disk attached:
@@ -129,6 +143,12 @@ sets the folders' quotas again. The PCs keep their domain membership. If the new
 differs, change `MLAB_SERVER_IP` first, and afterwards run `join-pc.ps1` on each PC again (ADR 0015). If the restore stops partway, fix the cause
 and run the same command again: it carries on.
 
+With `MLAB_STATE_DEVICE`, add `--format-state <its volume>` to the restore.
+
+If only the system disk died and the data volumes are intact, there's nothing to restore: install
+Ubuntu on a new disk, get this checkout and the saved `deploy/.env`, and run `sudo deploy/bootstrap.sh`
+without the `--format` options.
+
 A PC that changed its machine password (every 30 days) after the last backup can't sign anyone in
 until an admin runs `Test-ComputerSecureChannel -Repair -Credential MLAB\<admin>` on it.
 
@@ -140,6 +160,7 @@ until an admin runs `Test-ComputerSecureChannel -Repair -Credential MLAB\<admin>
 | `/var/lib/mlab/config/` | each service's settings, written by the script from `.env`: edit `.env`, not these |
 | `/var/lib/mlab/{samba,registry,pcs,authelia}/` | each service's data |
 | `/srv/mlab/homes/` | the home folders (XFS, project quotas) |
+| `/etc/systemd/system/docker.service.d/mlab-storage.conf` | keeps Docker off while a data volume is missing |
 | `/etc/mlab/firewall.nft` | the firewall, loaded by `mlab-firewall.service` |
 
 ## Files here
@@ -147,6 +168,7 @@ until an admin runs `Test-ComputerSecureChannel -Repair -Credential MLAB\<admin>
 | Path | |
 | --- | --- |
 | `bootstrap.sh`, `lib/` | the script, one file per step |
+| `make-volumes.sh` | divides a big disk or RAID array into the two data volumes (ADR 0021) |
 | `mlab` | the admin command, linked to `/usr/local/sbin/mlab` |
 | `compose.yml` | the containers |
 | `images/` | their Dockerfiles; `images/dc/domain.py` keeps the domain's OUs, groups, accounts and GPOs in shape |

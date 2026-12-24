@@ -28,6 +28,7 @@ the old one `Superseded by NNNN`.
 | 0018 | Windows updates wait for a release                              | Accepted |
 | 0019 | Lab PCs get Windows from a USB stick we prepare                 | Accepted |
 | 0020 | The USB stick can install a lab PC without anyone at it         | Accepted |
+| 0021 | The server's data can live on its own volumes, on a RAID array   | Proposed |
 
 ## Template
 

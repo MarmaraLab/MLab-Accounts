@@ -27,7 +27,11 @@ check_settings() {
       && [ -z "${MLAB_PCS_VEYON_CONFIG:-}${MLAB_PCS_VEYON_PRIVATE_KEY:-}" ]; then
     die "MLAB_SCREENS=true needs MLAB_VEYON=true (or MLAB_PCS_VEYON_CONFIG, or MLAB_PCS_VEYON_PRIVATE_KEY)"
   fi
-  # The PC server's container sees only $STATE/pcs: files it's given must be in there.
+}
+
+# The PC server's container sees only $STATE/pcs: files it's given must be in there. Checked once
+# the volumes are mounted (lib/storage.sh).
+check_pc_files() {
   local name value
   for name in $(compgen -e | grep '^MLAB_PCS_' || true); do
     value=${!name}
@@ -62,5 +66,10 @@ check_host() {
   [ "$disk" -ge 8000 ] || die "${disk} MB free on /: at least 8 GB is needed for the images"
   if [ "$MLAB_HOMES_DEVICE" != none ]; then
     [ -b "$(readlink -f "$MLAB_HOMES_DEVICE")" ] || die "MLAB_HOMES_DEVICE $MLAB_HOMES_DEVICE isn't a block device"
+  fi
+  if [ -n "${MLAB_STATE_DEVICE:-}" ]; then
+    [ -b "$(readlink -f "$MLAB_STATE_DEVICE")" ] || die "MLAB_STATE_DEVICE $MLAB_STATE_DEVICE isn't a block device"
+    [ "$(readlink -f "$MLAB_STATE_DEVICE")" != "$(readlink -f "$MLAB_HOMES_DEVICE")" ] \
+      || die "MLAB_STATE_DEVICE and MLAB_HOMES_DEVICE are the same device"
   fi
 }
