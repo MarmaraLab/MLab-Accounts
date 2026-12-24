@@ -1,5 +1,5 @@
 # Runs once on a PC installed from the MLab USB stick (ADR 0019), at the administrator's first
-# sign-in: Wi-Fi, the PC's name, and a desktop shortcut that joins the domain later. Setup has copied
+# sign-in: the PC's name, the Wi-Fi (from the next start), and a desktop shortcut that joins the domain later. Setup has copied
 # it to C:\MLab with the rest of the kit, so the stick can be gone by now (ADR 0020).
 $ErrorActionPreference = 'Stop'
 trap { Write-Host "error: $_" -ForegroundColor Red; Read-Host 'Press Enter to close' | Out-Null; exit 1 }
@@ -20,15 +20,6 @@ $answers | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
 $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
 Set-ItemProperty $winlogon AutoAdminLogon '0'
 Remove-ItemProperty $winlogon AutoLogonCount, DefaultPassword -ErrorAction SilentlyContinue
-
-$wifi = Join-Path $kit 'wifi.xml'
-if (Test-Path $wifi) {
-    Step 'Wi-Fi'
-    Start-Service WlanSvc -ErrorAction SilentlyContinue
-    & netsh.exe wlan add profile "filename=$wifi" user=all
-    if ($LASTEXITCODE -ne 0) { Note 'Windows did not take the Wi-Fi profile: connect by hand.' }
-    Remove-Item $wifi   # it has the password in it; Windows keeps its own copy, encrypted
-}
 
 Step 'Settings and the shortcut'
 # Plugged in, a lab PC doesn't sleep: an asleep PC can't be reached or updated.
@@ -65,6 +56,17 @@ while (-not $name) {
 }
 if ($name -ne $env:COMPUTERNAME) { Rename-Computer -NewName $name -Force -WarningAction SilentlyContinue }
 Note "$name, after the restart."
+
+# Not before the restart: until then the PC would be on the school's network under its temporary name.
+if (Test-Path (Join-Path $kit 'wifi.xml')) {
+    Step 'Wi-Fi'
+    $run = New-ScheduledTaskAction -Execute 'powershell.exe' `
+        -Argument "-NoProfile -ExecutionPolicy Bypass -File $kit\wifi.ps1 -Name $name"
+    $limits = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    Register-ScheduledTask -TaskName 'MLab Wi-Fi' -Action $run -Trigger (New-ScheduledTaskTrigger -AtStartup) `
+        -User 'S-1-5-18' -RunLevel Highest -Settings $limits -Force | Out-Null
+    Note 'It connects by itself after the restart.'
+}
 
 Stop-Transcript | Out-Null
 Write-Host ''

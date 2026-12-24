@@ -85,6 +85,7 @@ wifi_profile() {
     <authEncryption><authentication>WPA2PSK</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption>
     <sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>$(xml "$MLAB_USB_WIFI_KEY")</keyMaterial></sharedKey>
   </security></MSM>
+  <MacRandomization xmlns="http://www.microsoft.com/networking/WLAN/profile/v3"><enableRandomization>false</enableRandomization></MacRandomization>
 </WLANProfile>
 XML
 }
@@ -185,7 +186,7 @@ build() {
   # Setup copies $OEM$/$1 to C:\ while the stick is still in.
   kit="$files/sources/\$OEM\$/\$1/MLab"
   mkdir -p "$kit"
-  cp "$HERE/usb/first-logon.ps1" "$HERE/usb/join.ps1" "$HERE/join-pc.ps1" "$kit/"
+  cp "$HERE/usb/first-logon.ps1" "$HERE/usb/wifi.ps1" "$HERE/usb/join.ps1" "$HERE/join-pc.ps1" "$kit/"
   cp "$agent" "$kit/mlab-agent.exe"
   printf '{"domain": "%s", "server": "%s"}\n' "$MLAB_USB_DOMAIN" "$MLAB_USB_SERVER" > "$kit/kit.json"
   [ -z "$MLAB_USB_WIFI_SSID" ] || wifi_profile > "$kit/wifi.xml"

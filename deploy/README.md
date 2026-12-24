@@ -62,7 +62,8 @@ Keep a copy of `deploy/.env` away from the server: it holds the backup password.
 
 On each PC:
 
-1. Start it from the stick (F12 on a ThinkPad), with nothing else plugged in. If the disk page comes
+1. Start it from the stick (F12 on a ThinkPad), with nothing else plugged in: no network cable either, or the
+   PC is on the network under a temporary name. The Wi-Fi starts only once it has its own. If the disk page comes
    up, delete every partition of the internal disk, choose the empty space that's left and press
    Next. **Everything on that disk is lost, and Setup deletes without asking again.** Leave the
    stick's own line, `MLAB-USB`, alone.
