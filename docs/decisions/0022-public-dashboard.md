@@ -32,6 +32,8 @@
   sign-in doesn't depend on the internet for that part.
 - **The visitor's address** comes from `CF-Connecting-IP`. nginx listens on the loopback only and replaces any
   `X-Forwarded-For` the visitor sent.
+- **HTTPS only:** Cloudflare also serves plain `http://` unless told otherwise, so nginx sends those visitors to
+  `https://`.
 - **Against guessing:** Authelia blocks an account for 10 minutes after 5 wrong passwords, and nginx limits one
   address to 30 tries a minute.
 
@@ -61,4 +63,5 @@ On a test server, with nginx, a stand-in for Cloudflare and a real browser (2026
 - A lab PC's thumbnail and live screen came through without waiting.
 - Pages loaded with no errors in the browser's console.
 
-Not tested: Cloudflare itself.
+Through Cloudflare, on the real server (2026-12-24): the pages, the refusals, the redirect from `http://` and the
+other site under the domain. Not tested there: live screens.
