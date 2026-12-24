@@ -130,6 +130,24 @@ keeps them off on purpose. `cat /proc/mdstat`, `sudo lvs` and `findmnt /var/lib/
 Bring the disk back, then `sudo systemctl start docker`. To grow a volume:
 `sudo lvextend -r -L +100G /dev/mlab/homes`.
 
+## The dashboard from outside the school
+
+ADR 0022. For a server where a tunnel (such as Cloudflare's) already hands `*.<domain>` to nginx on the loopback:
+
+1. Set `MLAB_PUBLIC_WEB=true` in `deploy/.env` and run `bootstrap.sh`.
+2. Put the site it wrote into nginx, and reload:
+
+   ```sh
+   sudo cp /var/lib/mlab/config/nginx-mlab.conf /etc/nginx/sites-available/mlab
+   sudo ln -s ../sites-available/mlab /etc/nginx/sites-enabled/mlab
+   sudo nginx -t && sudo systemctl reload nginx
+   ```
+
+The dashboard is then at `https://panel.<domain>`. Everyone needs a second factor there. To take it off the
+internet, remove the link and reload nginx.
+
+If a site was listening on port 80 of every address before, nginx needs a restart, not a reload.
+
 ## Moving to a new machine
 
 On the new machine, with the same `deploy/.env` and the backup disk attached:
@@ -174,4 +192,5 @@ until an admin runs `Test-ComputerSecureChannel -Repair -Credential MLAB\<admin>
 | `images/` | their Dockerfiles; `images/dc/domain.py` keeps the domain's OUs, groups, accounts and GPOs in shape |
 | `gpo/` | the GPOs, as code |
 | `pc/join-pc.ps1` | puts a school PC on the domain (ADR 0015) |
+| `nginx/` | the site for the dashboard from outside the school (`MLAB_PUBLIC_WEB`, ADR 0022) |
 | `authelia/` | the password sign-in page's own text (`MLAB_LOGO` adds the school's logo) |

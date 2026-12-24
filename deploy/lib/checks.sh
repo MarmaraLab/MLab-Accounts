@@ -18,6 +18,7 @@ check_settings() {
   fi
   [ -n "${MLAB_BACKUP_REPO:-}" ] || warn "MLAB_BACKUP_REPO is empty: no backups"
   case "${MLAB_SCREENS:-false}" in true|false) ;; *) die "MLAB_SCREENS must be true or false" ;; esac
+  case "${MLAB_PUBLIC_WEB:-false}" in true|false) ;; *) die "MLAB_PUBLIC_WEB must be true or false" ;; esac
   case "${MLAB_VEYON:-false}" in true|false) ;; *) die "MLAB_VEYON must be true or false" ;; esac
   if [ -n "${MLAB_LOGO:-}" ]; then
     [ -f "$MLAB_LOGO" ] || die "MLAB_LOGO: no such file: $MLAB_LOGO"

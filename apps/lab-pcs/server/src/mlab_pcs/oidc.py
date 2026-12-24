@@ -144,6 +144,16 @@ class Oidc:
 
     # --- Talking to Authelia --------------------------------------------------------------
 
+    def _inside(self, url: str) -> tuple[str, dict[str, str]]:
+        """Authelia's public address goes through the internet and back. This server asks the same
+        Authelia at its own address, naming the public one as the proxy in front of it does."""
+        issuer, via = self.settings.oidc_issuer.rstrip("/"), self.settings.oidc_via.rstrip("/")
+        if not via:
+            return url, {}
+        if not url.startswith(issuer + "/"):
+            raise OidcError(f"{url} isn't at {issuer}")
+        return via + url[len(issuer):], {"X-Forwarded-Proto": "https", "X-Forwarded-Host": issuer.removeprefix("https://")}
+
     def _client(self) -> httpx.AsyncClient:
         verify: Any = self.settings.oidc_ca_file or True
         return httpx.AsyncClient(transport=self.transport, verify=verify, timeout=10.0)
@@ -167,19 +177,22 @@ class Oidc:
         return self._keys
 
     async def _get(self, url: str, bearer: str | None = None) -> dict[str, Any]:
-        headers = {"Authorization": f"Bearer {bearer}"} if bearer else {}
+        to, headers = self._inside(url)
+        if bearer:
+            headers["Authorization"] = f"Bearer {bearer}"
         try:
             async with self._client() as client:
-                answer = await client.get(url, headers=headers)
+                answer = await client.get(to, headers=headers)
         except httpx.HTTPError as e:
             raise OidcError(f"GET {url}: {type(e).__name__}: {e}") from None
         return self._json(answer, url)
 
     async def _post(self, url: str, form: dict[str, str]) -> dict[str, Any]:
         auth = (self.settings.oidc_client_id, self.settings.oidc_client_secret)
+        to, headers = self._inside(url)
         try:
             async with self._client() as client:
-                answer = await client.post(url, data=form, auth=auth)
+                answer = await client.post(to, data=form, auth=auth, headers=headers)
         except httpx.HTTPError as e:
             raise OidcError(f"POST {url}: {type(e).__name__}: {e}") from None
         return self._json(answer, url)

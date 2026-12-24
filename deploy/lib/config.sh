@@ -4,7 +4,8 @@
 # defaults here.
 
 # Where the PC server and Authelia are reached: the AD names, with the internal CA.
-# (Public names with Let's Encrypt, ADR 0012, aren't built yet.)
+# (Public names on the LAN with Let's Encrypt, ADR 0012, aren't built yet; the ones for outside the
+# school are in lib/public.sh.)
 dashboard_url() { echo "https://pcs.$(realm):8443"; }
 auth_url() { echo "https://auth.$(realm):9091"; }
 
@@ -106,6 +107,10 @@ EOF
     [MLAB_PCS_OIDC_CLIENT_SECRET]="$(cat "$SECRETS/dashboard-oidc.secret")"
     [MLAB_PCS_OIDC_CA_FILE]="$CONFIG/pcs/ca.crt"
   )
+  if public_on; then
+    pcs[MLAB_PCS_PUBLIC_URL]=$(public_dashboard_url)
+    pcs[MLAB_PCS_PUBLIC_OIDC_ISSUER]=$(public_auth_url)
+  fi
   [ "${MLAB_SCREENS:-false}" = true ] && pcs[MLAB_PCS_VEYON_WEBAPI]=http://127.0.0.1:11080
   # What step 5b put in place (lib/pcfiles.sh).
   local teacher agent
@@ -145,6 +150,7 @@ $(envline DASHBOARD_OIDC_SECRET_DIGEST "$(cat "$SECRETS/dashboard-oidc.digest")"
 EOF
   authelia_config "$r" "$base" | write_if_changed "$CONFIG/authelia/configuration.yml" 444 root:root \
     && restart+=(authelia)
+  write_public_site >&2
   [ ${#restart[@]} -eq 0 ] || printf '%s\n' "${restart[@]}" | sort -u
 }
 
@@ -186,7 +192,7 @@ session:
   remember_me: -1
   cookies:
     - domain: '$r'
-      authelia_url: '$(auth_url)'
+      authelia_url: '$(auth_url)'$(public_on && public_cookies)
 
 totp:
   issuer: 'MLab'
@@ -218,7 +224,7 @@ identity_providers:
           - policy: 'two_factor'
             subject: ['group:MLab PC Admins']
           - policy: 'two_factor'
-            subject: ['group:MLab Account Admins']
+            subject: ['group:MLab Account Admins']$(public_on && public_policy)
     clients:
       - client_id: 'mlab-dashboard'
         client_name: 'MLab'
@@ -226,6 +232,52 @@ identity_providers:
         redirect_uris: ['$(dashboard_url)/api/manage/oidc/callback']
         scopes: ['openid', 'profile', 'groups']
         authorization_policy: 'dashboard'
+        consent_mode: 'implicit'
+        require_pkce: true
+        pkce_challenge_method: 'S256'
+        token_endpoint_auth_method: 'client_secret_basic'
+        response_types: ['code']
+        grant_types: ['authorization_code']$(public_on && public_client)
+EOF
+}
+
+# What Authelia needs for sign-in from outside the school (ADR 0022). Each printed after a newline, so
+# that without MLAB_PUBLIC_WEB the file above stays as it was.
+public_cookies() {
+  cat <<EOF
+
+    # From outside. The cookie stays on Authelia's own name: a wider one would go to every other site
+    # under the domain. The second entry only lets the sign-out page return to the dashboard.
+    - domain: 'auth.${MLAB_DOMAIN,,}'
+      authelia_url: '$(public_auth_url)'
+    - domain: 'panel.${MLAB_DOMAIN,,}'
+      authelia_url: '$(public_dashboard_url)'
+EOF
+}
+
+public_policy() {
+  cat <<EOF
+
+      dashboard_public:
+        default_policy: 'deny'
+        rules:
+          - policy: 'two_factor'
+            subject:
+              - ['group:MLab PC Admins']
+              - ['group:MLab Teachers']
+              - ['group:MLab Account Admins']
+EOF
+}
+
+public_client() {
+  cat <<EOF
+
+      - client_id: 'mlab-dashboard-public'
+        client_name: 'MLab'
+        client_secret: '{{ env "DASHBOARD_OIDC_SECRET_DIGEST" }}'
+        redirect_uris: ['$(public_dashboard_url)/api/manage/oidc/callback']
+        scopes: ['openid', 'profile', 'groups']
+        authorization_policy: 'dashboard_public'
         consent_mode: 'implicit'
         require_pkce: true
         pkce_challenge_method: 'S256'

@@ -188,6 +188,25 @@ class SecurityHeaders:
         await self.app(scope, receive, send_with_headers)
 
 
+class PublicSide:
+    """Requests to the public address (ADR 0022): no agents' API, and no Windows sign-in."""
+
+    def __init__(self, app: ASGIApp, settings: Settings):
+        self.app = app
+        self.settings = settings
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            headers = MutableHeaders(scope=scope)
+            if self.settings.is_public(headers.get("host")):
+                if scope["path"].startswith("/api/agent") or scope["path"] == "/healthz":
+                    await Response(status_code=404)(scope, receive, send)
+                    return
+                if "authorization" in headers:
+                    del headers["authorization"]
+        await self.app(scope, receive, send)
+
+
 def ensure_room_keys(db: Database) -> None:
     """Rooms from before room keys (schema 8) get theirs; new rooms get one when they're added."""
     for name in db.rooms_without_veyon_key():
@@ -198,7 +217,7 @@ def ensure_room_keys(db: Database) -> None:
 def create_app(settings: Settings, db: Database, authenticator: Authenticator,
                now: Callable[[], datetime] = utc_now, directory: Directory | None = None,
                registry_transport: Any = None, oidc: Oidc | None = None,
-               screens: Screens | None = None) -> Starlette:
+               screens: Screens | None = None, public_oidc: Oidc | None = None) -> Starlette:
     async def authenticate(request: Request) -> tuple[str, str, dict[str, str]] | Response:
         """(PC name, principal, mutual-auth headers) for a computer of our realm, or the refusal."""
         auth = await run_in_threadpool(authenticator.authenticate, request.headers.get("authorization"))
@@ -294,12 +313,14 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
 
     if oidc is None and settings.password_on:
         oidc = Oidc(settings)
+    if public_oidc is None and settings.public_url:
+        public_oidc = Oidc(settings.public_side())
     if screens is None and settings.screens_on:
         screens = Screens(settings)
     if settings.veyon_config:
         ensure_room_keys(db)
     dashboard_routes, jobs = manage.routes(settings, db, authenticator, directory, now, registry_transport, oidc,
-                                           screens)
+                                           screens, public_oidc)
     routes = [Route("/api/agent/checkin", checkin, methods=["POST"]),
               Route("/api/agent/wallpaper", wallpaper, methods=["GET"]),
               Route("/api/agent/apps/{sha256}", installer, methods=["GET"]),
@@ -308,6 +329,7 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
     if settings.dashboard_dir:
         routes.append(Mount("/", StaticFiles(directory=settings.dashboard_dir, html=True), name="dashboard"))
     app = Starlette(routes=routes, lifespan=lifespan)
+    app.add_middleware(PublicSide, settings=settings)
     app.add_middleware(SecurityHeaders)
     app.state.jobs = jobs
     return app

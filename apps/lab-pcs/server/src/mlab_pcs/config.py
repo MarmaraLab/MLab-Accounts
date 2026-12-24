@@ -10,7 +10,7 @@ import json
 import os
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -189,6 +189,10 @@ class Settings:
     oidc_client_secret: str = ""
     oidc_ca_file: str = ""
     oidc_mfa: str = "admins"
+    # The same dashboard from outside the school (ADR 0022): its public address, and Authelia's.
+    public_url: str = ""
+    public_issuer: str = ""
+    oidc_via: str = ""   # set by public_side(): where this server reaches that Authelia itself
     # Screens in the dashboard, through Veyon's WebAPI (ADR 0013): its address, and the key it signs in with to
     # PCs without a room key of their own (teacher PCs, PCs in no room).
     veyon_webapi: str = ""
@@ -265,6 +269,8 @@ class Settings:
             oidc_client_secret=e("MLAB_PCS_OIDC_CLIENT_SECRET", ""),
             oidc_ca_file=e("MLAB_PCS_OIDC_CA_FILE", "").strip(),
             oidc_mfa=e("MLAB_PCS_OIDC_MFA", "admins").strip().lower() or "admins",
+            public_url=e("MLAB_PCS_PUBLIC_URL", "").strip().rstrip("/").lower(),
+            public_issuer=e("MLAB_PCS_PUBLIC_OIDC_ISSUER", "").strip().rstrip("/"),
             veyon_webapi=e("MLAB_PCS_VEYON_WEBAPI", "").strip().rstrip("/"),
             veyon_key_name=e("MLAB_PCS_VEYON_KEY_NAME", "teacher").strip() or "teacher",
             veyon_private_key=e("MLAB_PCS_VEYON_PRIVATE_KEY", "").strip(),
@@ -291,6 +297,16 @@ class Settings:
     def password_on(self) -> bool:
         """Whether devices without a Windows sign-in can sign in with a password (ADR 0012)."""
         return bool(self.oidc_issuer)
+
+    def public_side(self) -> Settings:
+        """These settings as they apply to someone at the public address (ADR 0022): Authelia's
+        public address, a client of its own there, and a second factor for everyone."""
+        return replace(self, dashboard_url=self.public_url, oidc_issuer=self.public_issuer, oidc_via=self.oidc_issuer,
+                       oidc_client_id=f"{self.oidc_client_id}-public", oidc_mfa="everyone")
+
+    def is_public(self, host: str | None) -> bool:
+        """Whether a request's Host header names the public address."""
+        return bool(self.public_url) and (host or "").lower().removesuffix(":443") == self.public_url.removeprefix("https://")
 
     def needs_second_factor(self, admin: bool) -> bool:
         """Whether a password sign-in must have used a second factor: `admin` is a PC admin or an
@@ -445,6 +461,15 @@ class Settings:
                 errors.append("MLAB_PCS_OIDC_MFA must be admins, everyone or off")
             if not self.dashboard_on:
                 errors.append("MLAB_PCS_OIDC_ISSUER needs the dashboard's groups (MLAB_PCS_ADMINS, ...)")
+        if self.public_url or self.public_issuer:
+            for name, value in (("MLAB_PCS_PUBLIC_URL", self.public_url), ("MLAB_PCS_PUBLIC_OIDC_ISSUER", self.public_issuer)):
+                if not re.fullmatch(r"https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", value):
+                    errors.append(f"{name} must be a public https:// address without a port, such as https://panel.example.org "
+                                  "(set both or neither)")
+            if not self.oidc_issuer:
+                errors.append("MLAB_PCS_PUBLIC_URL needs password sign-in (MLAB_PCS_OIDC_ISSUER)")
+            if self.public_url == self.dashboard_url.lower():
+                errors.append("MLAB_PCS_PUBLIC_URL must differ from MLAB_PCS_DASHBOARD_URL")
         if self.veyon_webapi:
             # A private key travels in every sign-in to a PC, so plain HTTP only on this machine.
             m = re.fullmatch(r"(https?)://(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?", self.veyon_webapi)

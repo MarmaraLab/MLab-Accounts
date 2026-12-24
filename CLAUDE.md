@@ -32,16 +32,9 @@ ADRs 0001–0021 are accepted.
      standard contract, notified to the Authority within 5 business days, and Cloudflare may not
      offer one. The likely replacement is a self-run TLS-passthrough relay hosted in Turkey. That
      needs a new ADR.
-   - **Next, after the local setup (2026-12-24):** Cloudflare Tunnel, most likely, for the dashboard from
-     outside. Port 7844 works from the school (TCP, tested 2026-12-24). The student data question (above) is
-     open and gets settled before real students can be reached through it. Nothing local depends on the tunnel. To build:
-     - `cloudflared` as an optional Compose service, off by default, its token in `.env`. It dials out: no
-       firewall change. Only the dashboard and Authelia go through it.
-     - The public names `panel.<domain>` and `auth.<domain>` next to the AD ones (ADR 0012): Authelia's
-       cookie domain and address, the OIDC client's redirect, `MLAB_PCS_DASHBOARD_URL`.
-     - The visitor's real address from Cloudflare's header, trusted only from `cloudflared`: without it
-       Authelia's ban after wrong passwords would hit everyone at once.
-     - Decide: a second factor for teachers too when they come from outside.
+   - Outside access to the dashboard is built (ADR 0022, item 22). Port 7844 works from the school (TCP, tested
+     2026-12-24). The student data question (above) must be settled before real students can be reached through it.
+     Nothing local depends on the tunnel.
 4. **School registry**: ADR 0004 (accepted), in `registry/`.
 5. **Offline classroom unlock**: ADR 0005: a shared local account whose password the
    lab PC agent rotates to a TOTP code with a long step. It depends on the agent.
@@ -114,6 +107,10 @@ ADRs 0001–0021 are accepted.
 21. **Data volumes**: ADR 0021. `deploy/make-volumes.sh` divides a disk or RAID array into two LVM
    volumes: home folders (XFS) and, with `MLAB_STATE_DEVICE`, all of `/var/lib/mlab` (ext4). Docker,
    backups and the timers don't run while a volume is missing.
+22. **Dashboard from outside**: ADR 0022 (proposed). `MLAB_PUBLIC_WEB` (off by default): `panel.<domain>` and
+   `auth.<domain>` through a tunnel and nginx that already run on the server and aren't ours; `bootstrap.sh` only
+   writes nginx's site file (`deploy/nginx/mlab.conf`). Password and second factor for everyone, staff only, no agents' API.
+   Tested in a VM (2026-12-24), not through Cloudflare.
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 

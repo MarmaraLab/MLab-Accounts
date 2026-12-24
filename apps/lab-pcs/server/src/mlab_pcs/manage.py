@@ -121,9 +121,16 @@ class Jobs:
 
 def routes(settings: Settings, db: Database, authenticator: Authenticator, directory: Directory | None,
            now: Callable[[], datetime], registry_transport: Any = None,
-           oidc: Oidc | None = None, screens: Screens | None = None) -> tuple[list[Route], Jobs]:
+           oidc: Oidc | None = None, screens: Screens | None = None,
+           public_oidc: Oidc | None = None) -> tuple[list[Route], Jobs]:
     jobs = Jobs(now)
     room_actions = actions.RoomActions(screens) if screens is not None else None
+
+    def password_side(request: Request) -> tuple[Settings, Oidc | None]:
+        """Password sign-in for the address the browser is at: inside the school, or public (ADR 0022)."""
+        if settings.is_public(request.headers.get("host")):
+            return settings.public_side(), public_oidc
+        return settings, oidc
 
     # --- Sessions --------------------------------------------------------------------------
 
@@ -174,6 +181,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             return JSONResponse(await run_in_threadpool(me, session), headers={"Cache-Control": "no-store"})
         if directory is None:
             return error("panel kurulmamış (MLAB_PCS_ADMINS, MLAB_PCS_TEACHERS veya MLAB_PCS_ACCOUNT_ADMINS)", 503)
+        if settings.is_public(request.headers.get("host")):
+            return error("şifrenizle giriş yapın", 401, password=public_oidc is not None)
         auth = await run_in_threadpool(authenticator.authenticate, request.headers.get("authorization"))
         if auth.principal is None:
             return error("okul bilgisayarında okul hesabınızla Windows'a giriş yapın", 401,
@@ -223,18 +232,19 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         response.delete_cookie(FLOW_COOKIE, path="/api/manage/oidc", secure=True, httponly=True, samesite="lax")
         return response
 
-    def authelia_signout(rd: str) -> str:
+    def authelia_signout(side: Settings, path: str) -> str:
         # Authelia has no OIDC logout: its own page ends its session, then goes to rd.
-        return f"{settings.oidc_issuer}/logout?" + urlencode({"rd": rd})
+        return f"{side.oidc_issuer}/logout?" + urlencode({"rd": side.dashboard_url + path})
 
-    def refuse(problem: str) -> Response:
+    def refuse(side: Settings, problem: str) -> Response:
         """Authelia signed the user in, but they may not come in. Ending Authelia's session too
         lets the next try name another account, instead of coming straight back here."""
         response = back("/", problem)
-        response.headers["location"] = authelia_signout(f"{settings.dashboard_url}/?giris={problem}")
+        response.headers["location"] = authelia_signout(side, f"/?giris={problem}")
         return response
 
     async def oidc_start(request: Request) -> Response:
+        _, oidc = password_side(request)
         if oidc is None:
             return error("şifreyle giriş kurulmamış", 404)
         try:
@@ -249,12 +259,15 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         return response
 
     async def oidc_callback(request: Request) -> Response:
+        side, oidc = password_side(request)
         if oidc is None or directory is None:
             return error("şifreyle giriş kurulmamış", 404)
         q = request.query_params
         if q.get("error"):
             # access_denied: the user turned back at Authelia, or its policy refused them.
             log.info("Password sign-in ended at Authelia: %s", q.get("error"))
+            if q.get("error") == "access_denied" and side is not settings:
+                return refuse(side, "denied")  # the public client is for staff only, and Authelia still has them signed in
             return back("/", "cancelled" if q.get("error") == "access_denied" else "failed")
         try:
             who, next_path = await oidc.finish(q.get("state", ""), request.cookies.get(FLOW_COOKIE), q.get("code", ""))
@@ -271,10 +284,10 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             return back("/", "unavailable")
         if person is None or not person.allowed:
             log.info("Password sign-in refused for %s: not a teacher or admin", who.username)
-            return refuse("denied")
-        if settings.needs_second_factor(person.role == ADMIN or person.accounts) and not who.second_factor:
-            log.warning("Password sign-in refused for %s: an admin without a second factor", person.account)
-            return refuse("mfa")
+            return refuse(side, "denied")
+        if side.needs_second_factor(person.role == ADMIN or person.accounts) and not who.second_factor:
+            log.warning("Password sign-in refused for %s: no second factor", person.account)
+            return refuse(side, "mfa")
         token, _ = await open_session(request, person,
                                       "password and second factor" if who.second_factor else "password", password=True)
         response = back(safe_next(next_path))
@@ -283,12 +296,13 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
 
     async def logout(request: Request) -> Response:
         result: dict[str, Any] = {"ok": True}
+        side, oidc = password_side(request)
         if token := request.cookies.get(COOKIE):
             session = await run_in_threadpool(session_of, request)
             await run_in_threadpool(db.end_web_session, _hash(token))
             if session and session.password and oidc is not None:
                 # Without this, the next person on a borrowed laptop would get straight back in.
-                result["signout"] = authelia_signout(settings.dashboard_url + "/")
+                result["signout"] = authelia_signout(side, "/")
         response = JSONResponse(result)
         response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="strict")
         return response
@@ -297,7 +311,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         """For the teacher program (ADR 0014), without a session: the other sites the dashboard
         sends the browser to, which the program may open in its own window (Authelia's sign-in and
         sign-out pages). Everything else opens in the default browser."""
-        origins = [_origin(settings.oidc_issuer)] if settings.password_on else []
+        side, oidc = password_side(request)
+        origins = [_origin(side.oidc_issuer)] if oidc is not None else []
         return JSONResponse({"origins": [o for o in origins if o]})
 
     async def whoami(request: Request, session: WebSession) -> Response:
