@@ -162,7 +162,8 @@ Create a planned directory only when there's something to put in it.
 - **Students are (probably) minors.** Treat everything as personal data under KVKK/GDPR-style
   rules. Store only the fields a feature needs. No national ID numbers (TC Kimlik No), no
   birthdates unless a feature truly requires them. Data stays on infrastructure we control.
-- **Passwords** live only in Samba AD (ADR 0002). Our code never stores or logs them. A
+- **Passwords** live only in Samba AD (ADR 0002). The only rules are 8 characters and not the current one again;
+  they never expire (`deploy/images/dc/domain.py`). Our code never stores or logs them. A
   plaintext password exists only at the moment an initial one is generated for a slip. Never
   derive passwords from a student's number, name or birthdate.
 

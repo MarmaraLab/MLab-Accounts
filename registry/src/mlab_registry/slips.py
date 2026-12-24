@@ -69,8 +69,8 @@ def render(slips: list[Slip], school: str = "", web_url: str = "", file: bool = 
                 f"<table><tr><th>Kullanıcı adı</th><td>{escape(s.username)}</td></tr>"
                 f"<tr><th>Geçici şifre</th><td>{escape(s.password)}</td></tr></table>"
                 '<p class="note">Okul bilgisayarında bu kullanıcı adı ve geçici şifreyle giriş yapın. '
-                "İlk girişte kendi şifrenizi belirlemeniz istenecek: en az 7 karakter; büyük harf, "
-                "küçük harf, rakam ve işaretten en az üçü. Şifrenizi kimseyle paylaşmayın.</p>"
+                "İlk girişte kendi şifrenizi belirlemeniz istenecek: en az 8 karakter. "
+                "Şifrenizi kimseyle paylaşmayın.</p>"
                 f"{web}</div>")
         parts.append("</div></section>")
     parts.append("</body></html>")

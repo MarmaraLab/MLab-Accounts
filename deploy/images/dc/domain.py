@@ -1,8 +1,8 @@
 #!/usr/bin/python3
 """mlab-domain: makes sure the domain holds what MLab needs (ADR 0011). Runs in the DC container.
 
-    mlab-domain ensure    OUs, groups, service accounts, SPNs, DNS records, the H: share's root
-                          ACL and the GPOs in /opt/mlab/gpo
+    mlab-domain ensure    OUs, password rules, groups, service accounts, SPNs, DNS records, the H:
+                          share's root ACL and the GPOs in /opt/mlab/gpo
     mlab-domain keytab    the PC server's keytab, written to stdout
 
 Every step checks what's there and does only what's missing, so it runs at every bootstrap.
@@ -121,6 +121,27 @@ def ensure_ous(db: SamDB) -> None:
         if not exists(db, f"{ou},{BASE}"):
             db.add({"dn": f"{ou},{BASE}", "objectClass": "organizationalUnit"})
             log(f"made {ou}")
+
+
+# At least 8 characters, and nothing else: no character classes, no expiry (an expired password can't
+# sign in through Authelia), no waiting before another change. A history of one: the password on a slip
+# can't be "changed" to itself.
+PASSWORD_RULES = {
+    "Password complexity": ("--complexity", "off"),
+    "Minimum password length": ("--min-pwd-length", "8"),
+    "Password history length": ("--history-length", "1"),
+    "Minimum password age (days)": ("--min-pwd-age", "0"),
+    "Maximum password age (days)": ("--max-pwd-age", "0"),
+}
+
+
+def ensure_password_rules() -> None:
+    now = dict(line.split(": ", 1) for line in run("samba-tool", "domain", "passwordsettings", "show").splitlines()
+               if ": " in line)
+    wrong = [f"{option}={value}" for name, (option, value) in PASSWORD_RULES.items() if now.get(name, "").strip() != value]
+    if wrong:
+        run("samba-tool", "domain", "passwordsettings", "set", *wrong)
+        log(f"password rules: {' '.join(wrong)}")
 
 
 def ensure_groups(db: SamDB) -> None:
@@ -347,6 +368,7 @@ def ensure_gpos(db: SamDB) -> None:
 def ensure() -> None:
     db = samdb()
     ensure_ous(db)
+    ensure_password_rules()
     ensure_groups(db)
     ensure_service_account(db, "mlab-registry-svc", "registry-svc.pw", "MLab registry (ADR 0004)")
     ensure_registry_rights(db)
