@@ -1,6 +1,6 @@
 # 0021: The server's data can live on its own volumes, on a RAID array
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-24
 
 ## Context
