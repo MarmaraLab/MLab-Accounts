@@ -78,7 +78,6 @@ EOF
 
 apply_firewall() {
   local client new old
-  reserve_ports
   for client in $(ssh_clients | sort -u); do
     in_networks "$client" "$MLAB_ADMIN_SSH_FROM" \
       || die "an SSH session comes from $client, which MLAB_ADMIN_SSH_FROM doesn't allow: the firewall would lock it out"
