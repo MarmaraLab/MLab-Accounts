@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useSyncExternalStore, type ComponentType, type ReactNode } from "react"
+import Image from "next/image"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { useTheme } from "next-themes"
@@ -25,6 +26,7 @@ import {
   UsersIcon,
 } from "lucide-react"
 
+import logo from "@/app/icon.svg"
 import { ACCOUNTS, TEACHER_APP_DOWNLOAD, type Me, type Review } from "@/lib/api"
 import { useTeacherApp } from "@/lib/teacher-app"
 import { useMe, useSignOut } from "@/components/session"
@@ -127,9 +129,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <SidebarMenu>
             <SidebarMenuItem>
               <SidebarMenuButton size="lg" render={<Link href={home} />}>
-                <div className="bg-primary text-primary-foreground flex aspect-square size-8 items-center justify-center rounded-lg">
-                  <MonitorIcon className="size-4" />
-                </div>
+                <Image src={logo} alt="" className="size-8 rounded-lg" />
                 <div className="grid flex-1 text-left text-sm leading-tight">
                   <span className="truncate font-medium">MLab</span>
                   <span className="text-muted-foreground truncate text-xs">

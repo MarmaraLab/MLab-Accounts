@@ -199,4 +199,4 @@ until an admin runs `Test-ComputerSecureChannel -Repair -Credential MLAB\<admin>
 | `gpo/` | the GPOs, as code |
 | `pc/join-pc.ps1` | puts a school PC on the domain (ADR 0015) |
 | `nginx/` | the site for the dashboard from outside the school (`MLAB_PUBLIC_WEB`, ADR 0022) |
-| `authelia/` | the password sign-in page's own text (`MLAB_LOGO` adds the school's logo) |
+| `authelia/` | the password sign-in page's own text and logo (`MLAB_LOGO` puts the school's logo there instead) |

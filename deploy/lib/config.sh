@@ -133,7 +133,7 @@ EOF
   done
   install -m 444 "$SECRETS/ca.crt" "$CONFIG/authelia/certs/ca.crt"
   # The sign-in page's own text (deploy/authelia/locales: only the keys listed replace Authelia's)
-  # and, if MLAB_LOGO is set, the school's logo in place of Authelia's.
+  # and logo: MLab's, or the school's if MLAB_LOGO is set.
   rm -rf "$CONFIG/authelia/assets"
   cp -r "$DEPLOY/authelia" "$CONFIG/authelia/assets"
   [ -n "${MLAB_LOGO:-}" ] && cp "$MLAB_LOGO" "$CONFIG/authelia/assets/logo.png"

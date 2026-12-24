@@ -21,6 +21,7 @@ sealed class ServerPrompt : Form
     {
         _http = http;
         Text = "MLab";
+        Icon = Program.Icon;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;

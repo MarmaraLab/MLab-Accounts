@@ -19,6 +19,9 @@ static class Program
     public static string DataDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MLab", "Teacher");
 
+    /// <summary>The exe's own icon, for its windows.</summary>
+    public static Icon? Icon { get; } = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
+
     [STAThread]
     static int Main(string[] args)
     {

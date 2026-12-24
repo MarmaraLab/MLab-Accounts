@@ -26,6 +26,7 @@ sealed class MainForm : Form
         _policy = new NavigationPolicy(_server);
         _bridge = new Bridge(_server, new VeyonCli(settings.VeyonCli), Program.Version, log.Write);
         Text = "MLab";
+        Icon = Program.Icon;
         Size = new Size(1280, 860);
         MinimumSize = new Size(900, 600);
         StartPosition = FormStartPosition.CenterScreen;
