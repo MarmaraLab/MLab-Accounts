@@ -31,6 +31,7 @@ import logo from "@/app/icon.svg"
 import { ACCOUNTS, TEACHER_APP_DOWNLOAD, type Me, type Review } from "@/lib/api"
 import { useTeacherApp } from "@/lib/teacher-app"
 import { OwnPasswordDialog } from "@/components/own-password"
+import { ServerAlerts } from "@/components/server-alerts"
 import { useMe, useSignOut } from "@/components/session"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import {
@@ -178,7 +179,10 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Separator orientation="vertical" className="mr-2 data-[orientation=vertical]:h-4" />
           <h1 className="text-sm font-medium">{current?.label}</h1>
         </header>
-        <div className="flex min-w-0 flex-1 flex-col gap-4 p-4 md:p-6">{current ? children : null}</div>
+        <div className="flex min-w-0 flex-1 flex-col gap-4 p-4 md:p-6">
+          <ServerAlerts />
+          {current ? children : null}
+        </div>
       </SidebarInset>
     </SidebarProvider>
   )

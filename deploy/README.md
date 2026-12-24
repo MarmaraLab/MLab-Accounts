@@ -136,6 +136,24 @@ keeps them off on purpose. `cat /proc/mdstat`, `sudo lvs` and `findmnt /var/lib/
 Bring the disk back, then `sudo systemctl start docker`. To grow a volume:
 `sudo lvextend -r -L +100G /dev/mlab/homes`.
 
+### When a disk in the array fails
+
+The array keeps working on the disks that are left, and lab PC admins see a red warning on every page of the dashboard
+(only there: nothing is mailed). It lists the working disks with their serial numbers, which are also on the disks'
+labels: **the broken one is the one that's not in that list.** Never pull a listed one: with RAID 5, everything is lost
+when a second disk goes.
+
+1. Make a backup: `sudo deploy/bootstrap.sh backup`.
+2. Shut the server down (unless its disk bays allow swapping while it runs), swap the broken disk for one at
+   least as big, start it.
+3. `lsblk -o NAME,SIZE,SERIAL` shows the new disk's name. Names can change with a restart: go by the serial numbers. If the
+   array is on partitions (`/proc/mdstat` says `sdb1`, not `sdb`), copy the layout from a **working** disk, named first:
+
+   ```sh
+   sudo sgdisk /dev/<working> -R /dev/<new> && sudo sgdisk -G /dev/<new>
+   ```
+4. `sudo mdadm /dev/md0 --add /dev/<new>1` (no `1` if the array uses whole disks). The dashboard shows how far it is; 1 TB takes a few hours.
+
 ## The dashboard from outside the school
 
 ADR 0022. For a server where a tunnel (such as Cloudflare's) already hands `*.<domain>` to nginx on the loopback:

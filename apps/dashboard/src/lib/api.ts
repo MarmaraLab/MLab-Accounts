@@ -354,6 +354,26 @@ export interface Review {
   existing: { username: string; name: string; status: AccountStatus } | null
 }
 
+/** A disk in the server. A dead one may have only a name. */
+export interface RaidDisk {
+  name: string
+  model: string
+  serial: string
+}
+
+/** One of the server's disk arrays. */
+export interface RaidArray {
+  name: string
+  state: "ok" | "rebuilding" | "degraded" | "failed"
+  disks: number
+  missing: number
+  /** How many more disks it can lose. */
+  spare: number
+  progress: number | null
+  working: RaidDisk[]
+  broken: RaidDisk[]
+}
+
 export interface StaffMember {
   username: string
   given: string

@@ -34,7 +34,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from mlab_pcs import actions, agentconfig, catalog, codes, winget, winupdates
+from mlab_pcs import actions, agentconfig, catalog, codes, raid, winget, winupdates
 from mlab_pcs.accounts import Proxy
 from mlab_pcs.auth import Authenticator
 from mlab_pcs.config import ACTIVITY_KINDS, ROLE_NAMES, UPDATE_MODES, Settings, activity_kinds, activity_text, valid_room
@@ -387,6 +387,9 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             return error("şifre şu an değiştirilemiyor; biraz sonra tekrar deneyin", 503, code="unavailable")
         db.log_change(now(), person.account if person else account, "own password changed", "")
         return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+
+    async def server_state(request: Request, session: WebSession) -> Response:
+        return JSONResponse({"raid": await run_in_threadpool(raid.arrays, raid.SYS_BLOCK)})
 
     async def whoami(request: Request, session: WebSession) -> Response:
         return JSONResponse(await run_in_threadpool(me, session))
@@ -957,6 +960,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/oidc/callback", oidc_callback, methods=["GET"]),
         Route(f"{p}/me", guard(whoami, lab=False), methods=["GET"]),
         Route(f"{p}/app", app_info, methods=["GET"]),
+        Route(f"{p}/server", guard(server_state, admin=True), methods=["GET"]),
         Route(f"{p}/password", guard(own_password, write=True, lab=False), methods=["POST"]),
         # The only two the proxy in front of Authelia passes on (deploy/web/nginx.conf).
         Route("/api/signin/info", signin_info, methods=["GET"]),

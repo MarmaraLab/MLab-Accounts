@@ -105,7 +105,8 @@ ADRs 0001–0022 and 0024 are accepted, 0023 is proposed.
    exactly that model is erased after a 60-second countdown instead of Setup's disk page.
 21. **Data volumes**: ADR 0021. `deploy/make-volumes.sh` divides a disk or RAID array into two LVM
    volumes: home folders (XFS) and, with `MLAB_STATE_DEVICE`, all of `/var/lib/mlab` (ext4). Docker,
-   backups and the timers don't run while a volume is missing.
+   backups and the timers don't run while a volume is missing. When a RAID disk fails, admins see a warning on every dashboard page
+   (`mlab_pcs/raid.py` reads `/sys/block`); steps in `deploy/README.md`.
 22. **Dashboard from outside**: ADR 0022. `MLAB_PUBLIC_WEB` (off by default): `panel.<domain>` and
    `auth.<domain>` through a tunnel and nginx that already run on the server and aren't ours; `bootstrap.sh` only
    writes nginx's site file (`deploy/nginx/mlab.conf`). Password and second factor for everyone, staff only, no agents' API.
