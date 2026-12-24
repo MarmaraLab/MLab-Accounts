@@ -201,9 +201,8 @@ To set it up:
 
 ### Password sign-in (ADR 0012)
 
-For teachers' and admins' own laptops and phones. The server never sees the password: Authelia
-checks it against AD and asks admins for a second factor, and the server takes roles from AD as
-before.
+For teachers' and admins' own laptops and phones. Authelia checks the password against AD and asks admins
+for a second factor, and the server takes roles from AD as before.
 
 1. Register the server as an OIDC client in Authelia: client ID `mlab-dashboard`, redirect URI
    `<dashboard address>/api/manage/oidc/callback`, scopes `openid profile groups`, PKCE `S256`,
@@ -215,8 +214,10 @@ before.
 3. `MLAB_PCS_OIDC_MFA` says who must have used a second factor: `admins` (default), `everyone` or
    `off`.
 
-Accounts that must still change their slip password can't sign in this way yet: they change it
-on a school PC first.
+Authelia can't sign in an account that must still change its slip password. `deploy/` puts our own sign-in page in
+front of it (ADR 0024), which changes the password first, through this server (`/api/signin/password`; its
+`krb5.conf` needs `kpasswd_server` next to `kdc`). Signed-in users
+change theirs from the user menu.
 
 ### Screens (ADR 0013)
 

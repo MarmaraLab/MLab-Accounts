@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useSyncExternalStore, type ComponentType, type ReactNode } from "react"
+import { useEffect, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react"
 import Image from "next/image"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
@@ -14,6 +14,7 @@ import {
   FileUpIcon,
   GraduationCapIcon,
   HistoryIcon,
+  KeyRoundIcon,
   LaptopIcon,
   MonitorPlayIcon,
   LogOutIcon,
@@ -29,6 +30,7 @@ import {
 import logo from "@/app/icon.svg"
 import { ACCOUNTS, TEACHER_APP_DOWNLOAD, type Me, type Review } from "@/lib/api"
 import { useTeacherApp } from "@/lib/teacher-app"
+import { OwnPasswordDialog } from "@/components/own-password"
 import { useMe, useSignOut } from "@/components/session"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import {
@@ -195,6 +197,7 @@ function UserMenu() {
   const windows = useWindows()
   const { inApp } = useTeacherApp()
   const { theme, setTheme } = useTheme()
+  const [changing, setChanging] = useState(false)
   const initials = me.name
     .split(/\s+/)
     .map((part) => part[0])
@@ -239,11 +242,15 @@ function UserMenu() {
                 <DownloadIcon /> Programı indir
               </DropdownMenuItem>
             )}
+            <DropdownMenuItem onClick={() => setChanging(true)}>
+              <KeyRoundIcon /> Şifre değiştir
+            </DropdownMenuItem>
             <DropdownMenuItem onClick={() => void signOut()}>
               <LogOutIcon /> Çıkış yap
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        <OwnPasswordDialog open={changing} onClose={() => setChanging(false)} />
       </SidebarMenuItem>
     </SidebarMenu>
   )

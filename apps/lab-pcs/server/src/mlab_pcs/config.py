@@ -307,8 +307,10 @@ class Settings:
                        oidc_client_id=f"{self.oidc_client_id}-public", oidc_mfa="everyone")
 
     def is_public(self, host: str | None) -> bool:
-        """Whether a request's Host header names the public address."""
-        return bool(self.public_url) and (host or "").lower().removesuffix(":443") == self.public_url.removeprefix("https://")
+        """Whether a request's Host header names a public address: the dashboard's, or that of the sign-in
+        page this server gives to the proxy in front of Authelia (ADR 0024)."""
+        names = {url.lower().removeprefix("https://") for url in (self.public_url, self.public_issuer) if url}
+        return (host or "").lower().removesuffix(":443") in names
 
     def needs_second_factor(self, admin: bool) -> bool:
         """Whether a password sign-in must have used a second factor: `admin` is a PC admin or an

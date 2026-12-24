@@ -33,6 +33,7 @@ from mlab_pcs import actions, agentconfig, catalog, manage, veyonkeys, winupdate
 from mlab_pcs.auth import Authenticator, computer_name
 from mlab_pcs.config import Settings, activity_kinds
 from mlab_pcs.oidc import Oidc
+from mlab_pcs.passwords import KerberosPasswords, Passwords
 from mlab_pcs.screens import Screens
 from mlab_pcs.staff import Directory
 from mlab_pcs.db import MESSAGE_DAYS, Activity, Database, Event, InstalledApp, WinUpdate, iso, utc_now
@@ -217,7 +218,8 @@ def ensure_room_keys(db: Database) -> None:
 def create_app(settings: Settings, db: Database, authenticator: Authenticator,
                now: Callable[[], datetime] = utc_now, directory: Directory | None = None,
                registry_transport: Any = None, oidc: Oidc | None = None,
-               screens: Screens | None = None, public_oidc: Oidc | None = None) -> Starlette:
+               screens: Screens | None = None, public_oidc: Oidc | None = None,
+               passwords: Passwords | None = None) -> Starlette:
     async def authenticate(request: Request) -> tuple[str, str, dict[str, str]] | Response:
         """(PC name, principal, mutual-auth headers) for a computer of our realm, or the refusal."""
         auth = await run_in_threadpool(authenticator.authenticate, request.headers.get("authorization"))
@@ -315,12 +317,14 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
         oidc = Oidc(settings)
     if public_oidc is None and settings.public_url:
         public_oidc = Oidc(settings.public_side())
+    if passwords is None and settings.realm:
+        passwords = KerberosPasswords(settings.realm)
     if screens is None and settings.screens_on:
         screens = Screens(settings)
     if settings.veyon_config:
         ensure_room_keys(db)
     dashboard_routes, jobs = manage.routes(settings, db, authenticator, directory, now, registry_transport, oidc,
-                                           screens, public_oidc)
+                                           screens, public_oidc, passwords)
     routes = [Route("/api/agent/checkin", checkin, methods=["POST"]),
               Route("/api/agent/wallpaper", wallpaper, methods=["GET"]),
               Route("/api/agent/apps/{sha256}", installer, methods=["GET"]),

@@ -111,8 +111,6 @@ yönetici, bilgisayarlar, yedekler ve başka bir makineye taşıma.
 ## Henüz olmayanlar
 
 - Okul dışından web uygulamalarına giriş.
-- Öğrencilerin şifrelerini web üzerinden değiştirebileceği bir sayfa. Laboratuvar bilgisayarında
-  değiştirebilirler.
 - Aynı hesapla okulun Wi-Fi ağına giriş (802.1X).
 
 ## Lisans

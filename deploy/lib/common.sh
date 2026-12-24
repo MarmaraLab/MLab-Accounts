@@ -7,6 +7,7 @@ CONFIG=$STATE/config
 RPC_PORTS=49152-49251              # the DC's dynamic RPC ports (also in images/dc/entrypoint.sh)
 PCS_UID=10001                      # the PC server's user in its image
 AUTHELIA_UID=10002
+SIGNIN_UID=10003                   # the sign-in proxy's user
 AUTHELIA_IMAGE=authelia/authelia:4.39.28
 
 step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }

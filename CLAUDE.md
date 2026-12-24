@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0022 are accepted, 0023 is proposed.
+ADRs 0001–0022 are accepted, 0023 and 0024 are proposed.
 
 1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
@@ -72,8 +72,7 @@ ADRs 0001–0022 are accepted, 0023 is proposed.
 12. **Password sign-in**: ADR 0012. Teachers and admins can open the dashboard from
    their own devices on the school network: Authelia checks the password (and a second factor for
    admins), and the PC server, an OIDC client, still reads roles from AD. School PCs keep the
-   Windows sign-in. Tested on the trial (2026-12-20). Not built yet: a page to change a slip
-   password.
+   Windows sign-in. Tested on the trial (2026-12-20). Its page and changing passwords: item 24.
 13. **Screens in the dashboard**: ADR 0013. "Ekranlar": a room's thumbnails, a live
    view of one PC (MJPEG) and its screen lock, through Veyon's WebAPI in a container next to the
    PC server, which signs in to PCs with the Veyon key. About 17 MB per watched PC (550 MB for a
@@ -114,6 +113,11 @@ ADRs 0001–0022 are accepted, 0023 is proposed.
 23. **Network identity**: ADR 0023 (proposed). The school's network ties each PC's address to its name, so the USB stick leaves the
    Wi-Fi off until "MLab - Connect" finds both in `pcs.csv`; `make-usb.sh --collect` builds that list from USB drives, and
    `MLAB_USB_SET_MAC` (off) gives PCs the list's addresses. Agent 0.13.1 turns Windows' recovery environment ("Reset this PC") off on lab PCs.
+24. **Sign-in page**: ADR 0024 (proposed). Our own page (`apps/dashboard`, `/giris/`) at Authelia's address, through a small nginx
+   (`deploy/web/`, service `signin`); Authelia moved to the loopback and still checks passwords and codes. Its own page
+   stays at `/?authelia=1` and answers while the PC server is down. A temporary password is replaced on the page, any other from
+   the dashboard's user menu, by the PC server over Kerberos with the current password.
+   Tested in a VM (2026-12-24), not yet on the school's server.
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 

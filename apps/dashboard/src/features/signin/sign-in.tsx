@@ -1,0 +1,383 @@
+"use client"
+
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
+import Image from "next/image"
+
+import {
+  dashboardStart,
+  factors,
+  leave,
+  level,
+  sendCode,
+  sendPassword,
+  SignInError,
+  temporaryPassword,
+  type Flow,
+  type Problem,
+} from "@/lib/signin"
+import { PasswordInput } from "@/components/password-input"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Spinner } from "@/components/ui/spinner"
+
+type Step = "loading" | "password" | "code" | "new" | "enroll" | "down"
+
+const PROBLEMS: Record<Problem, string> = {
+  wrong: "Kullanıcı adı veya şifre yanlış.",
+  blocked: "Çok fazla yanlış deneme. 10 dakika sonra tekrar deneyin.",
+  staff: "Okul dışından yalnızca öğretmenler ve yöneticiler girebilir.",
+  busy: "Çok fazla deneme. Biraz sonra tekrar deneyin.",
+  unavailable: "Şu an giriş yapılamıyor. Biraz sonra tekrar deneyin.",
+}
+
+const TITLES: Record<Exclude<Step, "loading">, string> = {
+  password: "Giriş yapın",
+  code: "Doğrulama kodu",
+  new: "Yeni şifre belirleyin",
+  enroll: "Doğrulama kodu gerekli",
+  down: "Şu an giriş yapılamıyor",
+}
+
+const go = (address: string) => window.location.assign(address)
+
+/** Authelia's own page, for what this one doesn't do. */
+function autheliaPage(path = "/") {
+  const query = new URLSearchParams(window.location.search)
+  query.set("authelia", "1")
+  window.location.replace(`${path}?${query}`)
+}
+
+function flowOf(query: URLSearchParams): Flow {
+  const flow = query.get("flow")
+  const id = query.get("flow_id")
+  return flow && id ? { flow, flowID: id } : {}
+}
+
+const problemOf = (error: unknown): Problem => (error instanceof SignInError ? error.problem : "unavailable")
+
+/**
+ * The password sign-in's page, in front of Authelia (ADR 0024). Authelia checks the password and the
+ * code; a temporary password, which it can't, is replaced through the PC server.
+ */
+export function SignIn() {
+  const [step, setStep] = useState<Step>("loading")
+  const [flow, setFlow] = useState<Flow>({})
+  const [username, setUsername] = useState("")
+  const [password, setPassword] = useState("")
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const askCode = useCallback(async () => {
+    const has = await factors()
+    if (has.code) setStep("code")
+    else if (has.key) autheliaPage("/2fa/webauthn")
+    else setStep("enroll")
+  }, [])
+
+  /** After a right password or code: on to the app, or to the dashboard if no app asked. */
+  const next = useCallback(
+    async (redirect: string | null) => {
+      if (redirect) return go(redirect)
+      const now = await level()
+      if (now === 1 && flow.flow) return askCode()
+      go(await dashboardStart())
+    },
+    [askCode, flow],
+  )
+
+  useEffect(() => {
+    // The dashboard serves this file too, at /giris/, where there's no Authelia behind it.
+    if (window.location.pathname !== "/") return window.location.replace("/")
+    const query = new URLSearchParams(window.location.search)
+    // Only an app's ordinary sign-in is handled here.
+    if (["subflow", "user_code", "rd"].some((name) => query.has(name))) return autheliaPage()
+    const waiting = flowOf(query)
+    void (async () => {
+      try {
+        const now = await level()
+        setFlow(waiting)
+        if (now === 0) setStep("password")
+        else if (now === 1 && waiting.flow) await askCode()
+        else go(await dashboardStart())
+      } catch {
+        setStep("down")
+      }
+    })()
+  }, [askCode])
+
+  /** Runs one request at a time; on success the page usually leaves, so the button stays busy. */
+  async function run(work: () => Promise<boolean | void>) {
+    setBusy(true)
+    setError(null)
+    try {
+      if ((await work()) === false) setBusy(false)
+    } catch (e) {
+      setError(PROBLEMS[problemOf(e)])
+      setBusy(false)
+    }
+  }
+
+  const signIn = (event: FormEvent) => {
+    event.preventDefault()
+    void run(async () => {
+      try {
+        await next(await sendPassword(username.trim(), password, flow))
+        return false
+      } catch (e) {
+        if (problemOf(e) !== "wrong") throw e
+      }
+      // Authelia refuses a temporary password like a wrong one.
+      const answer = await temporaryPassword(username.trim(), password)
+      if (answer.ok) setStep("new")
+      // Right, not temporary, and still refused: Authelia is keeping this account out for a while.
+      else throw new SignInError(answer.code === "permanent" ? "blocked" : problemFrom(answer.code))
+      return false
+    })
+  }
+
+  const saveNew = (value: string) =>
+    run(async () => {
+      const answer = await temporaryPassword(username.trim(), password, value)
+      if (!answer.ok) {
+        setError(answer.message ? sentence(answer.message) : PROBLEMS[problemFrom(answer.code)])
+        return false
+      }
+      setPassword(value)
+      try {
+        await next(await sendPassword(username.trim(), value, flow))
+      } catch (e) {
+        // The new password is set; only the sign-in after it failed.
+        setPassword("")
+        setStep("password")
+        setError(problemOf(e) === "wrong" ? "Şifreniz değişti. Yeni şifrenizle girin." : PROBLEMS[problemOf(e)])
+      }
+      return false
+    })
+
+  const checkCode = (code: string) =>
+    run(async () => {
+      try {
+        await next(await sendCode(code, flow))
+      } catch (e) {
+        if (problemOf(e) !== "wrong") throw e
+        if ((await level()) === 0) {
+          setPassword("")
+          setStep("password")
+          setError("Süre doldu. Yeniden girin.")
+        } else setError("Kod yanlış.")
+      }
+      return false
+    })
+
+  const restart = () =>
+    run(async () => {
+      await leave()
+      setPassword("")
+      setStep("password")
+      return false
+    })
+
+  if (step === "loading")
+    return (
+      <Frame>
+        <Spinner className="text-muted-foreground mx-auto size-5" />
+      </Frame>
+    )
+
+  return (
+    <Frame>
+      <Card className="w-full">
+        <CardHeader>
+          <CardTitle>
+            <h1>{TITLES[step]}</h1>
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          {step === "password" && (
+            <form onSubmit={signIn} className="flex flex-col gap-4">
+              <div className="grid gap-2">
+                <Label htmlFor="username">Kullanıcı adı</Label>
+                <Input
+                  id="username"
+                  name="username"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  autoFocus
+                  required
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="password">Şifre</Label>
+                <PasswordInput
+                  id="password"
+                  name="password"
+                  autoComplete="current-password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </div>
+              <Problem text={error} />
+              <Submit busy={busy}>Giriş yap</Submit>
+            </form>
+          )}
+          {step === "code" && <CodeForm busy={busy} error={error} onCode={checkCode} />}
+          {step === "new" && <NewPasswordForm username={username.trim()} busy={busy} error={error} onSave={saveNew} />}
+          {step === "enroll" && (
+            <>
+              <p className="text-muted-foreground">Bu hesaba telefonunuzdaki doğrulama uygulamasını ekleyin.</p>
+              <Problem text={error} />
+              <Button onClick={() => go("/settings/two-factor-authentication")}>Uygulama ekle</Button>
+            </>
+          )}
+          {step === "down" && <Button onClick={() => window.location.reload()}>Tekrar dene</Button>}
+          {(step === "code" || step === "enroll") && (
+            <Button variant="ghost" disabled={busy} onClick={() => void restart()}>
+              Başka hesapla giriş
+            </Button>
+          )}
+        </CardContent>
+      </Card>
+    </Frame>
+  )
+}
+
+function problemFrom(code: string): Problem {
+  return code in PROBLEMS ? (code as Problem) : "unavailable"
+}
+
+const sentence = (text: string) => text.charAt(0).toLocaleUpperCase("tr") + text.slice(1) + "."
+
+function Frame({ children }: { children: ReactNode }) {
+  return (
+    <main className="bg-muted/40 flex min-h-svh flex-col items-center justify-center p-6">
+      <div className="flex w-full max-w-sm flex-col items-center gap-6">
+        <div className="flex items-center gap-3">
+          {/* MLab's, or the school's (MLAB_LOGO): deploy/web/nginx.conf has it. */}
+          <Image src="/logo.png" alt="" width={40} height={40} className="size-10 rounded-lg object-contain" priority />
+          <span className="text-xl font-semibold">MLab</span>
+        </div>
+        {children}
+      </div>
+    </main>
+  )
+}
+
+function Problem({ text }: { text: string | null }) {
+  return (
+    <p role="alert" className="text-destructive text-sm empty:hidden">
+      {text}
+    </p>
+  )
+}
+
+function Submit({ busy, children }: { busy: boolean; children: ReactNode }) {
+  return (
+    <Button type="submit" disabled={busy}>
+      {busy && <Spinner />}
+      {children}
+    </Button>
+  )
+}
+
+function CodeForm(props: { busy: boolean; error: string | null; onCode: (code: string) => Promise<void> }) {
+  const [code, setCode] = useState("")
+  const input = useRef<HTMLInputElement>(null)
+
+  async function send(value: string) {
+    await props.onCode(value)
+    setCode("")
+    input.current?.focus()
+  }
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (code.length === 6) void send(code)
+      }}
+      className="flex flex-col gap-4"
+    >
+      <div className="grid gap-2">
+        <Label htmlFor="code">Telefonunuzdaki 6 haneli kod</Label>
+        <Input
+          ref={input}
+          id="code"
+          name="code"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          autoFocus
+          required
+          readOnly={props.busy}
+          className="h-11 text-center font-mono text-lg tracking-[0.4em]"
+          value={code}
+          onChange={(e) => {
+            const digits = e.target.value.replace(/\D/g, "").slice(0, 6)
+            setCode(digits)
+            if (digits.length === 6 && !props.busy) void send(digits)
+          }}
+        />
+      </div>
+      <Problem text={props.error} />
+      <Submit busy={props.busy}>Doğrula</Submit>
+    </form>
+  )
+}
+
+function NewPasswordForm(props: {
+  username: string
+  busy: boolean
+  error: string | null
+  onSave: (password: string) => Promise<void>
+}) {
+  const [value, setValue] = useState("")
+  const [again, setAgain] = useState("")
+  const [mismatch, setMismatch] = useState(false)
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        setMismatch(value !== again)
+        if (value === again) void props.onSave(value)
+      }}
+      className="flex flex-col gap-4"
+    >
+      {/* For password managers: whose new password this is. */}
+      <input type="text" name="username" autoComplete="username" value={props.username} readOnly hidden />
+      <div className="grid gap-2">
+        <Label htmlFor="new">Yeni şifre (en az 8 karakter)</Label>
+        <PasswordInput
+          id="new"
+          name="new"
+          autoComplete="new-password"
+          autoFocus
+          required
+          minLength={8}
+          maxLength={128}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+        />
+      </div>
+      <div className="grid gap-2">
+        <Label htmlFor="again">Yeni şifre (tekrar)</Label>
+        <PasswordInput
+          id="again"
+          name="again"
+          autoComplete="new-password"
+          required
+          value={again}
+          onChange={(e) => setAgain(e.target.value)}
+        />
+      </div>
+      <Problem text={mismatch ? "İki şifre aynı değil." : props.error} />
+      <Submit busy={props.busy}>Kaydet ve gir</Submit>
+    </form>
+  )
+}

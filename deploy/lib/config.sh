@@ -78,6 +78,7 @@ EOF
 [realms]
   ${r^^} = {
     kdc = 127.0.0.1
+    kpasswd_server = 127.0.0.1
   }
 [domain_realm]
   .$r = ${r^^}
@@ -128,9 +129,16 @@ EOF
   for name in $(printf '%s\n' "${!pcs[@]}" | sort); do envline "$name" "${pcs[$name]}"; done \
     | write_if_changed "$CONFIG/pcs.env" 600 root:root || true
 
-  for f in auth.crt auth.key oidc-jwk.pem; do
-    install -m 400 -o "$AUTHELIA_UID" -g "$AUTHELIA_UID" "$SECRETS/$f" "$CONFIG/authelia/$f"
+  # The sign-in address: our page in front of Authelia (ADR 0024).
+  install -d -m 755 "$CONFIG/signin"
+  install -d -m 750 -o "$SIGNIN_UID" -g "$SIGNIN_UID" "$CONFIG/signin/certs"
+  for f in auth.crt auth.key; do
+    install -m 400 -o "$SIGNIN_UID" -g "$SIGNIN_UID" "$SECRETS/$f" "$CONFIG/signin/certs/$f"
   done
+  write_if_changed "$CONFIG/signin/nginx.conf" 444 root:root < "$DEPLOY/web/nginx.conf" && restart+=(signin)
+
+  install -m 400 -o "$AUTHELIA_UID" -g "$AUTHELIA_UID" "$SECRETS/oidc-jwk.pem" "$CONFIG/authelia/oidc-jwk.pem"
+  rm -f "$CONFIG/authelia/auth.crt" "$CONFIG/authelia/auth.key"   # Authelia's own until ADR 0024
   install -m 444 "$SECRETS/ca.crt" "$CONFIG/authelia/certs/ca.crt"
   # The sign-in page's own text (deploy/authelia/locales: only the keys listed replace Authelia's)
   # and logo: MLab's, or the school's if MLAB_LOGO is set.
@@ -138,8 +146,12 @@ EOF
   cp -r "$DEPLOY/authelia" "$CONFIG/authelia/assets"
   [ -n "${MLAB_LOGO:-}" ] && cp "$MLAB_LOGO" "$CONFIG/authelia/assets/logo.png"
   chmod -R a+rX,go-w "$CONFIG/authelia/assets"
+  install -m 444 "$CONFIG/authelia/assets/logo.png" "$CONFIG/signin/logo.png"
   (cd "$CONFIG/authelia/assets" && find . -type f -exec sha256sum {} + | sort -k2) \
-    | write_if_changed "$CONFIG/authelia/assets.sha256" 444 root:root && restart+=(authelia)
+    | write_if_changed "$CONFIG/authelia/assets.sha256" 444 root:root || true
+  authelia_config "$r" "$base" | write_if_changed "$CONFIG/authelia/configuration.yml" 444 root:root || true
+  # The sum makes Compose recreate Authelia when its settings change, before it starts the proxy that takes
+  # over its port (a restart comes only after everything is up).
   write_if_changed "$CONFIG/authelia.env" 600 root:root <<EOF || true
 $(envline AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET "$(cat "$SECRETS/authelia-jwt")")
 $(envline AUTHELIA_SESSION_SECRET "$(cat "$SECRETS/authelia-session")")
@@ -147,9 +159,8 @@ $(envline AUTHELIA_STORAGE_ENCRYPTION_KEY "$(cat "$SECRETS/authelia-storage")")
 $(envline AUTHELIA_AUTHENTICATION_BACKEND_LDAP_PASSWORD "$(cat "$SECRETS/authelia-svc.pw")")
 $(envline AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET "$(cat "$SECRETS/authelia-oidc-hmac")")
 $(envline DASHBOARD_OIDC_SECRET_DIGEST "$(cat "$SECRETS/dashboard-oidc.digest")")
+$(envline MLAB_SETTINGS_SUM "$(cat "$CONFIG/authelia/configuration.yml" "$CONFIG/authelia/assets.sha256" | sha256sum | cut -c1-64)")
 EOF
-  authelia_config "$r" "$base" | write_if_changed "$CONFIG/authelia/configuration.yml" 444 root:root \
-    && restart+=(authelia)
   write_public_site >&2
   [ ${#restart[@]} -eq 0 ] || printf '%s\n' "${restart[@]}" | sort -u
 }
@@ -160,11 +171,9 @@ authelia_config() {
 # Written by deploy/bootstrap.sh (ADR 0012): password sign-in for the dashboard. Secrets come from
 # authelia.env and the files beside this one.
 server:
-  address: 'tcp://:9091/'
+  # Behind the sign-in proxy (ADR 0024), which also does TLS.
+  address: 'tcp://127.0.0.1:9092/'
   asset_path: '/config/assets/'
-  tls:
-    certificate: '/config/auth.crt'
-    key: '/config/auth.key'
 
 certificates_directory: '/config/certs'
 

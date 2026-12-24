@@ -154,6 +154,13 @@ internet, remove the link and reload nginx.
 
 If a site was listening on port 80 of every address before, nginx needs a restart, not a reload.
 
+## The sign-in page
+
+ADR 0024. The page at `auth.<domain>` is ours, with Authelia behind it. If it ever misbehaves, Authelia's own page
+is at the same address with `/?authelia=1`, and it comes up by itself while the PC server is down. Adding a second factor
+happens on Authelia's pages. After changing Authelia's version, sign in once with a password and a code on a
+test server first: our page uses its internal API.
+
 ## Moving to a new machine
 
 On the new machine, with the same `deploy/.env` and the backup disk attached:
@@ -198,5 +205,6 @@ until an admin runs `Test-ComputerSecureChannel -Repair -Credential MLAB\<admin>
 | `images/` | their Dockerfiles; `images/dc/domain.py` keeps the domain's OUs, groups, accounts and GPOs in shape |
 | `gpo/` | the GPOs, as code |
 | `pc/join-pc.ps1` | puts a school PC on the domain (ADR 0015) |
+| `web/` | the proxy at the sign-in address: our page in front of Authelia (ADR 0024) |
 | `nginx/` | the site for the dashboard from outside the school (`MLAB_PUBLIC_WEB`, ADR 0022) |
-| `authelia/` | the password sign-in page's own text and logo (`MLAB_LOGO` puts the school's logo there instead) |
+| `authelia/` | Authelia's own page's text, and the logo of both sign-in pages (`MLAB_LOGO` puts the school's logo there instead) |

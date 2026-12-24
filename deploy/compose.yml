@@ -91,6 +91,25 @@ services:
     depends_on:
       dc: { condition: service_healthy }
 
+  # The sign-in address (ADR 0024): our page, and Authelia behind it.
+  signin:
+    <<: *service
+    image: nginx:1.30.9-alpine
+    entrypoint: [nginx, -c, /etc/mlab/nginx.conf, -g, "daemon off;"]
+    user: "10003:10003"
+    read_only: true
+    cap_drop: [ALL]
+    tmpfs: ["/tmp:uid=10003,gid=10003,mode=700"]
+    volumes:
+      - ${MLAB_STATE}/config/signin:/etc/mlab:ro
+    depends_on:
+      authelia: { condition: service_started }
+    healthcheck:
+      test: [CMD, wget, -q, --no-check-certificate, -O, /dev/null, "https://127.0.0.1:9091/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
   # Screens (ADR 0013), when MLAB_SCREENS=true. It's handed the room's private key in every
   # sign-in, over plain HTTP, so it listens on the host's loopback only.
   veyon-webapi:

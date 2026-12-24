@@ -101,7 +101,6 @@ admin, the PCs, backups and moving to another machine.
 ## Not done yet
 
 - Signing in to the web apps from outside the school.
-- A page for students to change their password on the web. On a lab PC they can.
 - School Wi-Fi sign-in with the same account (802.1X).
 
 ## License

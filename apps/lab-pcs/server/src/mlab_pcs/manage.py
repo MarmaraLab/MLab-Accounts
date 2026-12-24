@@ -40,6 +40,7 @@ from mlab_pcs.auth import Authenticator
 from mlab_pcs.config import ACTIVITY_KINDS, ROLE_NAMES, UPDATE_MODES, Settings, activity_kinds, activity_text, valid_room
 from mlab_pcs.db import MESSAGE_DAYS, Database, Message, Pc, Room, WebSession, iso
 from mlab_pcs.oidc import Oidc, OidcError, safe_next
+from mlab_pcs.passwords import MAX_LENGTH, MIN_LENGTH, Limiter, Passwords, Refused, Unavailable, WrongPassword
 from mlab_pcs.screens import Screens, ScreenError, VeyonKey, key_for
 from mlab_pcs.staff import ADMIN, TEACHER, Directory, DirectoryError, Person
 
@@ -50,6 +51,7 @@ FLOW_COOKIE = "mlab_pcs_signin"   # binds a password sign-in to the browser that
 SESSION_LIFETIME = timedelta(hours=1)
 WRITE_HEADER = "x-mlab-dashboard"
 MAX_ACTIVITY = 2000
+WRONG_PASSWORD_SECONDS = 1.0
 MAX_JOBS = 50
 
 _USER = re.compile(r"^([^@/$\s]{1,64})@([A-Za-z0-9.-]+)$")
@@ -122,8 +124,9 @@ class Jobs:
 def routes(settings: Settings, db: Database, authenticator: Authenticator, directory: Directory | None,
            now: Callable[[], datetime], registry_transport: Any = None,
            oidc: Oidc | None = None, screens: Screens | None = None,
-           public_oidc: Oidc | None = None) -> tuple[list[Route], Jobs]:
+           public_oidc: Oidc | None = None, passwords: Passwords | None = None) -> tuple[list[Route], Jobs]:
     jobs = Jobs(now)
+    limiter = Limiter()
     room_actions = actions.RoomActions(screens) if screens is not None else None
 
     def password_side(request: Request) -> tuple[Settings, Oidc | None]:
@@ -314,6 +317,76 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         side, oidc = password_side(request)
         origins = [_origin(side.oidc_issuer)] if oidc is not None else []
         return JSONResponse({"origins": [o for o in origins if o]})
+
+    # --- Changing one's own password (ADR 0024) --------------------------------------------
+
+    async def signin_info(request: Request) -> Response:
+        """For the sign-in page, which is at Authelia's address: where the dashboard is."""
+        side, _ = password_side(request)
+        return JSONResponse({"dashboard": side.dashboard_url}, headers={"Cache-Control": "no-store"})
+
+    async def temporary_password(request: Request) -> Response:
+        """For the sign-in page: replaces a temporary password, which Authelia can't sign in with. Without
+        a new one it only says whether that's why Authelia refused."""
+        if request.headers.get(WRITE_HEADER) != "1":
+            return error(f"changes need the {WRITE_HEADER} header", 403)
+        body = await _body(request) or {}
+        username = body.get("username")
+        # Usernames are ASCII (ADR 0001). AD might read another letter as one of these, the limiter wouldn't.
+        if not isinstance(username, str) or not username.isascii() or not _ACCOUNT.match(username.strip()):
+            return error("kullanıcı adı veya şifre yanlış", 403, code="wrong")
+
+        def may(person: Person | None) -> Response | None:
+            if settings.is_public(request.headers.get("host")) and not (person and person.allowed):
+                return error("dışarıdan yalnızca öğretmen ve yöneticiler girebilir", 403, code="staff")
+            if person is None or not person.must_change:
+                # Any other password is changed from inside a session, which may have needed a second factor.
+                return error("bu şifre geçici değil", 409, code="permanent")
+            return None
+
+        return await change_password(username.strip(), body, may, check_only="new" not in body)
+
+    async def own_password(request: Request, session: WebSession) -> Response:
+        return await change_password(session.account, await _body(request) or {}, lambda person: None,
+                                     wrong="şu anki şifre yanlış")
+
+    async def change_password(account: str, body: dict[str, Any],
+                              may: Callable[[Person | None], Response | None], check_only: bool = False,
+                              wrong: str = "kullanıcı adı veya şifre yanlış") -> Response:
+        old, new = body.get("password"), "" if check_only else body.get("new")
+        if passwords is None or directory is None:
+            return error("şifre değiştirme kurulmamış", 404)
+        if not isinstance(old, str) or not isinstance(new, str) or not old or len(old) > 1024:
+            return error("şu anki ve yeni şifreyi yazın", 400, code="missing")
+        if not _sendable(old):
+            return error(wrong, 403, code="wrong")
+        if not check_only and (not MIN_LENGTH <= len(new) <= MAX_LENGTH or not _sendable(new)):
+            return error(f"yeni şifre en az {MIN_LENGTH} karakter olmalı", 400, code="short")
+        if new == old:
+            return error("yeni şifre şu ankinden farklı olmalı", 400, code="same")
+        if not limiter.attempt(account):
+            return error("çok fazla yanlış deneme; 10 dakika sonra tekrar deneyin", 429, code="blocked")
+        started = asyncio.get_running_loop().time()
+        try:
+            ticket = await run_in_threadpool(passwords.check, account, old)
+            limiter.right(account)
+            person = await run_in_threadpool(directory.lookup, account)
+            if refusal := may(person):
+                return refusal
+            if check_only:
+                return JSONResponse({"temporary": True}, headers={"Cache-Control": "no-store"})
+            await run_in_threadpool(passwords.change, ticket, new)
+        except WrongPassword:
+            # The same wait whether the account exists or not.
+            await asyncio.sleep(max(0.0, WRONG_PASSWORD_SECONDS - (asyncio.get_running_loop().time() - started)))
+            return error(wrong, 403, code="wrong")
+        except Refused:
+            return error("bu şifre kabul edilmedi; başka bir şifre deneyin", 400, code="refused")
+        except (Unavailable, DirectoryError) as e:
+            log.error("Password change for %s: %s", account, e)
+            return error("şifre şu an değiştirilemiyor; biraz sonra tekrar deneyin", 503, code="unavailable")
+        db.log_change(now(), person.account if person else account, "own password changed", "")
+        return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
 
     async def whoami(request: Request, session: WebSession) -> Response:
         return JSONResponse(await run_in_threadpool(me, session))
@@ -884,6 +957,10 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/oidc/callback", oidc_callback, methods=["GET"]),
         Route(f"{p}/me", guard(whoami, lab=False), methods=["GET"]),
         Route(f"{p}/app", app_info, methods=["GET"]),
+        Route(f"{p}/password", guard(own_password, write=True, lab=False), methods=["POST"]),
+        # The only two the proxy in front of Authelia passes on (deploy/web/nginx.conf).
+        Route("/api/signin/info", signin_info, methods=["GET"]),
+        Route("/api/signin/password", temporary_password, methods=["POST"]),
         Route(f"{p}/teacher-app", guard(teacher_app, lab=False), methods=["GET"]),
         Route(f"{p}/pcs", guard(list_pcs), methods=["GET"]),
         Route(f"{p}/pcs/{{pc}}", guard(update_pc, admin=True, write=True), methods=["PATCH"]),
@@ -928,6 +1005,14 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
 
 def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _sendable(password: str) -> bool:
+    """Whether the Kerberos library gets it whole: no NUL, and nothing UTF-8 can't write."""
+    try:
+        return b"\0" not in password.encode()
+    except UnicodeEncodeError:
+        return False
 
 
 async def _body(request: Request) -> dict[str, Any] | None:

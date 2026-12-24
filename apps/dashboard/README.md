@@ -39,7 +39,8 @@ Kept movable into the later lab app, so it uses no Next.js server features.
 
 | Path | What |
 | --- | --- |
-| `src/app/` | One thin page per route: `/`, `/apps/`, `/screens/`, `/programs/`, `/activity/`, `/rooms/`, `/changes/`, and `/accounts/` with `import/` (and its Decisions tab), `staff/`, `history/` |
+| `src/app/(signin)/giris/` | The password sign-in page. Not a dashboard page: `deploy/web/nginx.conf` serves it at Authelia's address (ADR 0024) |
+| `src/app/(panel)/` | One thin page per route: `/`, `/apps/`, `/screens/`, `/programs/`, `/activity/`, `/rooms/`, `/changes/`, and `/accounts/` with `import/` (and its Decisions tab), `staff/`, `history/` |
 | `src/features/<area>/` | Each page's components: `pcs`, `apps`, `screens`, `programs`, `activity`, `rooms`, `changes`, `accounts` |
 | `src/components/` | The app shell (its navigation shows each user only what they may use), sign-in gate, and small shared pieces |
 | `src/components/ui/` | shadcn/ui components, added with `npx shadcn add` |

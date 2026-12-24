@@ -16,10 +16,12 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=uv /uv /usr/local/bin/uv
 WORKDIR /opt/mlab-pcs
-COPY apps/lab-pcs/server/pyproject.toml apps/lab-pcs/server/uv.lock apps/lab-pcs/server/README.md ./
-COPY apps/lab-pcs/server/src ./src
 ENV UV_PROJECT_ENVIRONMENT=/opt/mlab-pcs/venv UV_PYTHON_DOWNLOADS=never UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy
+# The Kerberos libraries take minutes to compile: on their own, so that a change to our code doesn't redo it.
+COPY apps/lab-pcs/server/pyproject.toml apps/lab-pcs/server/uv.lock apps/lab-pcs/server/README.md ./
+RUN uv sync --frozen --no-dev --no-install-project
+COPY apps/lab-pcs/server/src ./src
 RUN uv sync --frozen --no-dev --no-editable
 
 FROM ubuntu:26.04

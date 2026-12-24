@@ -43,7 +43,7 @@ issue_certs() {
   local r; r=$(realm)
   leaf dc1 "DNS:dc1.$r,DNS:$r" && echo dc
   leaf pcs "DNS:pcs.$r" && echo pcs
-  leaf auth "DNS:auth.$r" && echo authelia
+  leaf auth "DNS:auth.$r" && echo signin
   return 0
 }
 
