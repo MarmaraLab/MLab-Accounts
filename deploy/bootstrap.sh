@@ -40,7 +40,9 @@ start_all() {
   compose up -d --build --wait --remove-orphans
   # Every upgrade leaves old images and build cache behind, and would fill the disk in time.
   docker image prune -f >/dev/null
-  docker builder prune -f --max-used-space 4GB >/dev/null 2>&1 || true
+  # The cap must hold one whole build (about 6 GB with the screens): with less, every run would
+  # rebuild all images and restart the DC.
+  docker builder prune -f --max-used-space 8GB >/dev/null 2>&1 || true
   if [ "${MLAB_SCREENS:-false}" != true ]; then  # a profile's services aren't orphans
     docker compose --project-directory "$DEPLOY" -f "$DEPLOY/compose.yml" --env-file "$CONFIG/compose.env" \
       --profile screens rm -sf veyon-webapi >/dev/null 2>&1 || true
