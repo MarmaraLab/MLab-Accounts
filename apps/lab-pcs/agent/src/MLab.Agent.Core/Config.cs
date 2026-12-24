@@ -26,6 +26,8 @@ public sealed record AgentConfig
     /// <summary>Windows' language, as a tag such as <c>tr-TR</c>: the display language, regional
     /// format and region of the sign-in screen and of every new profile. Absent: left as it is.</summary>
     public string? Language { get; init; }
+    /// <summary>Turns Windows' recovery environment off (ADR 0023). False or absent: back on, if the agent turned it off.</summary>
+    public bool RecoveryOff { get; init; }
     /// <summary>The agent version this PC should run (ADR 0017). Absent: it keeps its own.</summary>
     public AgentUpdateConfig? Agent { get; init; }
     /// <summary>Windows updates (ADR 0018). Absent: Windows updates itself.</summary>

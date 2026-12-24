@@ -36,8 +36,8 @@
   edition over the firmware's and activates nothing.
 - **Setup asks one thing: which disk to install on.** The answer file doesn't choose, since a wrong
   guess erases the wrong disk.
-- **At the first sign-in a script** asks for the PC's name, sets the school Wi-Fi up for after the restart and leaves "MLab -
-  Join" on the desktop, which runs `join-pc.ps1`. Joining is a separate step, because Windows Update
+- **At the first sign-in a script** asks for the PC's name and leaves two shortcuts on the desktop: "MLab - Connect" for the
+  school Wi-Fi (ADR 0023) and "MLab - Join", which runs `join-pc.ps1`. Joining is a separate step, because Windows Update
   should finish first and the server may come later.
 - **The same script first removes what Setup leaves behind:** a copy of the answer file with the
   administrator's password (`C:\Windows\Panther\unattend-original.xml`, readable by every user), and one

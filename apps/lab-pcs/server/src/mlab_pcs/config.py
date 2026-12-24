@@ -152,6 +152,7 @@ class Settings:
     wipe_enabled: bool = True
     wipe_keep: tuple[str, ...] = ()
     wipe_shared: bool = True
+    recovery_off: bool = True
     wipe_keep_paths: tuple[str, ...] = ()
     veyon_config: str = ""
     veyon_keys_dir: str = ""
@@ -237,6 +238,7 @@ class Settings:
             wipe_keep=_list("MLAB_PCS_WIPE_KEEP"),
             wipe_shared=_bool("MLAB_PCS_WIPE_SHARED", True),
             wipe_keep_paths=_list("MLAB_PCS_WIPE_KEEP_PATHS"),
+            recovery_off=_bool("MLAB_PCS_RECOVERY_OFF", True),
             veyon_config=e("MLAB_PCS_VEYON_CONFIG", "").strip(),
             veyon_keys_dir=e("MLAB_PCS_VEYON_KEYS_DIR", "").strip(),
             veyon_master_config=e("MLAB_PCS_VEYON_MASTER_CONFIG", "").strip(),

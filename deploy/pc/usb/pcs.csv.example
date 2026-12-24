@@ -1,4 +1,6 @@
 # The PCs' names by serial number (ADR 0020). Copy to pcs.csv (gitignored). One PC per line; a
 # semicolon works too. The serial number is on the PC's label ("S/N"); hyphens don't matter.
+# Third, optional: the Wi-Fi address the network's owner has entered for the PC (ADR 0023). "MLab - Connect" checks
+# it. With MLAB_USB_SET_MAC=true it's the address the PC is given. make-usb.sh --collect makes such a list.
 PF-0AAAAA,LAB1-PC01
-PF-0BBBBB,LAB1-PC02
+PF-0BBBBB,LAB1-PC02,02-00-00-00-01-02

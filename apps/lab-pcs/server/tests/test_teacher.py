@@ -79,6 +79,7 @@ def test_teacher_config_differs_from_a_lab_pcs(veyon_settings: Settings, db: Dat
 
     assert "offline" in lab and "offline" not in teacher
     assert lab["wipe"]["enabled"] and lab["wipe"]["shared"] and lab["wifi"]["lock"]
+    assert lab["recoveryOff"] and "recoveryOff" not in teacher
     assert not teacher["wipe"]["enabled"] and not teacher["wipe"]["shared"] and not teacher["wifi"]["lock"]
     assert "veyonRooms" not in lab
     assert teacher["veyonRooms"]["objects"][0]["Name"] == "lab-1"

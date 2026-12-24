@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0022 are accepted.
+ADRs 0001–0022 are accepted, 0023 is proposed.
 
 1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
@@ -111,6 +111,9 @@ ADRs 0001–0022 are accepted.
    `auth.<domain>` through a tunnel and nginx that already run on the server and aren't ours; `bootstrap.sh` only
    writes nginx's site file (`deploy/nginx/mlab.conf`). Password and second factor for everyone, staff only, no agents' API.
    Tested in a VM (2026-12-24), not through Cloudflare.
+23. **Network identity**: ADR 0023 (proposed). The school's network ties each PC's address to its name, so the USB stick leaves the
+   Wi-Fi off until "MLab - Connect" finds both in `pcs.csv`; `make-usb.sh --collect` builds that list from USB drives, and
+   `MLAB_USB_SET_MAC` (off) gives PCs the list's addresses. Agent 0.13.1 turns Windows' recovery environment ("Reset this PC") off on lab PCs.
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 

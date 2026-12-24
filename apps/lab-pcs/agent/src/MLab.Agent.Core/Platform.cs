@@ -17,7 +17,8 @@ public sealed record Platform(
     IActivitySource Activity,
     ILanguage Language,
     ISelfUpdate Update,
-    IWindowsUpdates Updates);
+    IWindowsUpdates Updates,
+    IRecovery Recovery);
 
 public interface IDcProbe
 {
@@ -212,6 +213,15 @@ public interface ILanguage
     string? Busy();
 }
 
+/// <summary>Windows' recovery environment (ADR 0023): the menu behind Shift + Restart, with "Reset this PC".</summary>
+public interface IRecovery
+{
+    bool IsOn();
+
+    /// <summary>Takes seconds: Windows moves the recovery image in or out of place.</summary>
+    Task SetAsync(bool on, CancellationToken ct);
+}
+
 public interface IStateStore
 {
     AgentState Load();
@@ -223,6 +233,8 @@ public interface IStateStore
 public sealed class AgentState
 {
     public AgentConfig? Config { get; set; }
+    /// <summary>The agent version that saved <see cref="Config"/>. An older one drops the settings it doesn't know.</summary>
+    public string? ConfigSavedBy { get; set; }
     /// <summary>The local account the agent manages as the offline account, so a rename can disable the old one.</summary>
     public string? OfflineAccount { get; set; }
     /// <summary>Fingerprint of the Wi-Fi profile last written.</summary>
@@ -242,6 +254,8 @@ public sealed class AgentState
     public Dictionary<string, UpdateFailures> FailedUpdates { get; set; } = [];
     /// <summary>Whether the agent turned Windows' automatic updates off (ADR 0018), to give them back.</summary>
     public bool UpdatesManaged { get; set; }
+    /// <summary>Whether the agent turned Windows' recovery environment off, to turn it back on.</summary>
+    public bool RecoveryOff { get; set; }
     public Dictionary<string, UpdateFailures> UpdateFailures { get; set; } = [];
     /// <summary>Updates installed since the last restart for updates.</summary>
     public HashSet<string> UpdatesToFinish { get; set; } = [];

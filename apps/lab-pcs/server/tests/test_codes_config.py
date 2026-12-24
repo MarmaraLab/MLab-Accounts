@@ -52,8 +52,10 @@ def test_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MLAB_PCS_WIFI_LOCK", "no")
     monkeypatch.setenv("MLAB_PCS_WIPE_KEEP", r"MLAB\Administrator, MLAB\yonetici")
     monkeypatch.setenv("MLAB_PCS_WIPE_SHARED", "off")
+    monkeypatch.setenv("MLAB_PCS_RECOVERY_OFF", "false")
     monkeypatch.setenv("MLAB_PCS_WIPE_KEEP_PATHS", r"C:\ProgramData\Vendor, D:\Projects")
     s = Settings.from_env()
+    assert not s.recovery_off
     assert (s.listen_host, s.listen_port, s.realm) == ("127.0.0.1", 9443, "AD.MLAB.TEST")
     assert s.wifi == Wifi(ssid="Okul", key="synthetic-pass-123", allowed=("Okul", "Okul-5G"), lock=False)
     assert s.wipe_keep == (r"MLAB\Administrator", r"MLAB\yonetici")

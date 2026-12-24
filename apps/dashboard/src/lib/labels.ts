@@ -80,6 +80,8 @@ const EVENTS: Record<string, string> = {
   "shared-closed": "Ortak klasörler kapatıldı",
   "shared-reopened": "Ortak klasörler açıldı",
   "shared-sweep": "Ortak klasör temizliği",
+  "recovery-off": "Windows sıfırlama seçeneği kapatıldı",
+  "recovery-on": "Windows sıfırlama seçeneği açıldı",
   "update-installed": "Windows güncellemesi kuruldu",
   "update-failed": "Windows güncellemesi kurulamadı",
   "update-restart": "Güncelleme için yeniden başlatma",

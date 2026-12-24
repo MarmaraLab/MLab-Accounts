@@ -38,6 +38,7 @@ public class AgentLoopTests
         public readonly FakeLanguage Language = new();
         public readonly FakeUpdate Update = new();
         public readonly FakeUpdates Updates = new();
+        public readonly FakeRecovery Recovery = new();
         public readonly AgentLoop Loop;
         public bool ShuttingDown;
 
@@ -45,7 +46,7 @@ public class AgentLoopTests
         {
             Store.State.Config = saved;
             Wifi.Account = Account;
-            Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store, Shared, Wallpaper, Apps, Activity, Language, Update, Updates),
+            Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store, Shared, Wallpaper, Apps, Activity, Language, Update, Updates, Recovery),
                 NullLogger.Instance, Time, "0.1.0") { WakeSettle = TimeSpan.Zero, UpdateSearchDelay = TimeSpan.Zero, SystemShutdown = () => ShuttingDown };
             Loop.Start();
         }
@@ -562,6 +563,66 @@ public class AgentLoopTests
         Assert.Equal("tr-TR", f.Loop.State.AppliedLanguage);
         var e = Assert.Single(f.Server.Reports.SelectMany(r => r.Events).Concat(f.Loop.State.PendingEvents), e => e.Kind == "language");
         Assert.Equal("tr-TR", e.Data["language"]);
+    }
+
+    [Fact]
+    public async Task Asks_for_the_whole_config_again_after_an_update()
+    {
+        var f = new Fakes(Config);
+        f.Loop.State.ConfigSavedBy = "0.0.9";       // which didn't know every setting
+        f.Server.Responses.Enqueue(new CheckInResponse { Config = Config with { RecoveryOff = true } });
+        await f.Steps(10);
+        Assert.Null(f.Server.Reports[0].ConfigVersion);
+        Assert.Equal("v1", f.Server.Reports[^1].ConfigVersion);
+        Assert.Equal([false], f.Recovery.Set);
+    }
+
+    [Fact]
+    public async Task Turns_the_recovery_menu_off_and_keeps_it_off()
+    {
+        var f = new Fakes(Config with { RecoveryOff = true });
+        await f.Steps(3);
+        Assert.Equal([false], f.Recovery.Set);
+        Assert.True(f.Loop.State.RecoveryOff);
+
+        f.Recovery.On = true;                       // a large Windows update brought it back
+        await f.Steps(3);
+        Assert.Equal([false], f.Recovery.Set);      // looked at once an hour
+        await f.Steps(3, secondsApart: 1900);
+        Assert.Equal([false, false], f.Recovery.Set);
+    }
+
+    [Fact]
+    public async Task Turns_the_recovery_menu_back_on_only_if_it_turned_it_off()
+    {
+        var off = new Fakes(Config);
+        off.Recovery.On = false;
+        await off.Steps(3);
+        Assert.Empty(off.Recovery.Set);
+
+        var f = new Fakes(Config);                  // a lab PC that became a teacher PC
+        f.Recovery.On = false;
+        f.Loop.State.RecoveryOff = true;
+        await f.Steps(3);
+        Assert.Equal([true], f.Recovery.Set);
+        Assert.False(f.Loop.State.RecoveryOff);
+    }
+
+    [Fact]
+    public async Task A_recovery_menu_that_wont_go_off_is_reported_and_tried_again()
+    {
+        var f = new Fakes(Config with { RecoveryOff = true });
+        f.Recovery.Fails = true;
+        await f.Steps(3);
+        Assert.Equal([false], f.Recovery.Set);
+        Assert.False(f.Loop.State.RecoveryOff);
+        Assert.Contains(f.Server.Reports.SelectMany(r => r.Events).Concat(f.Loop.State.PendingEvents),
+            e => e.Kind == "error" && e.Data["what"] == "change the recovery environment");
+
+        f.Recovery.Fails = false;
+        await f.Steps(5, secondsApart: 200);
+        Assert.Equal([false, false], f.Recovery.Set);
+        Assert.True(f.Loop.State.RecoveryOff);
     }
 
     [Fact]
@@ -1401,6 +1462,23 @@ public class AgentLoopTests
 
         public int Resumed;
         void ILanguage.ResumeUpdates() => Resumed++;
+    }
+
+    sealed class FakeRecovery : IRecovery
+    {
+        public bool On = true;
+        public bool Fails;
+        public readonly List<bool> Set = [];
+
+        public bool IsOn() => On;
+
+        public Task SetAsync(bool on, CancellationToken ct)
+        {
+            Set.Add(on);
+            if (Fails) return Task.FromException(new InvalidOperationException("no recovery partition"));
+            On = on;
+            return Task.CompletedTask;
+        }
     }
 
     sealed class FakeUpdates : IWindowsUpdates

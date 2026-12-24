@@ -30,6 +30,7 @@ the old one `Superseded by NNNN`.
 | 0020 | The USB stick can install a lab PC without anyone at it         | Accepted |
 | 0021 | The server's data can live on its own volumes, on a RAID array   | Accepted |
 | 0022 | The dashboard from outside the school, through a tunnel and nginx | Accepted |
+| 0023 | A lab PC goes on the network only under its registered name and address | Proposed |
 
 ## Template
 

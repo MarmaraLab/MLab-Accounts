@@ -247,6 +247,7 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
         RunVeyon(cfg, now);
         RunWallpaper(cfg, now, ct);
         RunLanguage(cfg, now, ct);
+        RunRecovery(cfg, now, ct);
         RunApps(cfg, now, ct);
         RunActivity(cfg, sessions, now);
         if (_checkIn is null && now >= _nextCheckIn) BeginCheckIn(sessions, interfaces, now, ct);
@@ -1031,7 +1032,8 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
         var report = new StatusReport
         {
             AgentVersion = version,
-            ConfigVersion = _state.Config?.Version,
+            // Not after an update of the agent: the server then sends the whole config again.
+            ConfigVersion = _state.ConfigSavedBy == version ? _state.Config?.Version : null,
             Time = now,
             Sessions = sessions,
             Wifi = interfaces.Select(i => new WifiStatus(i.Description, i.SoftwareRadioOn, i.HardwareRadioOn, i.Connected, i.Ssid)).ToList(),
@@ -1100,6 +1102,7 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
             _nextWipe = DateTimeOffset.MinValue;
         }
         _state.Config = config;
+        _state.ConfigSavedBy = version;
         _dirty = true;
         _nextWifiApply = _nextVeyonApply = DateTimeOffset.MinValue;
         log.LogInformation("Config {Version} applied", config.Version);

@@ -1,5 +1,6 @@
 # Runs once on a PC installed from the MLab USB stick (ADR 0019), at the administrator's first
-# sign-in: the PC's name, the Wi-Fi (from the next start), and a desktop shortcut that joins the domain later. Setup has copied
+# sign-in: the PC's name and network address, and two desktop shortcuts, to connect the Wi-Fi and to
+# join the domain. The Wi-Fi stays off until the first one (ADR 0023). Setup has copied
 # it to C:\MLab with the rest of the kit, so the stick can be gone by now (ADR 0020).
 $ErrorActionPreference = 'Stop'
 trap { Write-Host "error: $_" -ForegroundColor Red; Read-Host 'Press Enter to close' | Out-Null; exit 1 }
@@ -21,31 +22,36 @@ $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
 Set-ItemProperty $winlogon AutoAdminLogon '0'
 Remove-ItemProperty $winlogon AutoLogonCount, DefaultPassword -ErrorAction SilentlyContinue
 
-Step 'Settings and the shortcut'
+Step 'Settings and the shortcuts'
 # Plugged in, a lab PC doesn't sleep: an asleep PC can't be reached or updated.
 & powercfg.exe /change standby-timeout-ac 0
 
 $shell = New-Object -ComObject WScript.Shell
-$link = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'MLab - Join.lnk'))
-$link.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-$link.Arguments = '-NoProfile -ExecutionPolicy Bypass -File C:\MLab\join.ps1'
-$link.Save()
-# "Run as administrator", which the shortcut object has no setting for: without it the script can't
-# be read, since only administrators may open C:\MLab.
-$bytes = [IO.File]::ReadAllBytes($link.FullName)
-$bytes[0x15] = $bytes[0x15] -bor 0x20
-[IO.File]::WriteAllBytes($link.FullName, $bytes)
+foreach ($item in ('MLab - Connect', 'connect.ps1'), ('MLab - Join', 'join.ps1')) {
+    $link = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) "$($item[0]).lnk"))
+    $link.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    $link.Arguments = "-NoProfile -ExecutionPolicy Bypass -File C:\MLab\$($item[1])"
+    $link.Save()
+    # "Run as administrator", which the shortcut object has no setting for: without it the script can't
+    # be read, since only administrators may open C:\MLab.
+    $bytes = [IO.File]::ReadAllBytes($link.FullName)
+    $bytes[0x15] = $bytes[0x15] -bor 0x20
+    [IO.File]::WriteAllBytes($link.FullName, $bytes)
+}
 
 Step "This PC's name"
-$serial = (Get-CimInstance Win32_BIOS).SerialNumber
+. (Join-Path $kit 'network.ps1')
+$serial = Get-Serial
 Note "Serial number: $serial"
-$name = $null
+$name = $entry = $null
 $list = Join-Path $kit 'pcs.txt'
 if (Test-Path $list) {
-    $plain = $serial.ToUpperInvariant() -replace '[^A-Z0-9]'
-    $name = Get-Content $list | ForEach-Object { , ($_ -split ' ') } | Where-Object { $plain -and $_[0] -eq $plain } |
-        ForEach-Object { $_[1] } | Select-Object -First 1
-    if (-not $name) { Note 'Not on the list of PCs.' }
+    $entry = Find-Pc $list
+    if ($entry) {
+        $name = $entry.Name
+        # Only this PC's line stays, for connect.ps1.
+        "$serial $name $($entry.Mac)".Trim() | Set-Content (Join-Path $kit 'pc.txt')
+    } else { Note 'Not on the list of PCs.' }
     Remove-Item $list
 }
 while (-not $name) {
@@ -57,20 +63,17 @@ while (-not $name) {
 if ($name -ne $env:COMPUTERNAME) { Rename-Computer -NewName $name -Force -WarningAction SilentlyContinue }
 Note "$name, after the restart."
 
-# Not before the restart: until then the PC would be on the school's network under its temporary name.
-if (Test-Path (Join-Path $kit 'wifi.xml')) {
-    Step 'Wi-Fi'
-    $run = New-ScheduledTaskAction -Execute 'powershell.exe' `
-        -Argument "-NoProfile -ExecutionPolicy Bypass -File $kit\wifi.ps1 -Name $name"
-    $limits = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-    Register-ScheduledTask -TaskName 'MLab Wi-Fi' -Action $run -Trigger (New-ScheduledTaskTrigger -AtStartup) `
-        -User 'S-1-5-18' -RunLevel Highest -Settings $limits -Force | Out-Null
-    Note 'It connects by itself after the restart.'
+Step 'Network addresses'
+$settings = Get-Content (Join-Path $kit 'kit.json') -Raw | ConvertFrom-Json
+$wifi = Get-WifiAdapter
+if ($settings.setMac -and $entry.Mac -and $wifi) {
+    try { Set-AdapterMac $wifi $entry.Mac } catch { Note "$_ (MLab - Connect tries again)" }
 }
+Save-Pc $name
 
 Stop-Transcript | Out-Null
 Write-Host ''
 Write-Host 'Done. The PC restarts in 15 seconds. If the USB stick is still in, take it out.' -ForegroundColor Green
-Write-Host 'Then let Windows Update finish, and run "MLab - Join" on the desktop.' -ForegroundColor Green
+Write-Host 'Then, on the desktop: "MLab - Connect", let Windows Update finish, "MLab - Join".' -ForegroundColor Green
 Start-Sleep 15
 Restart-Computer -Force

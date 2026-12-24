@@ -1,7 +1,7 @@
 """Builds the config each agent gets (the JSON form of MLab.Agent.Core's AgentConfig).
 
 A teacher PC (role "teacher") gets a different config from a lab PC: no offline account, no
-profile wipe or shared-folder cleanup, no Wi-Fi lock, Veyon Master's settings on top of the lab
+profile wipe or shared-folder cleanup, no Wi-Fi lock, Windows' recovery menu left on, Veyon Master's settings on top of the lab
 PCs' Veyon config, and the room list Veyon Master shows.
 """
 
@@ -61,6 +61,8 @@ def build(s: Settings, room: Room | None, apps: list[App] | None = None, role: s
         cfg["wifi"] = wifi
     cfg["wipe"] = {"enabled": s.wipe_enabled and not teacher, "keep": list(s.wipe_keep),
                    "shared": s.wipe_shared and not teacher, "keepPaths": list(s.wipe_keep_paths)}
+    if s.recovery_off and not teacher:
+        cfg["recoveryOff"] = True
     if s.veyon_config:
         cfg["veyon"] = _veyon(s, room, teacher)
     if activity_parts and not teacher:

@@ -63,7 +63,7 @@ Keep a copy of `deploy/.env` away from the server: it holds the backup password.
 On each PC:
 
 1. Start it from the stick (F12 on a ThinkPad), with nothing else plugged in: no network cable either, or the
-   PC is on the network under a temporary name. The Wi-Fi starts only once it has its own. If the disk page comes
+   PC is on the network under a temporary name. If the disk page comes
    up, delete every partition of the internal disk, choose the empty space that's left and press
    Next. **Everything on that disk is lost, and Setup deletes without asking again.** Leave the
    stick's own line, `MLAB-USB`, alone.
@@ -72,7 +72,12 @@ On each PC:
    the PC on.
 3. After 15 to 20 minutes it signs in by itself. If it isn't on the list it asks for its name (press
    Esc if the Start menu covers the window). Then it restarts.
-4. Let Windows Update finish. Then run "MLab - Join" on the desktop: it does what
+4. If the network has a list of PCs (ADR 0023): plug any USB drive in and run "MLab - Connect" on the desktop. It
+   saves the PC's name and Wi-Fi address there. Leave the question empty for now. After the last PC,
+   `pc/make-usb.sh --collect list.csv /run/media/you/DRIVE...` makes one list for the network's owner.
+5. Once they've entered it, copy the list as `pcs.csv` into the drive's `MLab-PCs` folder and run "MLab - Connect" on
+   each PC again, with the drive in: it checks the PC against the list and turns the Wi-Fi on.
+6. Let Windows Update finish. Then run "MLab - Join" on the desktop: it does what
    the next section describes.
 
 Once the school has its Education key, on each PC as an administrator: `slmgr /ipk <key>`, then

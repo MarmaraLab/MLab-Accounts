@@ -28,7 +28,7 @@ public sealed partial class AgentLoop
     /// <summary>Nobody at the PC, the server in reach, and nothing else going on.</summary>
     bool Quiet(IReadOnlyList<SessionInfo> sessions) =>
         _checkedIn && _checkInFailures == 0 && _checkIn is null && sessions.Count == 0 && !OfflineModeOn
-        && _appInstall is null && _languageSet is null && _sweep is null && _wipePendingSince is null
+        && _appInstall is null && _languageSet is null && _recoverySet is null && _sweep is null && _wipePendingSince is null
         && _updateSearch is null && _updateGet is null;
 
     void RunWindowsUpdates(AgentConfig? cfg, IReadOnlyList<SessionInfo> sessions, DateTimeOffset now, CancellationToken ct)

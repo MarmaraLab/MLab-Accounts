@@ -9,6 +9,8 @@ screen monitoring. Our agent handles the rest:
   scheduled tasks.
 - **Offline classroom unlock (ADR 0005):** when the DC has been unreachable for 2 minutes, enables
   a shared local account. Its password is `Lab` plus a TOTP code with a 10-minute step.
+- **Reset option (ADR 0023):** turns Windows' recovery environment off, so nobody can reset the PC from the sign-in screen,
+  and looks once an hour that it still is. Uninstalling the agent turns it back on.
 - **Clock:** asks Windows to sync with the DC whenever the DC answers after start or an outage.
   Windows tries once at boot, usually before the Wi-Fi is up, and then waits 15 minutes.
 - **Wi-Fi lock:**

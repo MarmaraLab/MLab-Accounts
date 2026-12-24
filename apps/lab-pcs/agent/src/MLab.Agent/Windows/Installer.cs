@@ -73,6 +73,11 @@ internal static class Installer
         if (state.LockedSsids is { } locked) new WinWifi(NullLogger.Instance).ClearFilters(locked);
         if (state.OfflineAccount is { } account) new WinOfflineAccount().Disable(account);
         if (state.UpdatesManaged) new WinUpdates().SetManaged(false);
+        if (state.RecoveryOff)
+        {
+            try { new WinRecovery().Set(true); }
+            catch (Exception e) { Console.Error.WriteLine($"Couldn't turn Windows' recovery environment back on (reagentc /enable): {e.Message}"); }
+        }
         if (state.WebLogOn) new WinActivity().SetWebLog(false); // stops and clears the DNS log
         var shared = new WinSharedFolders();
         var notReopened = 0;
