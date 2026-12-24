@@ -175,7 +175,8 @@ def cmd_rooms(args: argparse.Namespace, settings: Settings, db: Database) -> int
     if args.action == "add":
         if db.room(name):
             raise UserError(f"room {name} already exists")
-        db.add_room(name, codes.new_secret(), utc_now(), veyonkeys.new_private_key())
+        if not db.add_room(name, codes.new_secret(), utc_now(), veyonkeys.new_private_key()):
+            raise UserError(f"room {name} already exists")
         _changed(db, "room added", name)
         print(f"Room {name} created. Put PCs in it with `mlab-pcs assign {name} PC...` and give its")
         print(f"teachers the codes with `mlab-pcs enroll {name}`.")

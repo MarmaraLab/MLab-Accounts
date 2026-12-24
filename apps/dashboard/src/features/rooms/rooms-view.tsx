@@ -1,9 +1,9 @@
 "use client"
 
-import { useState } from "react"
+import { useState, type FormEvent } from "react"
 import useSWR, { useSWRConfig } from "swr"
 import { toast } from "sonner"
-import { KeyRoundIcon, PencilIcon } from "lucide-react"
+import { KeyRoundIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
 
 import { send, type Person, type Room } from "@/lib/api"
 import { useMe } from "@/components/session"
@@ -15,13 +15,28 @@ import {
   Dialog,
   DialogClose,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { OfflineCodeDialog } from "./offline-code"
+
+/** Room names go into key and file names on the PCs: "Bilgisayar Lab 1" becomes bilgisayar-lab-1 while typing. */
+function roomName(text: string): string {
+  const ascii: Record<string, string> = { ç: "c", ğ: "g", ı: "i", ö: "o", ş: "s", ü: "u" }
+  return text
+    .toLocaleLowerCase("tr")
+    .replace(/[çğıöşü]/g, (letter) => ascii[letter])
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-/, "")
+    .slice(0, 32)
+}
 
 export function RoomsView() {
   const me = useMe()
@@ -29,6 +44,8 @@ export function RoomsView() {
   const { data, error, isLoading } = useSWR<{ rooms: Room[] }>("/rooms")
   const [editing, setEditing] = useState<Room | null>(null)
   const [code, setCode] = useState<string | null>(null)
+  const [adding, setAdding] = useState(false)
+  const [removing, setRemoving] = useState<Room | null>(null)
 
   return (
     <>
@@ -39,7 +56,13 @@ export function RoomsView() {
             ? undefined
             : "Değişiklik için yöneticiye başvurun."
         }
-      />
+      >
+        {admin && (
+          <Button onClick={() => setAdding(true)}>
+            <PlusIcon /> Derslik ekle
+          </Button>
+        )}
+      </PageHeader>
       {error ? (
         <LoadError error={error} />
       ) : isLoading || !data ? (
@@ -86,9 +109,14 @@ export function RoomsView() {
                         <KeyRoundIcon />
                       </Button>
                       {admin && (
-                        <Button variant="ghost" size="icon-sm" aria-label={`${room.name} öğretmenleri`} onClick={() => setEditing(room)}>
-                          <PencilIcon />
-                        </Button>
+                        <>
+                          <Button variant="ghost" size="icon-sm" aria-label={`${room.name} öğretmenleri`} title="Öğretmenler" onClick={() => setEditing(room)}>
+                            <PencilIcon />
+                          </Button>
+                          <Button variant="ghost" size="icon-sm" aria-label={`${room.name} dersliğini sil`} title="Sil" onClick={() => setRemoving(room)}>
+                            <Trash2Icon />
+                          </Button>
+                        </>
                       )}
                     </div>
                   </TableCell>
@@ -99,10 +127,114 @@ export function RoomsView() {
         </div>
       )}
       {admin && editing && <TeachersDialog room={editing} onClose={() => setEditing(null)} />}
+      {admin && adding && <AddRoomDialog onClose={() => setAdding(false)} />}
+      {admin && removing && <RemoveRoomDialog room={removing} onClose={() => setRemoving(null)} />}
       {code && data && (
         <OfflineCodeDialog rooms={data.rooms.map((r) => r.name)} room={code} onClose={() => setCode(null)} />
       )}
     </>
+  )
+}
+
+/** A room is in /me too: the other pages' room lists come from there. */
+function useRefreshRooms() {
+  const { mutate } = useSWRConfig()
+  return () => Promise.all(["/rooms", "/me", "/pcs"].map((key) => mutate(key)))
+}
+
+function AddRoomDialog({ onClose }: { onClose: () => void }) {
+  const refresh = useRefreshRooms()
+  const [name, setName] = useState("")
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      const room = await send<Room>("POST", "/rooms", { name: name.replace(/-$/, "") })
+      await refresh()
+      toast.success(`${room.name} eklendi`)
+      onClose()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "bir sorun oluştu")
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
+      <DialogContent className="sm:max-w-sm">
+        <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
+          <DialogHeader>
+            <DialogTitle>Derslik ekle</DialogTitle>
+          </DialogHeader>
+          <div className="grid gap-2">
+            <Label htmlFor="room-name">Ad</Label>
+            <Input
+              id="room-name"
+              value={name}
+              onChange={(e) => setName(roomName(e.target.value))}
+              placeholder="lab-1"
+              autoComplete="off"
+              spellCheck={false}
+              autoFocus
+            />
+            <p role="alert" className="text-destructive text-sm empty:hidden">
+              {error}
+            </p>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+              Vazgeç
+            </Button>
+            <Button type="submit" disabled={busy || !name}>
+              {busy && <Spinner />} Ekle
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function RemoveRoomDialog({ room, onClose }: { room: Room; onClose: () => void }) {
+  const refresh = useRefreshRooms()
+  const [busy, setBusy] = useState(false)
+
+  async function remove() {
+    setBusy(true)
+    try {
+      await send("DELETE", `/rooms/${encodeURIComponent(room.name)}`)
+      await refresh()
+      toast.success(`${room.name} silindi`)
+      onClose()
+    } catch (e) {
+      toast.error("Silinemedi", { description: e instanceof Error ? e.message : undefined })
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{room.name} silinsin mi?</DialogTitle>
+          {room.pcs > 0 && (
+            <DialogDescription>{room.pcs} bilgisayar dersliksiz kalır ve derslik kodu onlarda çalışmaz.</DialogDescription>
+          )}
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={onClose}>
+            Vazgeç
+          </Button>
+          <Button variant="destructive" disabled={busy} onClick={() => void remove()}>
+            {busy && <Spinner />} Sil
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
 

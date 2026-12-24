@@ -429,10 +429,11 @@ class Database:
 
     # --- Rooms ---------------------------------------------------------------------------
 
-    def add_room(self, name: str, secret: str, now: datetime, veyon_key: str | None = None) -> None:
+    def add_room(self, name: str, secret: str, now: datetime, veyon_key: str | None = None) -> bool:
+        """False if there's one with this name already."""
         with self.connect() as conn:
-            conn.execute("INSERT INTO room (name, secret, created_at, veyon_key) VALUES (?, ?, ?, ?)",
-                         (name, secret, iso(now), veyon_key))
+            return conn.execute("INSERT INTO room (name, secret, created_at, veyon_key) VALUES (?, ?, ?, ?) "
+                                "ON CONFLICT (name) DO NOTHING", (name, secret, iso(now), veyon_key)).rowcount == 1
 
     def set_room_veyon_key(self, name: str, private_pem: str) -> bool:
         with self.connect() as conn:

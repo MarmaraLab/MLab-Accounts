@@ -159,6 +159,7 @@ def test_teachers_see_their_rooms_only_and_change_nothing(client: TestClient) ->
 
     for method, path, body in (("PATCH", "/api/manage/pcs/LAB1-PC01", {"role": "teacher"}),
                                ("PUT", "/api/manage/rooms/lab-1/teachers", {"teachers": []}),
+                               ("POST", "/api/manage/rooms", {"name": "lab-9"}), ("DELETE", "/api/manage/rooms/lab-1", None),
                                ("PUT", "/api/manage/activity/switch", {"on": ["web"]}),
                                ("POST", "/api/manage/apps", {"id": "Example.Zipper"}),
                                ("DELETE", "/api/manage/apps/Example.Zipper", None)):
@@ -362,3 +363,24 @@ def test_staff_download_the_program(settings: Settings, world: Database, auth, d
     r = client.get("/api/manage/teacher-app")
     assert r.content == b"synthetic teacher program"
     assert r.headers["content-disposition"] == 'attachment; filename="mlab-teacher-0.1.0.exe"'
+
+
+def test_admins_add_and_remove_rooms(client: TestClient, world: Database) -> None:
+    sign_in(client, "bt-yonetici")
+    r = client.post("/api/manage/rooms", json={"name": "lab-9"}, headers=WRITE)
+    assert r.status_code == 201 and r.json() == {"name": "lab-9", "pcs": 0, "teachers": []}
+    room = world.room("lab-9")
+    assert room is not None and room.secret and room.veyon_key and room.secret != world.room("lab-1").secret
+    assert room.secret not in r.text
+    assert client.post("/api/manage/rooms", json={"name": "lab-9"}, headers=WRITE).status_code == 409
+    assert world.room("lab-9").secret == room.secret
+    for bad in ("Lab 9", "", "-lab", "none", "ğ", "a" * 33, 9, None):
+        assert client.post("/api/manage/rooms", json={"name": bad}, headers=WRITE).status_code == 400, bad
+    assert client.post("/api/manage/rooms", json={"name": "lab-10"}).status_code == 403  # not from our page
+
+    assert client.patch("/api/manage/pcs/LAB1-PC01", json={"room": "lab-9"}, headers=WRITE).status_code == 200
+    assert client.delete("/api/manage/rooms/lab-9", headers=WRITE).status_code == 200
+    assert client.delete("/api/manage/rooms/lab-9", headers=WRITE).status_code == 404
+    pc = next(p for p in client.get("/api/manage/pcs").json()["pcs"] if p["name"] == "LAB1-PC01")
+    assert pc["room"] is None
+    assert [c["action"] for c in client.get("/api/manage/changes").json()["changes"]][:3] == ["room removed", "PC changed", "room added"]

@@ -34,7 +34,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from mlab_pcs import actions, agentconfig, catalog, codes, raid, winget, winupdates
+from mlab_pcs import actions, agentconfig, catalog, codes, raid, veyonkeys, winget, winupdates
 from mlab_pcs.accounts import Proxy
 from mlab_pcs.auth import Authenticator
 from mlab_pcs.config import ACTIVITY_KINDS, ROLE_NAMES, UPDATE_MODES, Settings, activity_kinds, activity_text, valid_room
@@ -560,6 +560,37 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
                     for room, count in db.rooms() if mine is None or room.name in mine]
         return JSONResponse({"rooms": await run_in_threadpool(collect)})
 
+    async def add_room(request: Request, session: WebSession) -> Response:
+        """A room with an offline secret and a Veyon key pair of its own, as `mlab-pcs rooms add`."""
+        body = await _body(request)
+        name = body.get("name") if body else None
+        if not isinstance(name, str) or not valid_room(name) or name == "none":   # "none": the CLI's word for no room
+            return error("derslik adı küçük harf (a-z), rakam ve '-' içerebilir, en çok 32 karakter", 400)
+
+        def add() -> bool:
+            if db.room(name) is not None:   # before making a key, which takes a moment
+                return False
+            if not db.add_room(name, codes.new_secret(), now(), veyonkeys.new_private_key()):
+                return False
+            changed(session, "room added", name)
+            return True
+        if not await run_in_threadpool(add):
+            return error(f"{name} zaten var", 409)
+        return JSONResponse({"name": name, "pcs": 0, "teachers": []}, 201)
+
+    async def remove_room(request: Request, session: WebSession) -> Response:
+        """Its PCs stay, in no room, so their offline unlock turns off."""
+        name = request.path_params["room"]
+
+        def remove() -> bool:
+            if not valid_room(name) or not db.remove_room(name):
+                return False
+            changed(session, "room removed", name)
+            return True
+        if not await run_in_threadpool(remove):
+            return error(f"böyle bir derslik yok: {name}", 404)
+        return JSONResponse({"ok": True})
+
     async def set_teachers(request: Request, session: WebSession) -> Response:
         room = request.path_params["room"]
         body = await _body(request)
@@ -975,6 +1006,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/pcs/{{pc}}/lock", guard(pc_lock, write=True), methods=["PUT"]),
         Route(f"{p}/pcs/{{pc}}/events", guard(pc_events, admin=True), methods=["GET"]),
         Route(f"{p}/rooms", guard(list_rooms), methods=["GET"]),
+        Route(f"{p}/rooms", guard(add_room, admin=True, write=True), methods=["POST"]),
+        Route(f"{p}/rooms/{{room}}", guard(remove_room, admin=True, write=True), methods=["DELETE"]),
         Route(f"{p}/rooms/{{room}}/teachers", guard(set_teachers, admin=True, write=True), methods=["PUT"]),
         Route(f"{p}/rooms/{{room}}/code", guard(room_code), methods=["GET"]),
         Route(f"{p}/rooms/{{room}}/enroll", guard(room_enroll), methods=["GET"]),
