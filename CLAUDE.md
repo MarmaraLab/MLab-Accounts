@@ -117,7 +117,7 @@ ADRs 0001–0022 and 0024 are accepted, 0023 is proposed.
    (`deploy/web/`, service `signin`); Authelia moved to the loopback and still checks passwords and codes. Its own page
    stays at `/?authelia=1` and answers while the PC server is down. A temporary password is replaced on the page, any other from
    the dashboard's user menu, by the PC server over Kerberos with the current password.
-   Tested in a VM (2026-12-24), not yet on the school's server.
+   Tested in a VM and live on the school's server (2026-12-24).
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 
