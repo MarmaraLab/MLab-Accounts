@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0021 are accepted.
+ADRs 0001–0022 are accepted.
 
 1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
@@ -107,7 +107,7 @@ ADRs 0001–0021 are accepted.
 21. **Data volumes**: ADR 0021. `deploy/make-volumes.sh` divides a disk or RAID array into two LVM
    volumes: home folders (XFS) and, with `MLAB_STATE_DEVICE`, all of `/var/lib/mlab` (ext4). Docker,
    backups and the timers don't run while a volume is missing.
-22. **Dashboard from outside**: ADR 0022 (proposed). `MLAB_PUBLIC_WEB` (off by default): `panel.<domain>` and
+22. **Dashboard from outside**: ADR 0022. `MLAB_PUBLIC_WEB` (off by default): `panel.<domain>` and
    `auth.<domain>` through a tunnel and nginx that already run on the server and aren't ours; `bootstrap.sh` only
    writes nginx's site file (`deploy/nginx/mlab.conf`). Password and second factor for everyone, staff only, no agents' API.
    Tested in a VM (2026-12-24), not through Cloudflare.

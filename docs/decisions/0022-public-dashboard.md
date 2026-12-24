@@ -1,6 +1,6 @@
 # 0022: The dashboard from outside the school, through a tunnel and nginx
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-24
 
 ## Context
