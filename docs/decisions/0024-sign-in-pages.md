@@ -1,6 +1,6 @@
 # 0024: Our own sign-in page in front of Authelia
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-24
 
 ## Context
