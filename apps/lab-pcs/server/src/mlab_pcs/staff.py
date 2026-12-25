@@ -23,6 +23,7 @@ ACCOUNTS = "accounts"   # account admins (ADR 0010): not a lab PC role, a right 
 
 # LDAP_MATCHING_RULE_IN_CHAIN: members of a group, nested ones included.
 _IN_CHAIN = "1.2.840.113556.1.4.1941"
+_DISABLED = 0x2   # userAccountControl: ACCOUNTDISABLE
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,7 @@ class Person:
     name: str                    # the display name, or the account name when there's none
     role: str | None = None      # admin, teacher, or None: no lab PC role
     accounts: bool = False       # an account admin (ADR 0010)
+    active: bool = True          # not disabled
     must_change: bool = False    # their password is a temporary one, to be changed at the next sign-in
 
     @property
@@ -112,7 +114,7 @@ class LdapDirectory:
                 groups = self._groups(conn)
                 conn.search(self.s.base_dn(), f"(&(objectCategory=person)(objectClass=user)"
                             f"(sAMAccountName={escape_filter_chars(account)}))",
-                            attributes=["sAMAccountName", "displayName", "pwdLastSet"])
+                            attributes=["sAMAccountName", "displayName", "pwdLastSet", "userAccountControl"])
                 if not (users := _entries(conn)):
                     return None
                 user = users[0]
@@ -126,6 +128,7 @@ class LdapDirectory:
         grants = set().union(*(groups[sid][0] for sid in sids if sid in groups))
         return Person(_text(user, "sAMAccountName") or account, _text(user, "displayName") or account,
                       ADMIN if ADMIN in grants else TEACHER if TEACHER in grants else None, ACCOUNTS in grants,
+                      active=not int(_text(user, "userAccountControl") or 0) & _DISABLED,
                       must_change=_text(user, "pwdLastSet") == "0")
 
     def staff(self) -> list[Person]:

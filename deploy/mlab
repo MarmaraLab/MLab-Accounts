@@ -4,6 +4,7 @@
 #   mlab registry ...      mlab-registry (e.g. mlab registry import /var/lib/mlab/registry/import/list.xlsx)
 #   mlab pcs ...           mlab-pcs (e.g. mlab pcs rooms list)
 #   mlab samba-tool ...    samba-tool in the DC
+#   mlab second-factor off <username>   for a lost phone: they then sign in with the password only
 #   mlab first-admin <name.surname> "<Full name>"   the first staff admin, with a one-time password
 set -euo pipefail
 DEPLOY=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
@@ -20,6 +21,14 @@ case "${1:-}" in
   registry) shift; compose exec "${tty[@]}" registry /opt/mlab-registry/venv/bin/mlab-registry "$@" ;;
   pcs) shift; compose exec "${tty[@]}" pcs /opt/mlab-pcs/venv/bin/mlab-pcs --env /nonexistent/.env "$@" ;;
   samba-tool) shift; compose exec "${tty[@]}" dc samba-tool "$@" ;;
+  second-factor)
+    [ $# -eq 3 ] && [ "$2" = off ] || die "usage: mlab second-factor off <username>"
+    for kind in "totp delete $3" "webauthn delete $3 --all"; do
+      # shellcheck disable=SC2086  # separate words; usernames have no spaces
+      compose exec -T authelia authelia storage user $kind 2>&1 | grep -E '^(Successfully|Error:)' || true
+    done
+    compose exec -T pcs /opt/mlab-pcs/venv/bin/mlab-pcs --env /nonexistent/.env second-factor off "$3"
+    ;;
   first-admin)
     [ $# -eq 3 ] || die 'usage: mlab first-admin <name.surname> "<Full name>"'
     name=$2 full=$3

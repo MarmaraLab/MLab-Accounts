@@ -152,7 +152,29 @@ def test_signing_out_of_a_password_session_ends_authelias_too(web: TestClient, a
     assert "signout" not in web.post("/api/manage/logout").json()
 
 
-def test_admins_need_a_second_factor(web: TestClient, authelia: FakeAuthelia) -> None:
+def test_whoever_turned_a_second_factor_on_needs_it(web: TestClient, authelia: FakeAuthelia, world) -> None:
+    # Nobody has to have one (ADR 0026), admins included.
+    assert password_sign_in(web, authelia, "bt-yonetici", amr=["pwd"]).headers["location"] == "/accounts/"
+    web.cookies.clear()
+    # A code used once marks the account, however the second factor was added; case doesn't matter.
+    assert password_sign_in(web, authelia, "bt-yonetici", amr=["pwd", "otp", "mfa"]).headers["location"] == "/accounts/"
+    assert world.second_factor("BT-Yonetici")
+    web.cookies.clear()
+    assert password_sign_in(web, authelia, "bt-yonetici", amr=["pwd"]).headers["location"] == signed_out("mfa")
+    assert web.get("/api/manage/me").status_code == 401
+    assert password_sign_in(web, authelia, "ogretmen1", amr=["pwd"]).headers["location"] == "/accounts/"
+
+
+@pytest.fixture
+def strict(password_settings: Settings, world, auth, directory: FakeDirectory, clock, authelia: FakeAuthelia) -> TestClient:
+    s = dataclasses.replace(password_settings, oidc_mfa="admins")
+    app = create_app(s, world, auth, now=clock, directory=directory,
+                     oidc=Oidc(s, transport=httpx.MockTransport(authelia.handle)))
+    return TestClient(app, base_url="https://pcs.example.test:8443", follow_redirects=False)
+
+
+def test_a_server_can_still_ask_admins_for_one(strict: TestClient, authelia: FakeAuthelia) -> None:
+    web = strict
     for account in ("bt-yonetici", "hesap-yonetici"):
         web.cookies.clear()
         refused = password_sign_in(web, authelia, account, amr=["pwd"])

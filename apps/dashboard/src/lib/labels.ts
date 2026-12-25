@@ -5,6 +5,8 @@ const ACTIONS: Record<string, string> = {
   // PC server (ADR 0009)
   "PC changed": "Bilgisayar değişti",
   "own password changed": "Kendi şifresini değiştirdi",
+  "second factor on": "Doğrulama kodu açıldı",
+  "second factor off": "Doğrulama kodu kapatıldı",
   "PCs moved": "Bilgisayarlar taşındı",
   "PC role set": "Bilgisayar görevi",
   "PCs forgotten": "Bilgisayarlar silindi",

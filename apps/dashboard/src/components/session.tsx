@@ -18,7 +18,7 @@ type State =
 
 /** What the server's ?giris=<code> means, after a password sign-in that didn't finish (ADR 0012). */
 const PROBLEMS: Record<string, { title: string; text: string }> = {
-  mfa: { title: "Doğrulama kodu gerekli", text: "Yöneticiler şifreyle girerken doğrulama kodu da girer." },
+  mfa: { title: "Doğrulama kodu gerekli", text: "Şifreden sonra telefonunuzdaki kodu da girin." },
   denied: { title: "Bu hesapla girilemez", text: "Panel öğretmen ve yöneticiler içindir." },
   cancelled: { title: "Giriş yapılmadı", text: "Giriş iptal edildi." },
   unavailable: { title: "Şu an giriş yapılamıyor", text: "Biraz sonra tekrar deneyin." },

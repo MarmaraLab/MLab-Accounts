@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -227,6 +227,14 @@ CREATE TABLE shared_file (                    -- files admins share (ADR 0025), 
     expires_at TEXT,                          -- NULL: until it's deleted
     complete   INTEGER NOT NULL DEFAULT 0,    -- 0 while it's being uploaded
     downloads  INTEGER NOT NULL DEFAULT 0
+);
+""",
+    12: """
+CREATE TABLE profile (                        -- what staff keep about themselves (ADR 0026)
+    account       TEXT PRIMARY KEY COLLATE NOCASE,
+    second_factor INTEGER NOT NULL DEFAULT 0,  -- 1: a password alone doesn't let them in. Authelia holds the secret
+    photo         BLOB,                        -- a small JPEG
+    photo_at      TEXT
 );
 """,
 }
@@ -778,6 +786,44 @@ class Database:
     def end_web_session(self, id_hash: str) -> None:
         with self.connect() as conn:
             conn.execute("DELETE FROM web_session WHERE id_hash = ?", (id_hash,))
+
+    def end_other_web_sessions(self, account: str, keep_hash: str) -> int:
+        with self.connect() as conn:
+            return conn.execute("DELETE FROM web_session WHERE account = ? COLLATE NOCASE AND id_hash != ?",
+                                (account, keep_hash)).rowcount
+
+    # --- What staff keep about themselves (ADR 0026) -------------------------------------------
+
+    def second_factor(self, account: str) -> bool:
+        with self.connect() as conn:
+            row = conn.execute("SELECT second_factor FROM profile WHERE account = ?", (account,)).fetchone()
+        return bool(row and row[0])
+
+    def second_factors(self) -> list[str]:
+        with self.connect() as conn:
+            return [row[0] for row in conn.execute("SELECT account FROM profile WHERE second_factor ORDER BY account")]
+
+    def set_second_factor(self, account: str, on: bool) -> None:
+        with self.connect() as conn:
+            conn.execute("INSERT INTO profile (account, second_factor) VALUES (?, ?) "
+                         "ON CONFLICT (account) DO UPDATE SET second_factor = excluded.second_factor", (account, int(on)))
+
+    def photo(self, account: str) -> bytes | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT photo FROM profile WHERE account = ?", (account,)).fetchone()
+        return row[0] if row else None
+
+    def set_photo(self, account: str, photo: bytes | None, now: datetime) -> None:
+        with self.connect() as conn:
+            conn.execute("INSERT INTO profile (account, photo, photo_at) VALUES (?, ?, ?) ON CONFLICT (account) "
+                         "DO UPDATE SET photo = excluded.photo, photo_at = excluded.photo_at",
+                         (account, photo, iso(now) if photo else None))
+
+    def photos(self) -> dict[str, str]:
+        """Who has a photo: the account, in lower case, and when it was set."""
+        with self.connect() as conn:
+            rows = conn.execute("SELECT account, photo_at FROM profile WHERE photo IS NOT NULL").fetchall()
+        return {account.lower(): at for account, at in rows}
 
     def log_change(self, at: datetime, by: str, action: str, detail: str) -> None:
         with self.connect() as conn:

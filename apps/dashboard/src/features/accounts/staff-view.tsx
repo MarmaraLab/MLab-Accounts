@@ -8,6 +8,7 @@ import { EllipsisIcon, KeyRoundIcon, PencilIcon, UserCheckIcon, UserPlusIcon, Us
 import { ACCOUNTS, send, type Outcome, type StaffMember, type StaffRole } from "@/lib/api"
 import { formatTime } from "@/lib/format"
 import { useMe } from "@/components/session"
+import { PersonAvatar } from "@/components/person-avatar"
 import { SimpleSelect } from "@/components/simple-select"
 import { LoadError, PageHeader, TableSkeleton } from "@/components/states"
 import { Badge } from "@/components/ui/badge"
@@ -43,6 +44,7 @@ export function StaffView() {
   const me = useMe()
   const { mutate } = useSWRConfig()
   const { data, error, isLoading } = useSWR<{ staff: StaffMember[] }>(`${ACCOUNTS}/staff`)
+  const { data: photos } = useSWR<{ photos: Record<string, string> }>("/photos")
   const [editing, setEditing] = useState<StaffMember | "new" | null>(null)
   const [resetting, setResetting] = useState<StaffMember | null>(null)
   const [disabling, setDisabling] = useState<StaffMember | null>(null)
@@ -97,7 +99,12 @@ export function StaffView() {
                 const active = m.status === "active"
                 return (
                   <TableRow key={m.username} className={active ? undefined : "text-muted-foreground"}>
-                    <TableCell className="font-medium">{m.name}</TableCell>
+                    <TableCell className="font-medium">
+                      <span className="flex items-center gap-2">
+                        <PersonAvatar account={m.username} name={m.name} photo={photos?.photos[m.username.toLowerCase()]} />
+                        {m.name}
+                      </span>
+                    </TableCell>
                     <TableCell className="font-mono">{m.username}</TableCell>
                     <TableCell>
                       <div className="flex flex-wrap gap-1">

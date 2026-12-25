@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react"
+import { useEffect, useSyncExternalStore, type ComponentType, type ReactNode } from "react"
 import Image from "next/image"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
@@ -9,13 +9,13 @@ import useSWR from "swr"
 import {
   AppWindowIcon,
   ChevronsUpDownIcon,
+  CircleUserRoundIcon,
   DoorOpenIcon,
   DownloadIcon,
   FileUpIcon,
   FolderDownIcon,
   GraduationCapIcon,
   HistoryIcon,
-  KeyRoundIcon,
   LaptopIcon,
   MonitorPlayIcon,
   LogOutIcon,
@@ -31,10 +31,9 @@ import {
 import logo from "@/app/icon.svg"
 import { ACCOUNTS, TEACHER_APP_DOWNLOAD, type Me, type Review } from "@/lib/api"
 import { useTeacherApp } from "@/lib/teacher-app"
-import { OwnPasswordDialog } from "@/components/own-password"
+import { PersonAvatar } from "@/components/person-avatar"
 import { ServerAlerts } from "@/components/server-alerts"
 import { useMe, useSignOut } from "@/components/session"
-import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -107,6 +106,9 @@ const NAV: { label: string; items: NavItem[] }[] = [
   },
 ]
 
+/** Everyone's, from the user menu (ADR 0026). */
+const OWN_ACCOUNT = { href: "/account/", label: "Hesabım" }
+
 export function AppShell({ children }: { children: ReactNode }) {
   const me = useMe()
   const raw = usePathname()
@@ -116,7 +118,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     (group) => group.items.length > 0,
   )
   const items = groups.flatMap((group) => group.items)
-  const current = items.find((item) => item.href === path)
+  const current = path === OWN_ACCOUNT.href ? OWN_ACCOUNT : items.find((item) => item.href === path)
   const home = items[0]?.href ?? "/"
   // Open import decisions, for the badge on Import: account admins only.
   const { data: reviews } = useSWR<{ reviews: Review[] }>(accountAdmin(me) ? `${ACCOUNTS}/reviews` : null, {
@@ -204,22 +206,13 @@ function UserMenu() {
   const windows = useWindows()
   const { inApp } = useTeacherApp()
   const { theme, setTheme } = useTheme()
-  const [changing, setChanging] = useState(false)
-  const initials = me.name
-    .split(/\s+/)
-    .map((part) => part[0])
-    .join("")
-    .slice(0, 2)
-    .toLocaleUpperCase("tr")
 
   return (
     <SidebarMenu>
       <SidebarMenuItem>
         <DropdownMenu>
           <DropdownMenuTrigger render={<SidebarMenuButton size="lg" />}>
-            <Avatar className="size-8 rounded-lg">
-              <AvatarFallback className="rounded-lg">{initials}</AvatarFallback>
-            </Avatar>
+            <PersonAvatar account={me.account} name={me.name} photo={me.photo} />
             <div className="grid flex-1 text-left text-sm leading-tight">
               <span className="truncate font-medium">{me.name}</span>
               <span className="text-muted-foreground truncate text-xs">
@@ -249,21 +242,20 @@ function UserMenu() {
                 <DownloadIcon /> Programı indir
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem onClick={() => setChanging(true)}>
-              <KeyRoundIcon /> Şifre değiştir
+            <DropdownMenuItem render={<Link href={OWN_ACCOUNT.href} />}>
+              <CircleUserRoundIcon /> {OWN_ACCOUNT.label}
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => void signOut()}>
               <LogOutIcon /> Çıkış yap
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <OwnPasswordDialog open={changing} onClose={() => setChanging(false)} />
       </SidebarMenuItem>
     </SidebarMenu>
   )
 }
 
-function roleLabel(me: Me): string {
+export function roleLabel(me: Me): string {
   const lab = me.role === "admin" ? "Yönetici" : me.role === "teacher" ? "Öğretmen" : null
   const accounts = me.accounts.admin ? "Hesap yöneticisi" : null
   return [lab, accounts].filter(Boolean).join(", ")

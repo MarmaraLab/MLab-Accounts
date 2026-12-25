@@ -60,6 +60,7 @@ services:
   pcs:
     <<: *service
     image: mlab-pcs:local
+    group_add: ["10001"]   # may read Authelia's notices (lib/config.sh, ADR 0026)
     build: { context: .., dockerfile: deploy/images/pcs/Dockerfile }
     env_file: ${MLAB_STATE}/config/pcs.env
     environment:
@@ -67,6 +68,7 @@ services:
     volumes:
       - ${MLAB_STATE}/pcs:/var/lib/mlab/pcs
       - ${MLAB_STATE}/config/pcs:/var/lib/mlab/config/pcs:ro
+      - ${MLAB_STATE}/authelia/notices:/var/lib/mlab/authelia-notices:ro
     depends_on:
       dc: { condition: service_healthy }
       registry: { condition: service_healthy }

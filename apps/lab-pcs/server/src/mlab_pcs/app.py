@@ -37,7 +37,8 @@ from mlab_pcs.files import Shelf
 from mlab_pcs.oidc import Oidc
 from mlab_pcs.passwords import KerberosPasswords, Passwords
 from mlab_pcs.screens import Screens
-from mlab_pcs.staff import Directory
+from mlab_pcs.secondfactor import SecondFactor
+from mlab_pcs.staff import Directory, DirectoryError
 from mlab_pcs.db import MESSAGE_DAYS, Activity, Database, Event, InstalledApp, WinUpdate, iso, utc_now
 
 log = logging.getLogger(__name__)
@@ -223,7 +224,7 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
                now: Callable[[], datetime] = utc_now, directory: Directory | None = None,
                registry_transport: Any = None, oidc: Oidc | None = None,
                screens: Screens | None = None, public_oidc: Oidc | None = None,
-               passwords: Passwords | None = None) -> Starlette:
+               passwords: Passwords | None = None, second_factor: SecondFactor | None = None) -> Starlette:
     async def authenticate(request: Request) -> tuple[str, str, dict[str, str]] | Response:
         """(PC name, principal, mutual-auth headers) for a computer of our realm, or the refusal."""
         auth = await run_in_threadpool(authenticator.authenticate, request.headers.get("authorization"))
@@ -287,6 +288,17 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
     async def healthz(request: Request) -> Response:
         return PlainTextResponse("ok")
 
+    def forget_photos() -> None:
+        """Removes the photos of people who no longer work here (ADR 0026)."""
+        try:
+            for account in db.photos():
+                person = directory.lookup(account)
+                if person is None or not person.active or not person.allowed:
+                    db.set_photo(account, None, now())
+                    log.info("Removed %s's photo: no longer staff", account)
+        except DirectoryError as e:
+            log.warning("Checking whose photos to keep: %s", e)
+
     @contextlib.asynccontextmanager
     async def lifespan(app: Starlette):
         async def prune() -> None:
@@ -313,6 +325,8 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
                             log.info("Removed %d shared files: past their time, or never finished", removed)
                     except OSError as e:
                         log.error("Clearing old shared files: %s", e)
+                if directory is not None:
+                    await run_in_threadpool(forget_photos)
                 await asyncio.sleep(3600)
 
         task = asyncio.create_task(prune())
@@ -329,13 +343,15 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
         public_oidc = Oidc(settings.public_side())
     if passwords is None and settings.realm:
         passwords = KerberosPasswords(settings.realm)
+    if second_factor is None and settings.second_factor_on:
+        second_factor = SecondFactor(settings)
     if screens is None and settings.screens_on:
         screens = Screens(settings)
     if settings.veyon_config:
         ensure_room_keys(db)
     shelf = Shelf(Path(settings.files_dir), settings.files_max_gb * 1024**3, db) if settings.files_dir else None
     dashboard_routes, jobs = manage.routes(settings, db, authenticator, directory, now, registry_transport, oidc,
-                                           screens, public_oidc, passwords, shelf)
+                                           screens, public_oidc, passwords, shelf, second_factor)
     routes = [Route("/api/agent/checkin", checkin, methods=["POST"]),
               Route("/api/agent/wallpaper", wallpaper, methods=["GET"]),
               Route("/api/agent/apps/{sha256}", installer, methods=["GET"]),

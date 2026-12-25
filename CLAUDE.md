@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0022, 0024 and 0025 are accepted, 0023 is proposed.
+ADRs 0001–0022, 0024 and 0025 are accepted, 0023 and 0026 are proposed.
 
 1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
@@ -71,7 +71,7 @@ ADRs 0001–0022, 0024 and 0025 are accepted, 0023 is proposed.
    (2026-12-20); Let's Encrypt for the public names isn't built yet.
 12. **Password sign-in**: ADR 0012. Teachers and admins can open the dashboard from
    their own devices on the school network: Authelia checks the password (and a second factor for
-   admins), and the PC server, an OIDC client, still reads roles from AD. School PCs keep the
+   whoever turned one on, item 26), and the PC server, an OIDC client, still reads roles from AD. School PCs keep the
    Windows sign-in. Tested on the trial (2026-12-20). Its page and changing passwords: item 24.
 13. **Screens in the dashboard**: ADR 0013. "Ekranlar": a room's thumbnails, a live
    view of one PC (MJPEG) and its screen lock, through Veyon's WebAPI in a container next to the
@@ -110,7 +110,7 @@ ADRs 0001–0022, 0024 and 0025 are accepted, 0023 is proposed.
    (`mlab_pcs/raid.py` reads `/sys/block`); steps in `deploy/README.md`.
 22. **Dashboard from outside**: ADR 0022. `MLAB_PUBLIC_WEB` (off by default): `panel.<domain>` and
    `auth.<domain>` through a tunnel and nginx that already run on the server and aren't ours; `bootstrap.sh` only
-   writes nginx's site file (`deploy/nginx/mlab.conf`). Password and second factor for everyone, staff only, no agents' API.
+   writes nginx's site file (`deploy/nginx/mlab.conf`). Password sign-in, staff only, no agents' API.
    Tested in a VM (2026-12-24), not through Cloudflare.
 23. **Network identity**: ADR 0023 (proposed). The school's network ties each PC's address to its name, so the USB stick leaves the
    Wi-Fi off until "MLab - Connect" finds both in `pcs.csv`; `make-usb.sh --collect` builds that list from USB drives, and
@@ -123,6 +123,10 @@ ADRs 0001–0022, 0024 and 0025 are accepted, 0023 is proposed.
 25. **Shared files**: ADR 0025. "Dosyalar" in the dashboard (`mlab_pcs/files.py`): admins upload files for anyone with the
    link, staff or admins, for a limited time. Public links are at `files.<domain>`, through our nginx site; files are only
    ever downloaded, never shown, and aren't in the backup. Tested in a VM (2026-12-25), not through Cloudflare.
+26. **Own account**: ADR 0026 (proposed). "Hesabım": photo, password and a second factor that's optional for everyone, admins
+   included. Authelia lets the password through; the PC server refuses whoever turned a code on and didn't use it
+   (`profile` table). It sets codes up through Authelia's API (`mlab_pcs/secondfactor.py`), reading the one-time code from
+   Authelia's notice file. Lost phone: `mlab second-factor off <username>`. Tested in a VM (2026-12-25).
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 

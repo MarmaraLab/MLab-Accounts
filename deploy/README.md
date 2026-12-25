@@ -178,7 +178,7 @@ ADR 0022. For a server where a tunnel (such as Cloudflare's) already hands `*.<d
    sudo nginx -t && sudo systemctl reload nginx
    ```
 
-The dashboard is then at `https://panel.<domain>`. Everyone needs a second factor there. To take it off the
+The dashboard is then at `https://panel.<domain>`, with a password, so admins should have a second factor (below). To take it off the
 internet, remove the link and reload nginx. When an update changes the site, `bootstrap.sh` says so: repeat step 2.
 
 If a site was listening on port 80 of every address before, nginx needs a restart, not a reload.
@@ -196,9 +196,12 @@ link can be passed on, and Cloudflare sees what goes through it.
 ## The sign-in page
 
 ADR 0024. The page at `auth.<domain>` is ours, with Authelia behind it. If it ever misbehaves, Authelia's own page
-is at the same address with `/?authelia=1`, and it comes up by itself while the PC server is down. Adding a second factor
-happens on Authelia's pages. After changing Authelia's version, sign in once with a password and a code on a
-test server first: our page uses its internal API.
+is at the same address with `/?authelia=1`, and it comes up by itself while the PC server is down. After
+changing Authelia's version, turn a second factor on, sign in with it and turn it off on a test server first: our pages
+use its internal API.
+
+A second factor is each person's own choice (ADR 0026), turned on and off in the dashboard under "Hesabım". For a lost
+phone: `mlab second-factor off <username>`.
 
 ## Moving to a new machine
 

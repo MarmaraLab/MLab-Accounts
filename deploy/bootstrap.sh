@@ -53,6 +53,21 @@ start_all() {
   compose ps --format '{{.Service}}: {{.Status}}' | sed 's/^/    /'
 }
 
+# Whoever has a second factor in Authelia is asked for it (ADR 0026): the PC server keeps who that is, and
+# this tells it about any it doesn't know of, such as those from before.
+mark_second_factors() {
+  local accounts
+  accounts=$(python3 -I - "$STATE/authelia/db.sqlite3" <<'PY'
+import re, sqlite3, sys
+db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+rows = db.execute("SELECT username FROM totp_configurations UNION SELECT username FROM webauthn_credentials")
+print(" ".join(name for name, in rows if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name)))
+PY
+  )
+  # shellcheck disable=SC2086  # one word per account
+  [ -z "$accounts" ] || compose exec -T pcs /opt/mlab-pcs/venv/bin/mlab-pcs --env /nonexistent/.env second-factor on $accounts
+}
+
 case "$COMMAND" in backup|refresh|renew) require_volumes ;; esac
 case "$COMMAND" in
   backup)
@@ -102,6 +117,7 @@ setup_domain
 # shellcheck disable=SC2207
 restart=($(printf '%s\n' "${restart[@]}" | sort -u))
 start_all "${restart[@]}"
+mark_second_factors
 if [ -f "$PENDING" ]; then  # set by run_restore; kept until these steps succeed
   step "After the restore"
   compose exec -T dc samba-tool ntacl sysvolreset

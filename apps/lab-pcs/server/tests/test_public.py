@@ -74,8 +74,11 @@ def test_signing_in_from_outside_stays_on_the_public_names(panel: TestClient, ou
     assert panel.post("/api/manage/logout").json()["signout"] == f"{AUTH}/logout?" + urlencode({"rd": f"{PANEL}/"})
 
 
-def test_everyone_needs_a_second_factor_outside(panel: TestClient, outside: PublicAuthelia) -> None:
-    refused = password_sign_in(panel, outside, "ogretmen1", amr=("pwd",))  # enough inside the school
+def test_a_second_factor_turned_on_is_needed_outside_too(panel: TestClient, outside: PublicAuthelia, world) -> None:  # noqa: F811
+    assert password_sign_in(panel, outside, "ogretmen1", amr=("pwd",)).headers["location"] == "/accounts/"
+    panel.cookies.clear()
+    world.set_second_factor("ogretmen1", True)
+    refused = password_sign_in(panel, outside, "ogretmen1", amr=("pwd",))
     assert refused.headers["location"] == f"{AUTH}/logout?" + urlencode({"rd": f"{PANEL}/?giris=mfa"})
     assert panel.get("/api/manage/me").status_code == 401
 

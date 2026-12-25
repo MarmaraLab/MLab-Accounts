@@ -25,6 +25,12 @@ write_config() {
   chown -R "$PCS_UID:$PCS_UID" "$STATE/pcs/files"
   chmod -R go-rwx "$STATE/pcs/files"
   install -d -m 750 -o "$AUTHELIA_UID" -g "$AUTHELIA_UID" "$STATE/authelia" "$CONFIG/authelia" "$CONFIG/authelia/certs"
+  # Authelia's one-time codes, which the PC server reads when someone adds a second factor (ADR 0026).
+  install -d -m 750 -o "$AUTHELIA_UID" -g "$PCS_UID" "$STATE/authelia/notices"
+  touch "$STATE/authelia/notices/notification.txt"
+  chown "$AUTHELIA_UID:$PCS_UID" "$STATE/authelia/notices/notification.txt"
+  chmod 640 "$STATE/authelia/notices/notification.txt"
+  rm -f "$STATE/authelia/notification.txt"   # where it was before
   install -d -m 755 "$STATE/veyon-webapi"
 
   write_if_changed "$CONFIG/compose.env" 600 root:root <<EOF || true
@@ -108,6 +114,7 @@ EOF
     [MLAB_PCS_OIDC_CLIENT_ID]=mlab-dashboard
     [MLAB_PCS_OIDC_CLIENT_SECRET]="$(cat "$SECRETS/dashboard-oidc.secret")"
     [MLAB_PCS_OIDC_CA_FILE]="$CONFIG/pcs/ca.crt"
+    [MLAB_PCS_OIDC_NOTICE_FILE]=/var/lib/mlab/authelia-notices/notification.txt
   )
   if public_on; then
     pcs[MLAB_PCS_PUBLIC_URL]=$(public_dashboard_url)
@@ -176,6 +183,14 @@ server:
   # Behind the sign-in proxy (ADR 0024), which also does TLS.
   address: 'tcp://127.0.0.1:9092/'
   asset_path: '/config/assets/'
+  # The one-time codes for changing a second factor. The PC server asks for everyone's (ADR 0026), and these count per
+  # address: the defaults, 15 an hour, would be for the whole school. It limits wrong tries per account itself.
+  endpoints:
+    rate_limits:
+      session_elevation_start:
+        buckets: [{period: '1 minute', requests: 30}, {period: '1 hour', requests: 300}]
+      session_elevation_finish:
+        buckets: [{period: '1 minute', requests: 30}, {period: '1 hour', requests: 300}]
 
 certificates_directory: '/config/certs'
 
@@ -219,7 +234,7 @@ storage:
 
 notifier:
   filesystem:
-    filename: '/data/notification.txt'
+    filename: '/data/notices/notification.txt'
 
 access_control:
   default_policy: 'one_factor'
@@ -227,22 +242,15 @@ access_control:
 identity_providers:
   oidc:
     jwks:
-      - key: {{ secret "/config/oidc-jwk.pem" | mindent 10 "|" | msquote }}
-    authorization_policies:
-      dashboard:
-        default_policy: 'one_factor'
-        rules:
-          - policy: 'two_factor'
-            subject: ['group:MLab PC Admins']
-          - policy: 'two_factor'
-            subject: ['group:MLab Account Admins']$(public_on && public_policy)
+      - key: {{ secret "/config/oidc-jwk.pem" | mindent 10 "|" | msquote }}$(public_on && public_policy)
     clients:
       - client_id: 'mlab-dashboard'
         client_name: 'MLab'
         client_secret: '{{ env "DASHBOARD_OIDC_SECRET_DIGEST" }}'
         redirect_uris: ['$(dashboard_url)/api/manage/oidc/callback']
         scopes: ['openid', 'profile', 'groups']
-        authorization_policy: 'dashboard'
+        # A second factor is one's own choice (ADR 0026): the PC server asks for it from whoever turned it on.
+        authorization_policy: 'one_factor'
         consent_mode: 'implicit'
         require_pkce: true
         pkce_challenge_method: 'S256'
@@ -269,10 +277,11 @@ EOF
 public_policy() {
   cat <<EOF
 
+    authorization_policies:
       dashboard_public:
         default_policy: 'deny'
         rules:
-          - policy: 'two_factor'
+          - policy: 'one_factor'
             subject:
               - ['group:MLab PC Admins']
               - ['group:MLab Teachers']

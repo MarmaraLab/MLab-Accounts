@@ -42,6 +42,10 @@ def build_parser() -> argparse.ArgumentParser:
     forget = sub.add_parser("forget", help="remove PCs that left the school, so the room list drops them")
     forget.add_argument("pcs", nargs="+", metavar="pc")
 
+    factor = sub.add_parser("second-factor", help="whose password sign-ins need a second factor (ADR 0026)")
+    factor.add_argument("action", nargs="?", choices=["list", "on", "off"], default="list")
+    factor.add_argument("accounts", nargs="*", metavar="account")
+
     sub.add_parser("pcs", help="list PCs and what they last reported")
 
     sub.add_parser("veyon-rooms", help="print the room list teacher PCs get, as a `veyon-cli config import` file")
@@ -234,6 +238,19 @@ def cmd_forget(args: argparse.Namespace, settings: Settings, db: Database) -> in
         print(f"Unknown PC(s): {', '.join(unknown)}", file=sys.stderr)
     print(f"Forgot {len(args.pcs) - len(unknown)} PC(s). One that checks in again comes back, in no room.")
     return 1 if unknown else 0
+
+
+def cmd_second_factor(args: argparse.Namespace, settings: Settings, db: Database) -> int:
+    """Only this server's half: Authelia has the secret. `mlab second-factor off` does both."""
+    if args.action == "list":
+        print("\n".join(db.second_factors()) or "Nobody has a second factor.")
+        return 0
+    for account in args.accounts:
+        if db.second_factor(account) != (args.action == "on"):
+            db.set_second_factor(account, args.action == "on")
+            _changed(db, f"second factor {args.action}", account)
+            print(f"{account}: {args.action}")
+    return 0
 
 
 def cmd_veyon_rooms(args: argparse.Namespace, settings: Settings, db: Database) -> int:
@@ -559,6 +576,7 @@ COMMANDS = {
     "code": cmd_code, "enroll": cmd_enroll, "maintenance": cmd_maintenance, "wipe": cmd_wipe, "config": cmd_config,
     "apps": cmd_apps, "role": cmd_role, "forget": cmd_forget, "veyon-rooms": cmd_veyon_rooms,
     "activity": cmd_activity, "changes": cmd_changes, "agent": cmd_agent, "updates": cmd_updates,
+    "second-factor": cmd_second_factor,
 }
 
 

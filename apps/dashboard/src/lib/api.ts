@@ -29,6 +29,24 @@ export interface Me {
   updates: boolean
   /** Files can be shared (ADR 0025). */
   files: boolean
+  /** When their photo was set (ADR 0026), or null: no photo. */
+  photo: string | null
+}
+
+/** One's own account (ADR 0026). */
+export interface OwnAccount {
+  /** The password can be changed here. */
+  password: boolean
+  /** Whether a password sign-in needs a code; null when the server has no password sign-in. */
+  secondFactor: boolean | null
+}
+
+export interface NewSecondFactor {
+  secret: string
+  /** otpauth://, which an authenticator app on this device opens. */
+  uri: string
+  /** The QR code, as a data: URI of an SVG. */
+  svg: string
 }
 
 export type FileAccess = "public" | "staff" | "admins"
@@ -530,6 +548,13 @@ export async function shareFile(
     throw e
   }
 }
+
+/** `at`: when the photo was set, so that a new one isn't taken for the old. */
+export const photoUrl = (account: string, at: string) =>
+  `${BASE}/photos/${encodeURIComponent(account)}?${new URLSearchParams({ at })}`
+
+export const setPhoto = (photo: Blob) =>
+  api<Me>("/account/photo", { method: "PUT", body: photo, headers: { "Content-Type": "image/jpeg" } })
 
 export const fileDownload = (id: string) => `${BASE}/files/${encodeURIComponent(id)}/download`
 

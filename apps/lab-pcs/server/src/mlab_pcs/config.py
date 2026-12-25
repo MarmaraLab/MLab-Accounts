@@ -189,7 +189,8 @@ class Settings:
     oidc_client_id: str = "mlab-dashboard"
     oidc_client_secret: str = ""
     oidc_ca_file: str = ""
-    oidc_mfa: str = "admins"
+    oidc_mfa: str = "off"
+    oidc_notice_file: str = ""
     # The same dashboard from outside the school (ADR 0022): its public address, and Authelia's.
     public_url: str = ""
     public_issuer: str = ""
@@ -275,7 +276,8 @@ class Settings:
             oidc_client_id=e("MLAB_PCS_OIDC_CLIENT_ID", "mlab-dashboard").strip() or "mlab-dashboard",
             oidc_client_secret=e("MLAB_PCS_OIDC_CLIENT_SECRET", ""),
             oidc_ca_file=e("MLAB_PCS_OIDC_CA_FILE", "").strip(),
-            oidc_mfa=e("MLAB_PCS_OIDC_MFA", "admins").strip().lower() or "admins",
+            oidc_mfa=e("MLAB_PCS_OIDC_MFA", "off").strip().lower() or "off",
+            oidc_notice_file=e("MLAB_PCS_OIDC_NOTICE_FILE", "").strip(),
             public_url=e("MLAB_PCS_PUBLIC_URL", "").strip().rstrip("/").lower(),
             public_issuer=e("MLAB_PCS_PUBLIC_OIDC_ISSUER", "").strip().rstrip("/"),
             files_dir=e("MLAB_PCS_FILES_DIR", "").strip(),
@@ -310,9 +312,9 @@ class Settings:
 
     def public_side(self) -> Settings:
         """These settings as they apply to someone at the public address (ADR 0022): Authelia's
-        public address, a client of its own there, and a second factor for everyone."""
+        public address, and a client of its own there."""
         return replace(self, dashboard_url=self.public_url, oidc_issuer=self.public_issuer, oidc_via=self.oidc_issuer,
-                       oidc_client_id=f"{self.oidc_client_id}-public", oidc_mfa="everyone")
+                       oidc_client_id=f"{self.oidc_client_id}-public")
 
     def is_public(self, host: str | None) -> bool:
         """Whether a request's Host header names a public address: the dashboard's, that of the sign-in
@@ -326,9 +328,14 @@ class Settings:
         return bool(name) and (host or "").lower().removesuffix(":443") == name
 
     def needs_second_factor(self, admin: bool) -> bool:
-        """Whether a password sign-in must have used a second factor: `admin` is a PC admin or an
-        account admin."""
+        """Whether a password sign-in must have used a second factor, whatever the user chose (ADR 0026): `admin`
+        is a PC admin or an account admin."""
         return self.oidc_mfa == "everyone" or (self.oidc_mfa == "admins" and admin)
+
+    @property
+    def second_factor_on(self) -> bool:
+        """Whether staff can turn their own second factor on and off in the dashboard (ADR 0026)."""
+        return bool(self.oidc_issuer and self.oidc_notice_file)
 
     @property
     def screens_on(self) -> bool:

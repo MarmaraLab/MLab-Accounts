@@ -201,23 +201,23 @@ To set it up:
 
 ### Password sign-in (ADR 0012)
 
-For teachers' and admins' own laptops and phones. Authelia checks the password against AD and asks admins
-for a second factor, and the server takes roles from AD as before.
+For teachers' and admins' own laptops and phones. Authelia checks the password against AD, and a
+second factor for whoever turned one on (ADR 0026), and the server takes roles from AD as before.
 
 1. Register the server as an OIDC client in Authelia: client ID `mlab-dashboard`, redirect URI
    `<dashboard address>/api/manage/oidc/callback`, scopes `openid profile groups`, PKCE `S256`,
-   `client_secret_basic`, and a policy that asks the admin groups for `two_factor`. The trial's
+   `client_secret_basic`, and the policy `one_factor`. The trial's
    `spikes/samba-ad-trial/authelia/configuration.yml` is a working example.
 2. Set `MLAB_PCS_OIDC_ISSUER`, `MLAB_PCS_DASHBOARD_URL` and `MLAB_PCS_OIDC_CLIENT_SECRET` (and
    `MLAB_PCS_OIDC_CA_FILE` if Authelia's certificate is from the internal CA). The sign-in screen
    then shows "Şifreyle giriş".
-3. `MLAB_PCS_OIDC_MFA` says who must have used a second factor: `admins` (default), `everyone` or
-   `off`.
+3. `MLAB_PCS_OIDC_MFA` says who must have a second factor: `off` (default: each person's choice), `admins` or `everyone`.
+   With `MLAB_PCS_OIDC_NOTICE_FILE`, Authelia's notice file, people turn theirs on and off under "Hesabım".
 
 Authelia can't sign in an account that must still change its slip password. `deploy/` puts our own sign-in page in
 front of it (ADR 0024), which changes the password first, through this server (`/api/signin/password`; its
 `krb5.conf` needs `kpasswd_server` next to `kdc`). Signed-in users
-change theirs from the user menu.
+change theirs under "Hesabım".
 
 ### Screens (ADR 0013)
 

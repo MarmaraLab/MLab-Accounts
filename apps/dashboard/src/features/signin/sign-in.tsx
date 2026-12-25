@@ -15,6 +15,7 @@ import {
   type Flow,
   type Problem,
 } from "@/lib/signin"
+import { CodeInput } from "@/components/code-input"
 import { PasswordInput } from "@/components/password-input"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -69,23 +70,19 @@ export function SignIn() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const askCode = useCallback(async () => {
-    const has = await factors()
-    if (has.code) setStep("code")
-    else if (has.key) autheliaPage("/2fa/webauthn")
-    else setStep("enroll")
+  /**
+   * After a right password or code: on to the app, or to the dashboard if no app asked. An account with a second
+   * factor is asked for it even when Authelia would let it through: the dashboard doesn't (ADR 0026).
+   */
+  const next = useCallback(async (redirect: string | null, waiting: Flow) => {
+    if ((await level()) === 1) {
+      const has = await factors()
+      if (has.code) return setStep("code")
+      if (has.key) return autheliaPage("/2fa/webauthn")
+      if (!redirect && waiting.flow) return setStep("enroll")
+    }
+    go(redirect ?? (await dashboardStart()))
   }, [])
-
-  /** After a right password or code: on to the app, or to the dashboard if no app asked. */
-  const next = useCallback(
-    async (redirect: string | null) => {
-      if (redirect) return go(redirect)
-      const now = await level()
-      if (now === 1 && flow.flow) return askCode()
-      go(await dashboardStart())
-    },
-    [askCode, flow],
-  )
 
   useEffect(() => {
     // The dashboard serves this file too, at /giris/, where there's no Authelia behind it.
@@ -99,13 +96,12 @@ export function SignIn() {
         const now = await level()
         setFlow(waiting)
         if (now === 0) setStep("password")
-        else if (now === 1 && waiting.flow) await askCode()
-        else go(await dashboardStart())
+        else await next(null, waiting)
       } catch {
         setStep("down")
       }
     })()
-  }, [askCode])
+  }, [next])
 
   /** Runs one request at a time; on success the page usually leaves, so the button stays busy. */
   async function run(work: () => Promise<boolean | void>) {
@@ -123,7 +119,7 @@ export function SignIn() {
     event.preventDefault()
     void run(async () => {
       try {
-        await next(await sendPassword(username.trim(), password, flow))
+        await next(await sendPassword(username.trim(), password, flow), flow)
         return false
       } catch (e) {
         if (problemOf(e) !== "wrong") throw e
@@ -146,7 +142,7 @@ export function SignIn() {
       }
       setPassword(value)
       try {
-        await next(await sendPassword(username.trim(), value, flow))
+        await next(await sendPassword(username.trim(), value, flow), flow)
       } catch (e) {
         // The new password is set; only the sign-in after it failed.
         setPassword("")
@@ -159,7 +155,7 @@ export function SignIn() {
   const checkCode = (code: string) =>
     run(async () => {
       try {
-        await next(await sendCode(code, flow))
+        await next(await sendCode(code, flow), flow)
       } catch (e) {
         if (problemOf(e) !== "wrong") throw e
         if ((await level()) === 0) {
@@ -306,19 +302,13 @@ function CodeForm(props: { busy: boolean; error: string | null; onCode: (code: s
     >
       <div className="grid gap-2">
         <Label htmlFor="code">Telefonunuzdaki 6 haneli kod</Label>
-        <Input
+        <CodeInput
           ref={input}
           id="code"
-          name="code"
-          inputMode="numeric"
-          autoComplete="one-time-code"
           autoFocus
-          required
           readOnly={props.busy}
-          className="h-11 text-center font-mono text-lg tracking-[0.4em]"
           value={code}
-          onChange={(e) => {
-            const digits = e.target.value.replace(/\D/g, "").slice(0, 6)
+          onCode={(digits) => {
             setCode(digits)
             if (digits.length === 6 && !props.busy) void send(digits)
           }}
