@@ -36,7 +36,7 @@ lab PC dashboard (ADR 0009), for admins, and in `mlab-pcs activity --set`:
 | --- | --- | --- |
 | `sessions` | Sign-ins and sign-outs, with the user and time | The session list the agent already reads |
 | `apps` | Each app opened and closed, by its name ("Google Chrome") and file | Programs running as the signed-in user, except Windows' own. What starts at sign-in (Run keys) isn't logged as opened, but its sites are: Edge, for one, runs from sign-in. |
-| `web` | Each site, roughly the registered domain (`eba.gov.tr`), with the app it was looked up from. The same site from the same session is logged again only after 10 minutes. | The DNS client's event channel. The agent switches it on, closes it to everyone but SYSTEM and Administrators, and sets Chrome, Edge and Firefox to use Windows' resolver instead of their own. |
+| `web` | Each site, roughly the registered domain (`eba.gov.tr`), with the app it was looked up from. The same site from the same session is logged again only after 30 seconds (10 minutes before agent 0.13.2, 2026-12-25). | The DNS client's event channel. The agent switches it on, closes it to everyone but SYSTEM and Administrators, and sets Chrome, Edge and Firefox to use Windows' resolver instead of their own. |
 
 - **Off by default.** With every part off, the agents record nothing and touch nothing. Turning a
   part off deletes every entry of that part on the server at once, and makes the agents drop what

@@ -12,7 +12,7 @@ namespace MLab.Agent.Core;
 public sealed partial class ActivityLog
 {
     /// <summary>A site looked up again within this time, from the same session, isn't logged again.</summary>
-    public static readonly TimeSpan SiteRepeat = TimeSpan.FromMinutes(10);
+    public static readonly TimeSpan SiteRepeat = TimeSpan.FromSeconds(30);
 
     private Dictionary<int, string>? _sessions;                               // session -> DOMAIN\user
     private Dictionary<(int Session, string App), (string User, string Path)>? _apps;

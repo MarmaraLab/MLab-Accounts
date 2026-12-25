@@ -86,15 +86,15 @@ public class ActivityLogTests
     }
 
     [Fact]
-    public void A_site_is_logged_again_only_after_ten_minutes_and_only_for_user_apps()
+    public void A_site_is_logged_again_only_after_thirty_seconds_and_only_for_user_apps()
     {
         var log = new ActivityLog();
         var source = new Source { Running = [Proc(10, @"C:\Apps\browser.exe", "Browser")] };
         log.Step(All, Signed, source, T0);
-        source.Queued = [new(T0, 10, "www.youtube.com"), new(T0.AddMinutes(1), 10, "m.youtube.com"),
-            new(T0, 4242, "www.example.com"), new(T0.AddMinutes(11), 10, "youtube.com")];
-        var sites = log.Step(All, Signed, source, T0.AddMinutes(12));
-        Assert.Equal([T0, T0.AddMinutes(11)], sites.Select(r => r.Time));
+        source.Queued = [new(T0, 10, "www.youtube.com"), new(T0.AddSeconds(29), 10, "m.youtube.com"),
+            new(T0, 4242, "www.example.com"), new(T0.AddSeconds(30), 10, "youtube.com")];
+        var sites = log.Step(All, Signed, source, T0.AddMinutes(1));
+        Assert.Equal([T0, T0.AddSeconds(30)], sites.Select(r => r.Time));
         Assert.All(sites, r => Assert.Equal(("web", "youtube.com", "Browser", User), (r.Kind, r.Name, r.Detail, r.User)));
     }
 
