@@ -95,9 +95,9 @@ export async function temporaryPassword(username: string, password: string, next
 }
 
 /** The dashboard's own way in, which comes back here only if something is still missing. */
-export async function dashboardStart(): Promise<string> {
+export async function dashboardStart(path: string | null = null): Promise<string> {
   const res = await request("/api/signin/info")
   const answer = await res.json().catch(() => null)
   if (!res.ok || typeof answer?.dashboard !== "string") throw new SignInError("unavailable")
-  return `${answer.dashboard}/api/manage/oidc/start`
+  return `${answer.dashboard}/api/manage/oidc/start${path ? `?${new URLSearchParams({ next: path })}` : ""}`
 }

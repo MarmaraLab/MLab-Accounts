@@ -31,6 +31,35 @@ export interface Me {
   files: boolean
   /** When their photo was set (ADR 0026), or null: no photo. */
   photo: string | null
+  /** Both kinds of admin: gets what else takes a shell on the server (ADR 0026). */
+  master: boolean
+  /** Must turn a second factor on first; the server refuses everything else. */
+  mustAddSecondFactor: boolean
+}
+
+/** Someone who can sign in, as /master/accounts lists them. */
+export interface MasterAccount {
+  account: string
+  name: string
+  role: Role | null
+  accounts: boolean
+  secondFactor: boolean
+  /** Open dashboard sessions. */
+  sessions: number
+}
+
+export interface MasterAccounts {
+  accounts: MasterAccount[]
+  /** Who must have a second factor (MLAB_PCS_OIDC_MFA). */
+  secondFactorFor: "off" | "admins" | "everyone"
+}
+
+/** The accounts with a home folder, by username. */
+export interface Homes {
+  students: string[]
+  staff: string[]
+  skipped: string[]
+  batch: number
 }
 
 /** One's own account (ADR 0026). */

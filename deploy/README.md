@@ -201,7 +201,9 @@ changing Authelia's version, turn a second factor on, sign in with it and turn i
 use its internal API.
 
 A second factor is each person's own choice (ADR 0026), turned on and off in the dashboard under "Hesabım". For a lost
-phone: `mlab second-factor off <username>`.
+phone, someone who is both a PC admin and an account admin takes it off under "Sunucu işlemleri"; without one,
+`mlab second-factor off <username>`. To require it: `MLAB_PCS_OIDC_MFA=admins` (or `everyone`) in `deploy/.env`, then
+`bootstrap.sh`. Whoever has none yet adds it at the next sign-in.
 
 ## Moving to a new machine
 

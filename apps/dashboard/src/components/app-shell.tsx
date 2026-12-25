@@ -24,6 +24,7 @@ import {
   RefreshCwIcon,
   RocketIcon,
   ScrollTextIcon,
+  ShieldIcon,
   SunIcon,
   UsersIcon,
 } from "lucide-react"
@@ -79,6 +80,8 @@ const files = (me: Me) => me.files
 const accounts = (me: Me) => me.accounts.on
 const accountAdmin = (me: Me) => me.accounts.on && me.accounts.admin
 
+const master = (me: Me) => me.master
+
 const NAV: { label: string; items: NavItem[] }[] = [
   {
     label: "Laboratuvar",
@@ -103,6 +106,10 @@ const NAV: { label: string; items: NavItem[] }[] = [
       { href: "/accounts/staff/", label: "Personel", icon: UsersIcon, show: accountAdmin },
       { href: "/accounts/history/", label: "Geçmiş", icon: HistoryIcon, show: accountAdmin },
     ],
+  },
+  {
+    label: "Yönetim",
+    items: [{ href: "/master/", label: "Sunucu işlemleri", icon: ShieldIcon, show: master }],
   },
 ]
 

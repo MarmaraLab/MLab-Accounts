@@ -65,7 +65,7 @@ print(" ".join(name for name, in rows if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-
 PY
   )
   # shellcheck disable=SC2086  # one word per account
-  [ -z "$accounts" ] || compose exec -T pcs /opt/mlab-pcs/venv/bin/mlab-pcs --env /nonexistent/.env second-factor on $accounts
+  [ -z "$accounts" ] || compose exec -T pcs /opt/mlab-pcs/venv/bin/mlab-pcs --env /nonexistent/.env second-factor found $accounts
 }
 
 case "$COMMAND" in backup|refresh|renew) require_volumes ;; esac

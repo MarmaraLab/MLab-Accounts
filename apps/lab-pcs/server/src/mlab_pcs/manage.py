@@ -144,14 +144,20 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         return db.web_session(_hash(token), now()) if token else None
 
     def guard(handler: Handler, admin: bool = False, write: bool = False,
-              lab: bool = True) -> Callable[[Request], Awaitable[Response]]:
-        """lab: needs a lab PC role (teacher or admin); account admins without one get only /me and Accounts."""
+              lab: bool = True, master: bool = False,
+              limited: bool = False) -> Callable[[Request], Awaitable[Response]]:
+        """lab: needs a lab PC role (teacher or admin); account admins without one get only /me and Accounts. master:
+        needs both kinds of admin. limited: also for someone who must turn a second factor on first (ADR 0026)."""
         async def wrapped(request: Request) -> Response:
             if write and request.headers.get(WRITE_HEADER) != "1":
                 return error(f"changes need the {WRITE_HEADER} header", 403)
             session = await run_in_threadpool(session_of, request)
             if session is None:
                 return error("önce giriş yapın", 401)
+            if session.limited and not limited:
+                return error("önce doğrulama kodunu açın", 403, code="second-factor")
+            if master and not session.master:
+                return error("bunu yalnızca hem yönetici hem hesap yöneticisi olanlar yapabilir", 403)
             if lab and session.role is None:
                 return error("bu bölüm laboratuvar öğretmen ve yöneticileri için", 403)
             if admin and session.role != ADMIN:
@@ -173,7 +179,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
                 "teacherApp": bool(settings.teacher_app),
                 "updates": settings.updates, "files": shelf is not None,
                 # When it was set, so that a page can tell a new one from the old; None: no photo.
-                "photo": db.photos().get(session.account.lower())}
+                "photo": db.photos().get(session.account.lower()),
+                "master": session.master and second_factor is not None, "mustAddSecondFactor": session.limited}
 
     def activity_state() -> dict[str, Any]:
         return {"on": list(settings.activity_on(db.activity_parts())), "allowed": list(settings.activity_allowed),
@@ -213,17 +220,18 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         set_session_cookie(response, token)
         return response
 
-    async def open_session(request: Request, person: Person, how: str, password: bool) -> tuple[str, WebSession]:
+    async def open_session(request: Request, person: Person, how: str, password: bool,
+                           limited: bool = False) -> tuple[str, WebSession]:
         if old := request.cookies.get(COOKIE):
             await run_in_threadpool(db.end_web_session, _hash(old))
         token = secrets.token_urlsafe(32)
         start = now()
         await run_in_threadpool(db.add_web_session, _hash(token), person.account, person.name, person.role, start,
-                                start + SESSION_LIFETIME, person.accounts, password)
+                                start + SESSION_LIFETIME, person.accounts, password, limited)
         log.info("Dashboard sign-in: %s (%s), %s", person.account,
                  ", ".join(filter(None, (person.role, "account admin" if person.accounts else None))), how)
         return token, WebSession(person.account, person.name, person.role, iso(start + SESSION_LIFETIME),
-                                 person.accounts, password)
+                                 person.accounts, password, limited)
 
     def set_session_cookie(response: Response, token: str) -> None:
         response.set_cookie(COOKIE, token, max_age=int(SESSION_LIFETIME.total_seconds()), path="/", secure=True,
@@ -248,6 +256,13 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         lets the next try name another account, instead of coming straight back here."""
         response = back("/", problem)
         response.headers["location"] = authelia_signout(side, f"/?giris={problem}")
+        return response
+
+    def ask_code(side: Settings, path: str) -> Response:
+        """Back to the sign-in page, where Authelia still knows who it is. `kod` makes our page ask for the code; the
+        sign-in after it comes back here."""
+        response = back("/")
+        response.headers["location"] = f"{side.oidc_issuer}/?" + urlencode({"kod": "1", "next": path})
         return response
 
     async def oidc_start(request: Request) -> Response:
@@ -292,17 +307,21 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         if person is None or not person.allowed:
             log.info("Password sign-in refused for %s: not a teacher or admin", who.username)
             return refuse(side, "denied")
-        # ADR 0026: a second factor is one's own choice. Authelia lets the password alone through to here, so this is
-        # what holds a sign-in to the choice. A code seen here also marks accounts that added theirs before.
-        chosen = await run_in_threadpool(db.second_factor, person.account)
-        if who.second_factor and not chosen:
-            await run_in_threadpool(db.set_second_factor, person.account, True)
-        needed = chosen or side.needs_second_factor(person.role == ADMIN or person.accounts)
-        if needed and not who.second_factor:
-            log.warning("Password sign-in refused for %s: no second factor", person.account)
-            return refuse(side, "mfa")
-        token, _ = await open_session(request, person,
-                                      "password and second factor" if who.second_factor else "password", password=True)
+        # ADR 0026: Authelia lets the password alone through to here, so this is what asks for the second factor.
+        limited = False
+        if who.second_factor:
+            await run_in_threadpool(db.found_second_factor, person.account)
+        elif await run_in_threadpool(db.second_factor, person.account):
+            log.info("Password sign-in for %s: a code is needed", person.account)
+            return ask_code(side, safe_next(next_path))
+        elif side.needs_second_factor(person.role == ADMIN or person.accounts):
+            if second_factor is None:
+                log.warning("Password sign-in refused for %s: no second factor", person.account)
+                return refuse(side, "mfa")
+            limited = True   # in, but only to turn one on
+        token, _ = await open_session(request, person, "password and second factor" if who.second_factor else
+                                      "password, must turn on a second factor" if limited else "password",
+                                      password=True, limited=limited)
         response = back(safe_next(next_path))
         set_session_cookie(response, token)
         return response
@@ -421,6 +440,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
                 return error("süre doldu; baştan başlayın", 409, code="expired")
             limiter.right(session.account)
             await run_in_threadpool(db.set_second_factor, session.account, True)
+            await run_in_threadpool(db.lift_limit, _hash(request.cookies.get(COOKIE, "")))
             await end_others(request, session)
             await run_in_threadpool(changed, session, "second factor on", "")
             return JSONResponse({"ok": True})
@@ -438,6 +458,63 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             await run_in_threadpool(changed, session, "second factor off", "")
             return JSONResponse({"ok": True})
         return await second_factor_step(request, session, step)
+
+    # --- What else takes a shell on the server (ADR 0026) ------------------------------------
+
+    async def master_accounts(request: Request, session: WebSession) -> Response:
+        try:
+            people = await run_in_threadpool(directory.staff, True)
+        except DirectoryError as e:
+            return error(str(e), 503)
+
+        def collect() -> list[dict[str, Any]]:
+            factors, open_now = {a.lower() for a in db.second_factors()}, db.web_sessions(now())
+            return [{"account": p.account, "name": p.name, "role": p.role, "accounts": p.accounts,
+                     "secondFactor": p.account.lower() in factors, "sessions": open_now.get(p.account.lower(), 0)}
+                    for p in people]
+        return JSONResponse({"accounts": await run_in_threadpool(collect), "secondFactorFor": settings.oidc_mfa})
+
+    async def take_off_second_factor(request: Request, session: WebSession) -> Response:
+        """For a lost phone. It takes the admin's own password, so that a page left open isn't enough. Authelia keeps the
+        old secret, which nothing asks for any more; turning it on again replaces it."""
+        account = request.path_params["account"]
+        password = (await _body(request) or {}).get("password")
+        if account.lower() == session.account.lower():
+            return error("kendi kodunuzu Hesabım sayfasından kapatın", 400)
+        if passwords is None:
+            return error("şifre denetimi kurulmamış", 404)
+        if not isinstance(password, str) or not password or len(password) > 1024 or not _sendable(password):
+            return error("şifreniz yanlış", 403, code="wrong")
+        if refusal := may_try(session):
+            return refusal
+        try:
+            await run_in_threadpool(passwords.check, session.account, password)
+        except WrongPassword:
+            return error("şifreniz yanlış", 403, code="wrong")
+        except Unavailable as e:
+            log.error("Checking %s's password: %s", session.account, e)
+            return error("şu an yapılamıyor; biraz sonra tekrar deneyin", 503, code="unavailable")
+        limiter.right(session.account)
+
+        def take_off() -> bool:
+            if not db.second_factor(account):
+                return False
+            db.set_second_factor(account, False)
+            db.end_other_web_sessions(account)
+            changed(session, "second factor taken off", account)
+            return True
+        return JSONResponse({"ok": True}) if await run_in_threadpool(take_off) else \
+            error("bu hesapta doğrulama kodu açık değil", 409)
+
+    async def end_sessions(request: Request, session: WebSession) -> Response:
+        """Ends someone's dashboard sessions; one's own, except this one."""
+        account = request.path_params["account"]
+        own = account.lower() == session.account.lower()
+        ended = await run_in_threadpool(db.end_other_web_sessions, account,
+                                        _hash(request.cookies.get(COOKIE, "")) if own else "")
+        if ended:
+            await run_in_threadpool(changed, session, "sessions ended", f"{account}: {ended}")
+        return JSONResponse({"ended": ended})
 
     async def set_photo(request: Request, session: WebSession) -> Response:
         photo = bytearray()
@@ -1223,14 +1300,18 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/logout", logout, methods=["POST"]),
         Route(f"{p}/oidc/start", oidc_start, methods=["GET"]),
         Route(f"{p}/oidc/callback", oidc_callback, methods=["GET"]),
-        Route(f"{p}/me", guard(whoami, lab=False), methods=["GET"]),
+        Route(f"{p}/me", guard(whoami, lab=False, limited=True), methods=["GET"]),
         Route(f"{p}/app", app_info, methods=["GET"]),
         Route(f"{p}/server", guard(server_state, admin=True), methods=["GET"]),
-        Route(f"{p}/password", guard(own_password, write=True, lab=False), methods=["POST"]),
-        Route(f"{p}/account", guard(own_account, lab=False), methods=["GET"]),
-        Route(f"{p}/account/second-factor", guard(begin_second_factor, write=True, lab=False), methods=["POST"]),
-        Route(f"{p}/account/second-factor", guard(confirm_second_factor, write=True, lab=False), methods=["PUT"]),
+        Route(f"{p}/password", guard(own_password, write=True, lab=False, limited=True), methods=["POST"]),
+        Route(f"{p}/account", guard(own_account, lab=False, limited=True), methods=["GET"]),
+        Route(f"{p}/account/second-factor", guard(begin_second_factor, write=True, lab=False, limited=True), methods=["POST"]),
+        Route(f"{p}/account/second-factor", guard(confirm_second_factor, write=True, lab=False, limited=True), methods=["PUT"]),
         Route(f"{p}/account/second-factor", guard(remove_second_factor, write=True, lab=False), methods=["DELETE"]),
+        Route(f"{p}/master/accounts", guard(master_accounts, master=True), methods=["GET"]),
+        Route(f"{p}/master/accounts/{{account}}/second-factor", guard(take_off_second_factor, master=True, write=True),
+              methods=["DELETE"]),
+        Route(f"{p}/master/accounts/{{account}}/sessions", guard(end_sessions, master=True, write=True), methods=["DELETE"]),
         Route(f"{p}/account/photo", guard(set_photo, write=True, lab=False), methods=["PUT"]),
         Route(f"{p}/account/photo", guard(remove_photo, write=True, lab=False), methods=["DELETE"]),
         Route(f"{p}/photos", guard(list_photos, lab=False), methods=["GET"]),

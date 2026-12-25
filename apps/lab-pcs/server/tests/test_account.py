@@ -14,11 +14,15 @@ from starlette.testclient import TestClient
 from mlab_pcs import photos
 from mlab_pcs.app import create_app
 from mlab_pcs.cli import main
+from mlab_pcs.oidc import Oidc
+from mlab_pcs.passwords import WrongPassword
 from mlab_pcs.secondfactor import WAIT, SecondFactor
 from mlab_pcs.staff import Person
 
 from test_manage import clock, sign_in, world  # noqa: F401 (fixtures)
-from test_oidc import ISSUER, FakeDirectory, directory, password_settings  # noqa: F401
+from test_oidc import (  # noqa: F401
+    ISSUER, FakeAuthelia, FakeDirectory, directory, password_settings, password_sign_in,
+)
 
 FACTOR = "/api/manage/account/second-factor"
 WRITE = {"X-MLab-Dashboard": "1"}
@@ -247,13 +251,125 @@ def test_the_command_marks_accounts(world, settings, monkeypatch, capsys, tmp_pa
     monkeypatch.setenv("MLAB_PCS_DB", str(settings.db_path))
     env = tmp_path / "none.env"
     run = lambda *a: main(["--env", str(env), "second-factor", *a])  # noqa: E731
-    try:
-        assert run("on", "lab.yonetici", "deneme.ogretmen") == 0
-    except SystemExit as e:
-        pytest.fail(f"refused: {e}")
+    assert run("found", "lab.yonetici", "deneme.ogretmen") == 0   # bootstrap.sh: Authelia has one for them
     assert world.second_factors() == ["deneme.ogretmen", "lab.yonetici"]
-    before = len(world.changes())
-    assert run("on", "lab.yonetici") == 0 and len(world.changes()) == before   # nothing changed, nothing recorded
     assert run("off", "Lab.Yonetici") == 0 and world.second_factors() == ["deneme.ogretmen"]
+    before = len(world.changes())
+    assert run("found", "lab.yonetici") == 0 and run("off", "lab.yonetici") == 0   # taken off here: stays off
+    assert world.second_factors() == ["deneme.ogretmen"] and len(world.changes()) == before
     run("list")
     assert "deneme.ogretmen" in capsys.readouterr().out
+
+
+# --- What else takes a shell on the server ----------------------------------------------------
+
+MASTER = "/api/manage/master/accounts"
+
+
+class FakePasswords:
+    def check(self, account: str, password: str) -> None:
+        if password != "yonetici-1234":
+            raise WrongPassword
+
+    def change(self, ticket, new: str) -> None:
+        raise AssertionError("not here")
+
+
+@pytest.fixture
+def staffed(password_settings, world, auth, clock, directory, page):  # noqa: F811
+    """Someone who is both kinds of admin (bt-yonetici), and one of each."""
+    directory.people["bt-yonetici"] = dataclasses.replace(directory.people["bt-yonetici"], accounts=True)
+    directory.people["pc-yonetici"] = Person("pc-yonetici", "Deneme Pc", "admin")
+    directory.people["hesap-yonetici"] = Person("hesap-yonetici", "Deneme Hesap", None, accounts=True)
+    s = dataclasses.replace(password_settings, oidc_notice_file=str(page.notice))
+    app = create_app(s, world, auth, now=clock, directory=directory, passwords=FakePasswords(),
+                     second_factor=SecondFactor(s, transport=httpx.MockTransport(page.handle)))
+
+    def client(account: str) -> TestClient:
+        web = TestClient(app, base_url="https://pcs.example.test:8443", headers=WRITE)
+        assert sign_in(web, account).status_code == 200
+        return web
+    return client
+
+
+def test_only_those_who_are_both_kinds_of_admin(staffed, world) -> None:  # noqa: F811
+    world.set_second_factor("ogretmen1", True)
+    for account in ("ogretmen1", "pc-yonetici", "hesap-yonetici"):
+        web = staffed(account)
+        assert web.get("/api/manage/me").json()["master"] is False
+        assert web.get(MASTER).status_code == 403
+        for what in ("second-factor", "sessions"):
+            assert web.request("DELETE", f"{MASTER}/ogretmen1/{what}", json={"password": "yonetici-1234"}).status_code == 403
+    assert world.second_factor("ogretmen1")
+    web = staffed("bt-yonetici")
+    assert web.get("/api/manage/me").json()["master"] is True
+    listed = web.get(MASTER).json()
+    assert listed["secondFactorFor"] == "off"
+    rows = {a["account"]: a for a in listed["accounts"]}
+    assert rows["ogretmen1"]["secondFactor"] and rows["ogretmen1"]["sessions"] == 1
+    assert rows["hesap-yonetici"]["role"] is None and rows["hesap-yonetici"]["accounts"]
+    assert not rows["bt-yonetici"]["secondFactor"]
+
+
+def test_a_lost_phones_code_is_taken_off_with_the_admins_password(staffed, world) -> None:  # noqa: F811
+    world.set_second_factor("ogretmen1", True)
+    teacher, web = staffed("ogretmen1"), staffed("bt-yonetici")
+    off = lambda account, **body: web.request("DELETE", f"{MASTER}/{account}/second-factor", json=body)  # noqa: E731
+    assert code_of(off("ogretmen1")) == (403, "wrong") and code_of(off("ogretmen1", password="yanlis")) == (403, "wrong")
+    assert world.second_factor("ogretmen1") and teacher.get("/api/manage/me").status_code == 200
+    assert off("Ogretmen1", password="yonetici-1234").status_code == 200
+    assert not world.second_factor("ogretmen1") and teacher.get("/api/manage/me").status_code == 401
+    assert (world.changes()[0].by, world.changes()[0].action) == ("bt-yonetici", "second factor taken off")
+    assert off("ogretmen1", password="yonetici-1234").status_code == 409   # nothing to take off
+    assert off("bt-yonetici", password="yonetici-1234").status_code == 400   # their own takes a code, in Hesabım
+
+
+def test_wrong_passwords_there_are_limited(staffed, world) -> None:  # noqa: F811
+    world.set_second_factor("ogretmen1", True)
+    web = staffed("bt-yonetici")
+    tries = [web.request("DELETE", f"{MASTER}/ogretmen1/second-factor", json={"password": "yanlis"}).status_code
+             for _ in range(6)]
+    assert tries == [403] * 5 + [429]
+
+
+def test_ending_someones_sessions(staffed, world) -> None:  # noqa: F811
+    first, second, web, again = staffed("ogretmen1"), staffed("ogretmen1"), staffed("bt-yonetici"), staffed("bt-yonetici")
+    assert web.delete(f"{MASTER}/OGRETMEN1/sessions").json() == {"ended": 2}
+    assert {c.get("/api/manage/me").status_code for c in (first, second)} == {401}
+    assert web.delete(f"{MASTER}/bt-yonetici/sessions").json() == {"ended": 1}   # not the one that asks
+    assert (web.get("/api/manage/me").status_code, again.get("/api/manage/me").status_code) == (200, 401)
+    before = len(world.changes())
+    assert web.delete(f"{MASTER}/ogretmen1/sessions").json() == {"ended": 0} and len(world.changes()) == before
+
+
+def test_whoever_must_have_one_gets_nothing_else_until_then(password_settings, world, auth, clock, directory,  # noqa: F811
+                                                            page) -> None:
+    s = dataclasses.replace(password_settings, oidc_notice_file=str(page.notice), oidc_mfa="admins")
+    authelia = FakeAuthelia()
+    app = create_app(s, world, auth, now=clock, directory=directory, oidc=Oidc(s, transport=httpx.MockTransport(authelia.handle)),
+                     second_factor=SecondFactor(s, transport=httpx.MockTransport(page.handle)))
+    web = TestClient(app, base_url="https://pcs.example.test:8443", headers=WRITE, follow_redirects=False)
+    assert password_sign_in(web, authelia, "ogretmen1", amr=["pwd"]).headers["location"] == "/accounts/"
+    assert web.get("/api/manage/me").json()["mustAddSecondFactor"] is False
+    web.cookies.clear()
+
+    assert password_sign_in(web, authelia, "bt-yonetici", amr=["pwd"]).headers["location"] == "/accounts/"
+    assert web.get("/api/manage/me").json()["mustAddSecondFactor"] is True
+    allowed = {"/api/manage/me", "/api/manage/account"}
+    for route in app.routes:
+        path = getattr(route, "path", "")
+        if path.startswith(("/api/manage/", "/api/accounts")) and "GET" in (route.methods or ()) and path not in allowed \
+                and not path.startswith(("/api/manage/oidc", "/api/manage/login", "/api/manage/app")):
+            address = path.replace(":path", "").replace(":int", "")
+            for name in ("{path}", "{id}", "{app}", "{name}", "{account}", "{room}", "{pc}", "{kb}", "{host}"):
+                address = address.replace(name, "1")
+            answer = web.get(address)
+            assert answer.status_code == 403 and answer.json()["code"] == "second-factor", path
+    assert web.put("/api/manage/account/photo", content=jpeg()).status_code == 403
+
+    web.post(FACTOR, json={"password": page.password})
+    assert web.put(FACTOR, json={"code": "123456"}).status_code == 200
+    assert web.get("/api/manage/me").json()["mustAddSecondFactor"] is False
+    assert web.get("/api/manage/pcs").status_code == 200
+    web.cookies.clear()
+    assert password_sign_in(web, authelia, "bt-yonetici", amr=["pwd"]).headers["location"].startswith(f"{ISSUER}/?kod=1")

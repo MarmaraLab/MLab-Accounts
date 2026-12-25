@@ -79,7 +79,7 @@ def test_a_second_factor_turned_on_is_needed_outside_too(panel: TestClient, outs
     panel.cookies.clear()
     world.set_second_factor("ogretmen1", True)
     refused = password_sign_in(panel, outside, "ogretmen1", amr=("pwd",))
-    assert refused.headers["location"] == f"{AUTH}/logout?" + urlencode({"rd": f"{PANEL}/?giris=mfa"})
+    assert refused.headers["location"] == f"{AUTH}/?" + urlencode({"kod": "1", "next": "/accounts/"})
     assert panel.get("/api/manage/me").status_code == 401
 
 

@@ -309,9 +309,9 @@ class Database:
         return self.conn.execute("SELECT coalesce(max(id), 0) FROM event").fetchone()[0]
 
     def last_student_change(self) -> int:
-        """The latest event that can change an import's plan: not a password reset, not staff."""
+        """The latest event that can change an import's plan: not a password reset, home folders or staff."""
         return self.conn.execute("SELECT coalesce(max(id), 0) FROM event "
-                                 "WHERE action != 'reset' AND action NOT LIKE 'staff %'").fetchone()[0]
+                                 "WHERE action NOT IN ('reset', 'homes') AND action NOT LIKE 'staff %'").fetchone()[0]
 
     def enrollments(self, person_id: str) -> list[tuple[int, str]]:
         """(year, class), newest year first."""

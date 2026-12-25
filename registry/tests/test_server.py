@@ -33,7 +33,7 @@ class Clock:
 
 @pytest.fixture
 def setup(cfg):
-    cfg = dataclasses.replace(cfg, token=TOKEN)
+    cfg = dataclasses.replace(cfg, token=TOKEN, home_share=r"\\dc1\users")
     directory, jobs, clock = FakeDirectory(), [], Clock()
     app = create_app(cfg, lambda: directory, ensure_homes=lambda j: jobs.extend(j) or [x.username for x in j],
                      now=clock)
@@ -231,3 +231,25 @@ def test_bulk_actions_go_student_by_student_and_sync_groups_once(setup):
     out = client.post(bulk, json={"action": "enable", "usernames": ["26-1409", "26-663", "26-100"]}, headers=ADMIN).json()
     assert out["reactivated"] == ["26-1409", "26-663"] and out["homesDone"] == 2  # in 10-B, their class this year
     assert directory.users["26-663"]["enabled"] and directory.users["26-663"]["klass"] == "10-B"
+
+
+def test_home_folders_are_repaired_for_those_who_are_both_kinds_of_admin(setup):
+    client = setup[0]
+    master = as_user("bt-yonetici", "accounts", "reset", "master")
+    for who in (ADMIN, TEACHER):
+        assert client.get("/api/accounts/homes", headers=who).status_code == 403
+        assert client.post("/api/accounts/homes", json={"usernames": ["26-1409"]}, headers=who).status_code == 403
+    plan = preview(client).json()
+    client.post(f"/api/accounts/import/{plan['id']}/apply", json={}, headers=ADMIN)
+    listed = client.get("/api/accounts/homes", headers=master).json()
+    assert "26-1409" in listed["students"] and listed["staff"] == [] and listed["skipped"] == []
+
+    def repair(usernames):
+        return client.post("/api/accounts/homes", json={"usernames": usernames}, headers=master)
+    assert repair(listed["students"]).json() == {"done": len(listed["students"])}
+    assert repair(["26-1409"]).json() == {"done": 1}
+    last = client.get("/api/accounts/history", headers=ADMIN).json()["history"][0]
+    assert (last["by"], last["action"], last["detail"]) == ("bt-yonetici", "homes", "26-1409")
+    assert repair(["26-1409", "26-9999"]).status_code == 404
+    for bad in ([], "26-1409", [5], ["26-1409"] * 51):
+        assert repair(bad).status_code == 400

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 from urllib.parse import urlparse
 
@@ -44,8 +44,8 @@ class Directory(Protocol):
     def lookup(self, account: str) -> Person | None:
         """The account, with its role and account rights; None if there's no such user."""
 
-    def staff(self) -> list[Person]:
-        """Everyone in the admin and teacher groups."""
+    def staff(self, accounts: bool = False) -> list[Person]:
+        """Everyone in the admin and teacher groups; `accounts`: and in the account admins'."""
 
 
 class DirectoryError(Exception):
@@ -131,7 +131,7 @@ class LdapDirectory:
                       active=not int(_text(user, "userAccountControl") or 0) & _DISABLED,
                       must_change=_text(user, "pwdLastSet") == "0")
 
-    def staff(self) -> list[Person]:
+    def staff(self, accounts: bool = False) -> list[Person]:
         from ldap3.core.exceptions import LDAPException
         from ldap3.utils.conv import escape_filter_chars
 
@@ -139,16 +139,21 @@ class LdapDirectory:
         try:
             conn = self._connect()
             try:
-                # Lab PC roles only, admins first, so someone in both groups is listed as an admin.
+                # Admins first, so someone in both groups is listed as an admin; account admins last, who may have no role.
                 roles = [(ADMIN if ADMIN in grants else TEACHER, dn) for grants, dn in self._groups(conn).values()
                          if grants & {ADMIN, TEACHER}]
-                for role, dn in sorted(roles, key=lambda g: g[0] != ADMIN):
+                if accounts:
+                    roles += [(None, dn) for grants, dn in self._groups(conn).values() if ACCOUNTS in grants]
+                for role, dn in sorted(roles, key=lambda g: (g[0] is None, g[0] != ADMIN)):
                     conn.search(self.s.base_dn(), f"(&(objectCategory=person)(objectClass=user)"
                                 f"(memberOf:{_IN_CHAIN}:={escape_filter_chars(dn)}))",
                                 attributes=["sAMAccountName", "displayName"])
                     for user in _entries(conn):
                         if account := _text(user, "sAMAccountName"):
-                            people.setdefault(account.casefold(), Person(account, _text(user, "displayName") or account, role))
+                            person = people.setdefault(account.casefold(),
+                                                       Person(account, _text(user, "displayName") or account, role))
+                            if role is None:
+                                people[account.casefold()] = replace(person, accounts=True)
             finally:
                 conn.unbind()
         except (LDAPException, OSError) as e:

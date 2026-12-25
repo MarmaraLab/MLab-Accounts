@@ -126,7 +126,8 @@ ADRs 0001–0022, 0024 and 0025 are accepted, 0023 and 0026 are proposed.
 26. **Own account**: ADR 0026 (proposed). "Hesabım": photo, password and a second factor that's optional for everyone, admins
    included. Authelia lets the password through; the PC server refuses whoever turned a code on and didn't use it
    (`profile` table). It sets codes up through Authelia's API (`mlab_pcs/secondfactor.py`), reading the one-time code from
-   Authelia's notice file. Lost phone: `mlab second-factor off <username>`. Tested in a VM (2026-12-25).
+   Authelia's notice file. `MLAB_PCS_OIDC_MFA=admins` or `everyone` requires it. "Sunucu işlemleri", for those who are both a
+   PC admin and an account admin: take a lost phone's code off, end sessions, repair home folders. Tested in a VM (2026-12-25).
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 

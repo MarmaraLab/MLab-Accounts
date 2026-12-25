@@ -29,7 +29,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from mlab_registry import slips
+from mlab_registry import homes, slips
 from mlab_registry.apply import BULK_ACTIONS, Outcome, Registry
 from mlab_registry.classes import class_order, normalize_class
 from mlab_registry.config import Config, ConfigError
@@ -42,7 +42,8 @@ from mlab_registry.years import current_school_year
 
 log = logging.getLogger("mlab_registry.server")
 
-ACCOUNTS, RESET = "accounts", "reset"
+ACCOUNTS, RESET, MASTER = "accounts", "reset", "master"
+HOMES_BATCH = 50  # home folders repaired per request: the page asks again for the next ones
 PREVIEW_LIFETIME = 30 * 60      # seconds an import preview can be applied
 MAX_UPLOAD = 10 * 1024 * 1024   # an e-Okul export is far smaller
 TEACHER_RESULTS = 20            # ADR 0010: a short search, not the student list
@@ -156,18 +157,18 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
         account = request.headers.get("x-mlab-user", "")
         if not _ACCOUNT.fullmatch(account):
             raise ApiError("no user named", 400)
-        can = frozenset(c for c in request.headers.get("x-mlab-can", "").split(",") if c in (ACCOUNTS, RESET))
+        can = frozenset(c for c in request.headers.get("x-mlab-can", "").split(",") if c in (ACCOUNTS, RESET, MASTER))
         if not can:
             raise ApiError("izin yok", 403)
         return Caller(account, can)
 
     def endpoint(need: str) -> Callable[[Callable[..., Awaitable[Any]]], Callable[[Request], Awaitable[Response]]]:
-        """need: ACCOUNTS, or RESET (account admins may reset too)."""
+        """need: ACCOUNTS, RESET (account admins may reset too) or MASTER."""
         def wrap(handler: Callable[..., Awaitable[Any]]) -> Callable[[Request], Awaitable[Response]]:
             async def run(request: Request) -> Response:
                 try:
                     caller = caller_of(request)
-                    if need not in caller.can and ACCOUNTS not in caller.can:
+                    if need not in caller.can and (need == MASTER or ACCOUNTS not in caller.can):
                         raise ApiError("izin yok", 403)
                     result = await handler(request, caller)
                     response = result if isinstance(result, Response) else JSONResponse(result)
@@ -453,6 +454,33 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
         limit = min(int(raw), 2000) if raw.isdigit() and int(raw) > 0 else 200
         return {"history": [_history_json(h) for h in await worker.run(caller, lambda db: db.history(limit))]}
 
+    # Home folders again (`mlab-registry homes`), for those who are both kinds of admin (ADR 0026).
+
+    @endpoint(MASTER)
+    async def list_homes(request: Request, caller: Caller) -> dict[str, Any]:
+        cfg.require_homes()
+        accounts, no_sid = await worker.run(caller, lambda db: homes.registry_accounts(cfg, db))
+        return {"students": [a.job.username for a in accounts if not a.staff],
+                "staff": [a.job.username for a in accounts if a.staff], "skipped": no_sid, "batch": HOMES_BATCH}
+
+    @endpoint(MASTER)
+    async def repair_homes(request: Request, caller: Caller) -> dict[str, Any]:
+        cfg.require_homes()
+        usernames = (await body(request)).get("usernames")
+        if not isinstance(usernames, list) or not usernames or not all(isinstance(u, str) for u in usernames):
+            raise ApiError("kullanıcı adı girin")
+        if len(usernames) > HOMES_BATCH:
+            raise ApiError(f"bir seferde en çok {HOMES_BATCH} klasör")
+
+        def repair(db: Database) -> dict[str, Any]:
+            jobs = {a.job.username: a.job for a in homes.registry_accounts(cfg, db)[0]}
+            if unknown := [u for u in usernames if u not in jobs]:
+                raise ApiError(f"böyle bir hesap yok: {', '.join(unknown)}", 404)
+            done = (worker.ensure_homes or (lambda j: homes.ensure(cfg, j)))([jobs[u] for u in usernames])
+            db.log("homes", detail=done[0] if len(done) == 1 else str(len(done)))
+            return {"done": len(done)}
+        return await worker.run(caller, repair)
+
     @contextlib.asynccontextmanager
     async def lifespan(app: Starlette):
         yield
@@ -475,6 +503,8 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
         Route(f"{base}/staff/{{username}}", edit_staff, methods=["PATCH"]),
         Route(f"{base}/staff/{{username}}/reset", reset_staff, methods=["POST"]),
         Route(f"{base}/history", history),
+        Route(f"{base}/homes", list_homes),
+        Route(f"{base}/homes", repair_homes, methods=["POST"]),
     ])
     app.state.worker = worker
     return app

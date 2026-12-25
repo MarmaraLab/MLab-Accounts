@@ -20,6 +20,7 @@ check_settings() {
   case "${MLAB_SCREENS:-false}" in true|false) ;; *) die "MLAB_SCREENS must be true or false" ;; esac
   case "${MLAB_PUBLIC_WEB:-false}" in true|false) ;; *) die "MLAB_PUBLIC_WEB must be true or false" ;; esac
   case "${MLAB_VEYON:-false}" in true|false) ;; *) die "MLAB_VEYON must be true or false" ;; esac
+  case "${MLAB_PCS_OIDC_MFA:-off}" in off|admins|everyone) ;; *) die "MLAB_PCS_OIDC_MFA must be off, admins or everyone" ;; esac
   if [ -n "${MLAB_LOGO:-}" ]; then
     [ -f "$MLAB_LOGO" ] || die "MLAB_LOGO: no such file: $MLAB_LOGO"
     [ "$(head -c 8 "$MLAB_LOGO" | od -An -tx1 | tr -d ' \n')" = 89504e470d0a1a0a ] || die "MLAB_LOGO must be a PNG file"

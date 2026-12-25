@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -237,6 +237,13 @@ CREATE TABLE profile (                        -- what staff keep about themselve
     photo_at      TEXT
 );
 """,
+    13: """
+-- 1: the person or an admin set second_factor here. What Authelia still has then no longer counts
+ALTER TABLE profile ADD COLUMN decided INTEGER NOT NULL DEFAULT 0;
+
+-- 1: must turn a second factor on before anything else (MLAB_PCS_OIDC_MFA)
+ALTER TABLE web_session ADD COLUMN limited INTEGER NOT NULL DEFAULT 0
+""",
 }
 
 
@@ -357,6 +364,12 @@ class WebSession:
     expires_at: str
     accounts: bool = False                   # an account admin (ADR 0010)
     password: bool = False                   # signed in with a password through Authelia (ADR 0012)
+    limited: bool = False                    # must turn a second factor on before anything else (ADR 0026)
+
+    @property
+    def master(self) -> bool:
+        """Both a lab PC admin and an account admin: may do what else takes a shell on the server (ADR 0026)."""
+        return self.role == "admin" and self.accounts
 
 
 @dataclass(frozen=True)
@@ -771,23 +784,34 @@ class Database:
         return [row[0] for row in rows]
 
     def add_web_session(self, id_hash: str, account: str, name: str, role: str | None, now: datetime,
-                        expires: datetime, accounts: bool = False, password: bool = False) -> None:
+                        expires: datetime, accounts: bool = False, password: bool = False, limited: bool = False) -> None:
         with self.connect() as conn:
-            conn.execute("INSERT INTO web_session (id_hash, account, name, role, accounts, password, created_at, "
-                         "expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                         (id_hash, account, name, role, int(accounts), int(password), iso(now), iso(expires)))
+            conn.execute("INSERT INTO web_session (id_hash, account, name, role, accounts, password, limited, created_at, "
+                         "expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         (id_hash, account, name, role, int(accounts), int(password), int(limited), iso(now),
+                          iso(expires)))
 
     def web_session(self, id_hash: str, now: datetime) -> WebSession | None:
         with self.connect() as conn:
-            row = conn.execute("SELECT account, name, role, expires_at, accounts, password FROM web_session "
+            row = conn.execute("SELECT account, name, role, expires_at, accounts, password, limited FROM web_session "
                                "WHERE id_hash = ? AND expires_at > ?", (id_hash, iso(now))).fetchone()
-        return WebSession(row[0], row[1], row[2], row[3], bool(row[4]), bool(row[5])) if row else None
+        return WebSession(*row[:4], *map(bool, row[4:])) if row else None
 
     def end_web_session(self, id_hash: str) -> None:
         with self.connect() as conn:
             conn.execute("DELETE FROM web_session WHERE id_hash = ?", (id_hash,))
 
-    def end_other_web_sessions(self, account: str, keep_hash: str) -> int:
+    def lift_limit(self, id_hash: str) -> None:
+        with self.connect() as conn:
+            conn.execute("UPDATE web_session SET limited = 0 WHERE id_hash = ?", (id_hash,))
+
+    def web_sessions(self, now: datetime) -> dict[str, int]:
+        """How many sessions each account has open; accounts in lower case."""
+        with self.connect() as conn:
+            return dict(conn.execute("SELECT LOWER(account), COUNT(*) FROM web_session WHERE expires_at > ? GROUP BY 1",
+                                     (iso(now),)).fetchall())
+
+    def end_other_web_sessions(self, account: str, keep_hash: str = "") -> int:
         with self.connect() as conn:
             return conn.execute("DELETE FROM web_session WHERE account = ? COLLATE NOCASE AND id_hash != ?",
                                 (account, keep_hash)).rowcount
@@ -805,8 +829,15 @@ class Database:
 
     def set_second_factor(self, account: str, on: bool) -> None:
         with self.connect() as conn:
-            conn.execute("INSERT INTO profile (account, second_factor) VALUES (?, ?) "
-                         "ON CONFLICT (account) DO UPDATE SET second_factor = excluded.second_factor", (account, int(on)))
+            conn.execute("INSERT INTO profile (account, second_factor, decided) VALUES (?, ?, 1) ON CONFLICT (account) "
+                         "DO UPDATE SET second_factor = excluded.second_factor, decided = 1", (account, int(on)))
+
+    def found_second_factor(self, account: str) -> bool:
+        """Authelia has one for this account. It counts unless someone has set it here: an admin who takes a lost
+        phone's away can't remove it at Authelia. True: this turned it on."""
+        with self.connect() as conn:
+            return conn.execute("INSERT INTO profile (account, second_factor) VALUES (?, 1) ON CONFLICT (account) DO UPDATE "
+                                "SET second_factor = 1 WHERE NOT decided AND NOT second_factor", (account,)).rowcount > 0
 
     def photo(self, account: str) -> bytes | None:
         with self.connect() as conn:

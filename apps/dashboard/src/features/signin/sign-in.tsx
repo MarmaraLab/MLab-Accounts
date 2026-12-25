@@ -23,7 +23,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
 
-type Step = "loading" | "password" | "code" | "new" | "enroll" | "down"
+type Step = "loading" | "password" | "code" | "new" | "none" | "down"
 
 const PROBLEMS: Record<Problem, string> = {
   wrong: "Kullanıcı adı veya şifre yanlış.",
@@ -37,7 +37,7 @@ const TITLES: Record<Exclude<Step, "loading">, string> = {
   password: "Giriş yapın",
   code: "Doğrulama kodu",
   new: "Yeni şifre belirleyin",
-  enroll: "Doğrulama kodu gerekli",
+  none: "Doğrulama kodu gerekli",
   down: "Şu an giriş yapılamıyor",
 }
 
@@ -71,17 +71,18 @@ export function SignIn() {
   const [busy, setBusy] = useState(false)
 
   /**
-   * After a right password or code: on to the app, or to the dashboard if no app asked. An account with a second
-   * factor is asked for it even when Authelia would let it through: the dashboard doesn't (ADR 0026).
+   * After a right password or code: on to the app, or to the dashboard if no app asked. The dashboard knows who
+   * needs a code, not Authelia, and sends them back here with ?kod=1 for it (ADR 0026).
    */
   const next = useCallback(async (redirect: string | null, waiting: Flow) => {
-    if ((await level()) === 1) {
+    const query = new URLSearchParams(window.location.search)
+    if ((await level()) === 1 && (query.has("kod") || (!redirect && waiting.flow))) {
       const has = await factors()
       if (has.code) return setStep("code")
       if (has.key) return autheliaPage("/2fa/webauthn")
-      if (!redirect && waiting.flow) return setStep("enroll")
+      return setStep("none")
     }
-    go(redirect ?? (await dashboardStart()))
+    go(redirect ?? (await dashboardStart(query.get("next"))))
   }, [])
 
   useEffect(() => {
@@ -225,15 +226,14 @@ export function SignIn() {
           )}
           {step === "code" && <CodeForm busy={busy} error={error} onCode={checkCode} />}
           {step === "new" && <NewPasswordForm username={username.trim()} busy={busy} error={error} onSave={saveNew} />}
-          {step === "enroll" && (
+          {step === "none" && (
             <>
-              <p className="text-muted-foreground">Bu hesaba telefonunuzdaki doğrulama uygulamasını ekleyin.</p>
+              <p className="text-muted-foreground">Bu hesapta kayıtlı uygulama yok. Bir yöneticiye başvurun.</p>
               <Problem text={error} />
-              <Button onClick={() => go("/settings/two-factor-authentication")}>Uygulama ekle</Button>
             </>
           )}
           {step === "down" && <Button onClick={() => window.location.reload()}>Tekrar dene</Button>}
-          {(step === "code" || step === "enroll") && (
+          {(step === "code" || step === "none") && (
             <Button variant="ghost" disabled={busy} onClick={() => void restart()}>
               Başka hesapla giriş
             </Button>

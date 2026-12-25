@@ -114,6 +114,10 @@ def password_sign_in(web: TestClient, authelia: FakeAuthelia, username: str, amr
     return web.get("/api/manage/oidc/callback", params={"code": code, "state": state})
 
 
+def asked_for_a_code(path: str = "/accounts/") -> str:
+    return f"{ISSUER}/?" + urlencode({"kod": "1", "next": path})
+
+
 def signed_out(problem: str) -> str:
     return f"{ISSUER}/logout?" + urlencode({"rd": f"https://pcs.example.test:8443/?giris={problem}"})
 
@@ -160,8 +164,17 @@ def test_whoever_turned_a_second_factor_on_needs_it(web: TestClient, authelia: F
     assert password_sign_in(web, authelia, "bt-yonetici", amr=["pwd", "otp", "mfa"]).headers["location"] == "/accounts/"
     assert world.second_factor("BT-Yonetici")
     web.cookies.clear()
-    assert password_sign_in(web, authelia, "bt-yonetici", amr=["pwd"]).headers["location"] == signed_out("mfa")
+    # Sent back for the code, which goes on to the same page; never to another site.
+    assert password_sign_in(web, authelia, "bt-yonetici", amr=["pwd"]).headers["location"] == asked_for_a_code()
     assert web.get("/api/manage/me").status_code == 401
+    assert password_sign_in(web, authelia, "bt-yonetici", amr=["pwd"], next_path="https://evil.example/").headers[
+        "location"] == asked_for_a_code("/")
+    assert web.get("/api/manage/me").status_code == 401
+    # An admin took it off (a lost phone): Authelia still has it, and using it once more doesn't bring it back.
+    world.set_second_factor("bt-yonetici", False)
+    assert password_sign_in(web, authelia, "bt-yonetici", amr=["pwd", "otp", "mfa"]).headers["location"] == "/accounts/"
+    assert not world.second_factor("bt-yonetici")
+    web.cookies.clear()
     assert password_sign_in(web, authelia, "ogretmen1", amr=["pwd"]).headers["location"] == "/accounts/"
 
 

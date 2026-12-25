@@ -43,7 +43,8 @@ def build_parser() -> argparse.ArgumentParser:
     forget.add_argument("pcs", nargs="+", metavar="pc")
 
     factor = sub.add_parser("second-factor", help="whose password sign-ins need a second factor (ADR 0026)")
-    factor.add_argument("action", nargs="?", choices=["list", "on", "off"], default="list")
+    factor.add_argument("action", nargs="?", choices=["list", "found", "off"], default="list",
+                        help="found: Authelia has one for them (bootstrap.sh)")
     factor.add_argument("accounts", nargs="*", metavar="account")
 
     sub.add_parser("pcs", help="list PCs and what they last reported")
@@ -246,10 +247,15 @@ def cmd_second_factor(args: argparse.Namespace, settings: Settings, db: Database
         print("\n".join(db.second_factors()) or "Nobody has a second factor.")
         return 0
     for account in args.accounts:
-        if db.second_factor(account) != (args.action == "on"):
-            db.set_second_factor(account, args.action == "on")
-            _changed(db, f"second factor {args.action}", account)
-            print(f"{account}: {args.action}")
+        if args.action == "found":
+            if db.found_second_factor(account):
+                print(f"{account}: asked for a code from now on")
+        else:
+            was = db.second_factor(account)
+            db.set_second_factor(account, False)
+            if was:
+                _changed(db, "second factor taken off", account)
+            print(f"{account}: off")
     return 0
 
 

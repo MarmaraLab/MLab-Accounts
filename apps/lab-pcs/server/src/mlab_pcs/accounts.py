@@ -2,7 +2,8 @@
 
 The PC server signs the user in; the registry, which holds the rights to change AD, decides what they
 may do there from what this server says they are: `accounts` for account admins, `reset` for anyone
-signed in (teachers, lab PC admins and account admins may reset a student's password). A shared token
+signed in (teachers, lab PC admins and account admins may reset a student's password), `master` for
+those who are both kinds of admin (ADR 0026). A shared token
 proves the request came from here. The registry listens on this machine only.
 """
 
@@ -30,7 +31,9 @@ _PASSED_BACK = ("content-type",)
 
 def rights(session: WebSession) -> list[str]:
     can = ["reset"] if session.role or session.accounts else []
-    return [*can, "accounts"] if session.accounts else can
+    if session.accounts:
+        can.append("accounts")
+    return [*can, "master"] if session.master else can
 
 
 class Proxy:
