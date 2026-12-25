@@ -1,6 +1,6 @@
 # 0025: Shared files in the dashboard
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-25
 
 ## Context

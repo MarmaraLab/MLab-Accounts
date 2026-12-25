@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0022 and 0024 are accepted, 0023 and 0025 are proposed.
+ADRs 0001–0022, 0024 and 0025 are accepted, 0023 is proposed.
 
 1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
@@ -120,7 +120,7 @@ ADRs 0001–0022 and 0024 are accepted, 0023 and 0025 are proposed.
    stays at `/?authelia=1` and answers while the PC server is down. A temporary password is replaced on the page, any other from
    the dashboard's user menu, by the PC server over Kerberos with the current password.
    Tested in a VM and live on the school's server (2026-12-24).
-25. **Shared files**: ADR 0025 (proposed). "Dosyalar" in the dashboard (`mlab_pcs/files.py`): admins upload files for anyone with the
+25. **Shared files**: ADR 0025. "Dosyalar" in the dashboard (`mlab_pcs/files.py`): admins upload files for anyone with the
    link, staff or admins, for a limited time. Public links are at `files.<domain>`, through our nginx site; files are only
    ever downloaded, never shown, and aren't in the backup. Tested in a VM (2026-12-25), not through Cloudflare.
 
