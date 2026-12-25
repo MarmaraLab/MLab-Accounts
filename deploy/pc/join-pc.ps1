@@ -19,7 +19,7 @@ administrator, from a folder that also holds mlab-agent.exe.
 
 Let Windows Update finish (and restart until it has nothing left) before running this.
 
-Running it again is safe: what's already done is left as it is.
+Running it again is safe: what's already done is left as it is. leave-pc.ps1 undoes it.
 
 .EXAMPLE
 powershell -ExecutionPolicy Bypass -File join-pc.ps1 -Domain ad.example.org -Server 10.0.0.10 -Restart
@@ -52,6 +52,12 @@ if (-not [Net.IPAddress]::TryParse($Server, [ref] $ip) -or $ip.AddressFamily -ne
     Fail "-Server must be the server's IPv4 address: $Server"
 }
 if (-not (Test-Path $Agent)) { Fail "mlab-agent.exe not found: $Agent" }
+$edition = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').EditionID
+if ($edition -like 'Core*') { Fail "Windows Home ($edition) can't join a domain: this PC needs Pro or Education" }
+$computer = Get-CimInstance Win32_ComputerSystem
+if ($computer.PartOfDomain -and $computer.Domain -ine $Domain) {
+    Fail "this PC is in another domain ($($computer.Domain)): take it out first"
+}
 
 Step "DNS: $Domain names go to $Server"
 Get-DnsClientNrptRule | Where-Object Comment -eq 'MLab' | Remove-DnsClientNrptRule -Force
@@ -76,11 +82,8 @@ Step 'Installing the agent'
 & $Agent install --server "https://pcs.${Domain}:8443"
 if ($LASTEXITCODE -ne 0) { Fail "mlab-agent install failed ($LASTEXITCODE)" }
 
-$computer = Get-CimInstance Win32_ComputerSystem
-if ($computer.PartOfDomain -and $computer.Domain -ieq $Domain) {
+if ($computer.PartOfDomain) {
     Step "Already in $Domain"
-} elseif ($computer.PartOfDomain) {
-    Fail "this PC is in another domain ($($computer.Domain)): take it out first"
 } else {
     $ou = if ($Role -eq 'teacher') { 'TeacherPCs' } else { 'LabPCs' }
     $dn = "OU=$ou,OU=MLab," + (($Domain.Split('.') | ForEach-Object { "DC=$_" }) -join ',')
@@ -105,7 +108,7 @@ if ($computer.PartOfDomain -and $computer.Domain -ieq $Domain) {
         } else { 'never' }
         if (-not $Rejoin) {
             Fail ("the domain already has a PC named $env:COMPUTERNAME ($where, last signed in: $seen). " +
-                'If this is that PC reinstalled, run again with -Rejoin; otherwise give this PC another name.')
+                'If this is that PC reinstalled, run again and say so (-Rejoin); otherwise give this PC another name.')
         }
         if ($where -notlike "*,$dn") {
             (Ldap $where).MoveTo((Ldap $dn))
@@ -116,7 +119,7 @@ if ($computer.PartOfDomain -and $computer.Domain -ieq $Domain) {
 }
 
 if ($Role -eq 'teacher') {
-    Write-Host "    On the server, make it a teacher PC: mlab pcs role teacher $env:COMPUTERNAME"
+    Write-Host "    Before the restart, make it a teacher PC on the server: mlab pcs role teacher $env:COMPUTERNAME"
 }
 # A restart that cuts Windows Update off while it installs can leave the PC unable to boot (seen
 # on a test VM): leave that restart to Windows.

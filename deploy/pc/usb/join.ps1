@@ -1,5 +1,6 @@
-# The desktop shortcut "MLab - Join" on a PC installed from the MLab USB stick (ADR 0019): asks
-# what the stick didn't know, then runs join-pc.ps1. The shortcut starts it as an administrator.
+# Asks what's needed, then runs join-pc.ps1. Started as an administrator by the desktop shortcut
+# "MLab - Join" on a PC installed from the MLab USB stick (ADR 0019), or by join.cmd in the folder
+# bootstrap.sh makes, for a PC that keeps its Windows.
 $ErrorActionPreference = 'Stop'
 trap { Write-Host "error: $_" -ForegroundColor Red; Read-Host 'Press Enter to close' | Out-Null; exit 1 }
 $kit = Get-Content (Join-Path $PSScriptRoot 'kit.json') -Raw | ConvertFrom-Json

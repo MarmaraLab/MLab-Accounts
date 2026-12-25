@@ -85,7 +85,8 @@ ADRs 0001–0022 and 0024 are accepted, 0023 is proposed.
    from the dashboard and finds its server from the download (0.2.0). Tested on the trial (2026-12-20).
 15. **How PCs find the domain**: ADR 0015. Each PC keeps the school's DNS and gets an NRPT rule
    for `ad.<domain>` (set by `deploy/pc/join-pc.ps1`, kept by the "MLab domain DNS" GPO); no
-   DHCP change on the school network.
+   DHCP change on the school network. `bootstrap.sh` makes a folder for a USB stick: `join.cmd` puts a PC that keeps
+   its Windows on the domain, `leave.cmd` takes it off.
 16. **Room actions**: ADR 0016. Ekranlar gets a bar for a whole room or the ticked PCs: lock and
    unlock, lock keyboard and mouse, a message, a website, a program from a list admins keep,
    sign out, restart and shut down, run by the PC server through Veyon's WebAPI and recorded in

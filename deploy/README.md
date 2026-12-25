@@ -85,24 +85,32 @@ Once the school has its Education key, on each PC as an administrator: `slmgr /i
 
 ## Putting a PC on the domain
 
-Copy `/var/lib/mlab/usb/` from the server to a USB stick: `bootstrap.sh` puts `join-pc.ps1` and
-the agent (`mlab-agent.exe`, built from this checkout) there. On each PC, from an administrator
-PowerShell:
+Copy `/var/lib/mlab/usb/` from the server to a USB stick: `bootstrap.sh` puts the agent (built from this
+checkout), the scripts and this server's address there. On each PC, **double-click `join.cmd`**. It asks:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File join-pc.ps1 -Domain ad.example.org -Server 10.0.0.10 -Restart
-```
+- for administrator rights;
+- whether it's a teacher PC, and whether it's one of this name reinstalled (the domain has its account already);
+- for `MLAB\Administrator`, whose password is in `/var/lib/mlab/secrets/admin.pw`.
 
-It sends the domain's names to the server (the PC keeps the school's DNS for everything else,
-ADR 0015), installs the agent and joins the PC into `OU=LabPCs` (`-Role teacher`:
-`OU=TeacherPCs`). If the domain already has a PC of that name it stops: `-Rejoin` says this is
-that PC reinstalled and reuses its account. Let Windows Update finish on the PC first, restarting
-until it has nothing left: a restart that cuts an update off can leave Windows unable to boot, so
-the script won't restart while one is installing, and the agent installs the school's language
-only once Windows is done with updates. It asks for `MLAB\Administrator`, whose password is in
-`/var/lib/mlab/secrets/admin.pw`. After the restart the GPOs and the internal CA arrive, and the
-agent checks in. The agent can go on a PC before the server exists (`mlab-agent install --server
-https://pcs.ad.<domain>:8443`): it waits, doing nothing, until it reaches the server.
+Then restart the PC. The GPOs and the internal CA arrive, and the agent checks in.
+
+- **Before:** the PC needs Windows Pro or Education, not Home. Let Windows Update finish, restarting until it has
+  nothing left: a restart that cuts an update off can leave Windows unable to boot. For a teacher PC, run
+  `mlab pcs role teacher <name>` on the server before the restart, or it's set up as a lab PC first.
+- **What it does:** sends the domain's names to the server (the PC keeps the school's DNS for everything else,
+  ADR 0015), installs the agent and joins the PC into `OU=LabPCs` or `OU=TeacherPCs`.
+- **Without questions:** `powershell -ExecutionPolicy Bypass -File join-pc.ps1 -Domain ad.example.org -Server
+  10.0.0.10 -Restart`, as an administrator (`-Role teacher`, `-Rejoin`).
+- **Before the server exists:** the agent alone can go on a PC (`mlab-agent install --server
+  https://pcs.ad.<domain>:8443`). It waits, doing nothing, until it reaches the server.
+
+**A pilot on a PC that keeps its Windows** works the same way. Its files and local accounts stay, but the PC
+becomes a lab PC: domain users' profiles are deleted when they sign out, standard users can't add files to `C:\`,
+and the language, updates and Wi-Fi settings follow the server. Know a local administrator's password first:
+local accounts sign in as `.\name`.
+
+**`leave.cmd` takes a PC off again**: the agent, the domain and the DNS rule go. The language, installed programs
+and domain users' folders stay. Take it out of the dashboard with `mlab pcs forget <name>`.
 
 After that the agent updates itself (ADR 0017): `git pull`, run `bootstrap.sh`, and the new version
 goes to the test PCs. Release it for the others in the dashboard (Bilgisayarlar > Ajan güncellemesi).
@@ -222,7 +230,8 @@ until an admin runs `Test-ComputerSecureChannel -Repair -Credential MLAB\<admin>
 | `compose.yml` | the containers |
 | `images/` | their Dockerfiles; `images/dc/domain.py` keeps the domain's OUs, groups, accounts and GPOs in shape |
 | `gpo/` | the GPOs, as code |
-| `pc/join-pc.ps1` | puts a school PC on the domain (ADR 0015) |
+| `pc/join.cmd`, `pc/join-pc.ps1` | put a school PC on the domain (ADR 0015) |
+| `pc/leave.cmd`, `pc/leave-pc.ps1` | take it off again |
 | `web/` | the proxy at the sign-in address: our page in front of Authelia (ADR 0024) |
 | `nginx/` | the site for the dashboard from outside the school (`MLAB_PUBLIC_WEB`, ADR 0022) |
 | `authelia/` | Authelia's own page's text, and the logo of both sign-in pages (`MLAB_LOGO` puts the school's logo there instead) |

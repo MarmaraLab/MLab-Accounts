@@ -113,8 +113,7 @@ step "Timers"
 install_timers
 
 step "Done. Left to do by hand:"
-note "- Copy $USB (join-pc.ps1 and mlab-agent.exe) to a USB stick. On each PC, as an administrator (ADR 0015):"
-note "    powershell -ExecutionPolicy Bypass -File join-pc.ps1 -Domain $(realm) -Server $MLAB_SERVER_IP -Restart"
-note "  (add -Role teacher for a teacher's PC). It sets the DNS rule for $(realm), installs the agent and"
-note "  joins the domain; the internal CA reaches the PC by Group Policy."
+note "- Copy $USB to a USB stick. On each PC, double-click join.cmd in it (ADR 0015). It sets the DNS rule for"
+note "  $(realm), installs the agent and joins the domain; the internal CA reaches the PC by Group Policy."
+note "  leave.cmd takes a PC off again."
 note "- Make the first admin: mlab first-admin <name.surname> \"<Full name>\""

@@ -1,5 +1,5 @@
-# Step 5b: what the PCs get from this server, besides settings: the agent and join-pc.ps1 for the
-# USB stick, the teacher program (ADR 0014) and, with MLAB_VEYON=true, Veyon's installer and its
+# Step 5b: what the PCs get from this server, besides settings: the agent and the join scripts for
+# a USB stick, the teacher program (ADR 0014) and, with MLAB_VEYON=true, Veyon's installer and its
 # settings (ADR 0006). The programs are built from this checkout; Veyon's installer is downloaded
 # at the version pinned here and checked against its SHA-256.
 
@@ -8,7 +8,7 @@ VEYON_INSTALLER=veyon-4.11.7.0-win64-setup.exe
 VEYON_INSTALLER_URL=https://github.com/veyon/veyon/releases/download/v4.11.7/$VEYON_INSTALLER
 VEYON_INSTALLER_SHA256=653643383c565395277c09a290b1a51863fb40d99b9ae316e2c4817b89d5114b
 
-USB=$STATE/usb                     # copy this folder to the USB stick for join-pc.ps1
+USB=$STATE/usb                     # copy this folder to a USB stick: join.cmd puts a PC on the domain
 PROGRAMS=$STATE/pcs/files/programs
 VEYON_FILES=$STATE/pcs/files/veyon
 
@@ -31,7 +31,9 @@ build_programs() {
 
   install -d -m 755 "$USB"
   install -m 644 "$out/mlab-agent.exe" "$USB/mlab-agent.exe"
-  install -m 644 "$DEPLOY/pc/join-pc.ps1" "$USB/join-pc.ps1"
+  install -m 644 "$DEPLOY"/pc/{join.cmd,join-pc.ps1,leave.cmd,leave-pc.ps1,usb/join.ps1} "$USB/"
+  printf '{"domain": "%s", "server": "%s"}\n' "$(realm)" "$MLAB_SERVER_IP" > "$USB/kit.json"
+  chmod 644 "$USB/kit.json"
   install -d -m 750 -o "$PCS_UID" -g "$PCS_UID" "$PROGRAMS"
   version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$DEPLOY/../apps/lab-pcs/agent/Directory.Build.props")
   [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "no agent version in apps/lab-pcs/agent/Directory.Build.props"
@@ -50,7 +52,7 @@ build_programs() {
     [ "$exe" = "$(agent_app)" ] || rm -f "$exe"
   done
   rm -rf "$out"
-  note "agent and join-pc.ps1 in $USB, $(basename "$(teacher_app)") for teacher PCs, $(basename "$(agent_app)") for updates"
+  note "agent and join.cmd in $USB, $(basename "$(teacher_app)") for teacher PCs, $(basename "$(agent_app)") for updates"
 }
 
 fetch_veyon() {
