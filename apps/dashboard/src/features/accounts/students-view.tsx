@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react"
 import useSWR, { useSWRConfig } from "swr"
 import { toast } from "sonner"
-import { KeyRoundIcon, SearchIcon } from "lucide-react"
+import { FlagIcon, KeyRoundIcon, SearchIcon } from "lucide-react"
 
 import { ACCOUNTS, send, type ClassInfo, type Outcome, type StudentList, type StudentRow } from "@/lib/api"
 import { fold, plural } from "@/lib/format"
@@ -16,6 +16,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Confirm, PasswordsDialog, errorText, schoolYear } from "@/features/accounts/shared"
+import { FlagMark, FlagsDialog, useFlags } from "@/features/flags/flags"
 import { BulkActions } from "@/features/accounts/bulk-actions"
 import { StudentSheet } from "@/features/accounts/student-sheet"
 
@@ -58,6 +59,9 @@ export function useReset() {
 function FindStudent() {
   const [text, setText] = useState("")
   const [query, setQuery] = useState("")
+  const lab = useMe().role !== null
+  const [record, setRecord] = useState<string | null>(null)
+  const flags = useFlags()
   const { reset, dialogs } = useReset()
 
   useEffect(() => {
@@ -111,13 +115,24 @@ function FindStudent() {
                 )}
                 {data.students.map((s) => (
                   <TableRow key={s.username}>
-                    <TableCell className="font-medium">{s.name}</TableCell>
+                    <TableCell className="font-medium">
+                      <span className="flex items-center gap-2">
+                        {s.name} <FlagMark entries={flags.of(s.username)} />
+                      </span>
+                    </TableCell>
                     <TableCell className="font-mono">{s.username}</TableCell>
                     <TableCell>{s.class ?? "—"}</TableCell>
                     <TableCell>
-                      <Button size="sm" variant="outline" onClick={() => reset(s)}>
-                        <KeyRoundIcon /> Şifre sıfırla
-                      </Button>
+                      <div className="flex gap-2">
+                        {lab && (
+                          <Button size="sm" variant="outline" onClick={() => setRecord(s.username)}>
+                            <FlagIcon /> Takip
+                          </Button>
+                        )}
+                        <Button size="sm" variant="outline" onClick={() => reset(s)}>
+                          <KeyRoundIcon /> Şifre sıfırla
+                        </Button>
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -129,6 +144,7 @@ function FindStudent() {
           )}
         </>
       )}
+      <FlagsDialog account={record} onClose={() => setRecord(null)} />
       {dialogs}
     </>
   )
@@ -143,6 +159,7 @@ function AllStudents() {
   const [text, setText] = useState("")
   const [open, setOpen] = useState<string | null>(null)
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
+  const flags = useFlags()
   const { reset, dialogs } = useReset()
 
   const params = new URLSearchParams({ status })
@@ -252,7 +269,11 @@ function AllStudents() {
                       aria-label={`${s.name} seç`}
                     />
                   </TableCell>
-                  <TableCell className="font-medium">{s.name}</TableCell>
+                  <TableCell className="font-medium">
+                      <span className="flex items-center gap-2">
+                        {s.name} <FlagMark entries={flags.of(s.username)} />
+                      </span>
+                    </TableCell>
                   <TableCell className="font-mono">{s.username}</TableCell>
                   <TableCell className="tabular-nums">{s.number}</TableCell>
                   <TableCell>{s.class ?? "—"}</TableCell>

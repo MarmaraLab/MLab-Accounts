@@ -4,7 +4,7 @@
 
 import { useEffect, useMemo, useState } from "react"
 import useSWR from "swr"
-import { LockIcon, LockOpenIcon, MonitorCogIcon, MonitorOffIcon, MousePointer2Icon, RefreshCwIcon, XIcon } from "lucide-react"
+import { FlagIcon, LockIcon, LockOpenIcon, MonitorCogIcon, MonitorOffIcon, MousePointer2Icon, RefreshCwIcon, XIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { liveUrl, screenUrl, send, type Pc } from "@/lib/api"
@@ -18,6 +18,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { FlagMark, flaggedFirst, FlagsDialog, useFlags } from "@/features/flags/flags"
 import { RoomActions } from "./room-actions"
 
 const THUMB_WIDTH = 480
@@ -32,6 +33,7 @@ export function ScreensView() {
   const me = useMe()
   const app = useTeacherApp()
   const { data, error, isLoading } = useSWR<{ pcs: Pc[] }>("/pcs", { refreshInterval: 10_000 })
+  const flags = useFlags()
   const [room, setRoom] = useState(me.rooms[0] ?? "")
   const [open, setOpen] = useState<string | null>(null)
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set())
@@ -40,10 +42,13 @@ export function ScreensView() {
 
   const pcs = useMemo(
     () =>
-      (data?.pcs ?? [])
-        .filter((pc) => pc.room === room && pc.role !== "teacher") // a teacher PC doesn't trust its room's key
-        .sort((a, b) => a.name.localeCompare(b.name, "tr", { numeric: true })),
-    [data, room],
+      flaggedFirst(
+        (data?.pcs ?? [])
+          .filter((pc) => pc.room === room && pc.role !== "teacher") // a teacher PC doesn't trust its room's key
+          .sort((a, b) => a.name.localeCompare(b.name, "tr", { numeric: true })),
+        flags.on,
+      ),
+    [data, room, flags],
   )
   const current = pcs.find((pc) => pc.name === open) ?? null
   const chosen = pcs.filter((pc) => ticked.has(pc.name))
@@ -116,10 +121,11 @@ export function ScreensView() {
                 disabled={!pc.online}
                 className="group focus-visible:ring-ring flex w-full flex-col gap-1.5 rounded-lg text-left outline-none focus-visible:ring-2 disabled:cursor-default"
               >
-                <Thumb pc={pc} tick={tick} ticked={ticked.has(pc.name)} />
+                <Thumb pc={pc} tick={tick} ticked={ticked.has(pc.name)} flagged={flags.on(pc)} />
                 <span className="flex min-w-0 items-baseline gap-2 px-0.5 text-sm">
                   <span className="font-medium whitespace-nowrap">{pc.name}</span>
                   <span className="text-muted-foreground truncate">{pc.online ? pc.users.join(", ") : "kapalı"}</span>
+                  {pc.online && <FlagMark entries={pc.users.flatMap(flags.of)} />}
                 </span>
               </button>
               {/* Outside the button: a tick box can't sit inside another control. */}
@@ -142,7 +148,7 @@ function Grid({ children }: { children: React.ReactNode }) {
   return <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-6">{children}</div>
 }
 
-function Thumb({ pc, tick, ticked }: { pc: Pc; tick: number; ticked: boolean }) {
+function Thumb({ pc, tick, ticked, flagged }: { pc: Pc; tick: number; ticked: boolean; flagged: boolean }) {
   const [state, setState] = useState<"loading" | "ok" | "failed">("loading")
   if (!pc.online)
     return (
@@ -160,6 +166,8 @@ function Thumb({ pc, tick, ticked }: { pc: Pc; tick: number; ticked: boolean }) 
       className={cn(
         "bg-muted ring-foreground/10 group-hover:ring-foreground/30 relative aspect-video overflow-hidden rounded-lg ring-1",
         ticked && "ring-primary group-hover:ring-primary ring-2",
+        // Outside the ring, so a ticked one shows both.
+        flagged && "outline-3 outline-offset-2 outline-amber-500",
       )}
     >
       {/* A new address every tick; the browser keeps the last picture until the next one has loaded. */}
@@ -188,6 +196,8 @@ function LiveDialog({ pc, room, onClose }: { pc: Pc; room: string; onClose: () =
   const lockPath = `/pcs/${encodeURIComponent(pc.name)}/lock`
   const { data: lock, mutate } = useSWR<{ locked: boolean }>(lockPath)
   const app = useTeacherApp()
+  const flags = useFlags()
+  const [record, setRecord] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [failed, setFailed] = useState(false)
@@ -239,6 +249,11 @@ function LiveDialog({ pc, room, onClose }: { pc: Pc; room: string; onClose: () =
           )}
         </div>
         <DialogFooter>
+          {pc.users.map((user) => (
+            <Button key={user} variant="outline" onClick={() => setRecord(user)}>
+              <FlagIcon /> Takip{pc.users.length > 1 && ` (${user})`} <FlagMark entries={flags.of(user)} />
+            </Button>
+          ))}
           {app.veyon && (
             <Button variant="outline" onClick={() => openInVeyon(pc.veyonHost)}>
               <MousePointer2Icon />
@@ -252,6 +267,7 @@ function LiveDialog({ pc, room, onClose }: { pc: Pc; room: string; onClose: () =
             {lock?.locked ? "Kilidi aç" : "Ekranı kilitle"}
           </Button>
         </DialogFooter>
+        <FlagsDialog account={record} onClose={() => setRecord(null)} />
       </DialogContent>
     </Dialog>
   )

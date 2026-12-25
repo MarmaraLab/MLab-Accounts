@@ -2,9 +2,9 @@
 
 import { useEffect, useState } from "react"
 import useSWR from "swr"
-import { AppWindowIcon, EyeIcon, GlobeIcon, LogInIcon, LogOutIcon, RefreshCwIcon, XIcon } from "lucide-react"
+import { EyeIcon, RefreshCwIcon } from "lucide-react"
 
-import type { ActivityEntry, ActivityKind, ActivityPage, ActivityPart, Lookup, Pc } from "@/lib/api"
+import type { ActivityEntry, ActivityPage, ActivityPart, Flag, Lookup, Pc } from "@/lib/api"
 import { formatClock, formatTime, isToday, plural } from "@/lib/format"
 import { useMe } from "@/components/session"
 import { SimpleSelect } from "@/components/simple-select"
@@ -15,16 +15,11 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { FlagActivity, FlagMark, useFlags } from "@/features/flags/flags"
 import { ActivitySwitch, PARTS } from "./activity-switch"
+import { WHAT } from "./what"
 
 const ANY = "__any"
-const WHAT: Record<ActivityKind, { verb: string; icon: typeof GlobeIcon }> = {
-  "sign-in": { verb: "oturum açtı", icon: LogInIcon },
-  "sign-out": { verb: "oturum kapattı", icon: LogOutIcon },
-  "app-open": { verb: "açtı", icon: AppWindowIcon },
-  "app-close": { verb: "kapattı", icon: XIcon },
-  web: { verb: "ziyaret etti", icon: GlobeIcon },
-}
 const RANGES = [
   { value: "1", label: "Son bir saat" },
   { value: "today", label: "Bugün" },
@@ -73,6 +68,7 @@ function ActivityLog({ onSwitch }: { onSwitch?: () => void }) {
   const admin = me.role === "admin"
   const recording = PARTS.filter((p) => me.activity.on.includes(p.part)).map((p) => p.title.toLocaleLowerCase("tr"))
   const { data: pcs } = useSWR<{ pcs: Pc[] }>("/pcs")
+  const flags = useFlags()
   const [userText, setUserText] = useState("")
   const [user, setUser] = useState("")
   const [pc, setPc] = useState(ANY)
@@ -185,6 +181,7 @@ function ActivityLog({ onSwitch }: { onSwitch?: () => void }) {
           <Table>
             <TableHeader>
               <TableRow>
+                <TableHead className="w-0" />
                 <TableHead className="w-28">Saat</TableHead>
                 <TableHead>Bilgisayar</TableHead>
                 <TableHead>Öğrenci</TableHead>
@@ -195,13 +192,13 @@ function ActivityLog({ onSwitch }: { onSwitch?: () => void }) {
             <TableBody>
               {data.entries.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={5} className="text-muted-foreground h-24 text-center">
+                  <TableCell colSpan={6} className="text-muted-foreground h-24 text-center">
                     Kayıt yok.
                   </TableCell>
                 </TableRow>
               )}
               {[...data.entries].reverse().map((entry) => (
-                <Row key={entry.id} entry={entry} />
+                <Row key={entry.id} entry={entry} flagsOf={flags.of} />
               ))}
             </TableBody>
           </Table>
@@ -211,14 +208,22 @@ function ActivityLog({ onSwitch }: { onSwitch?: () => void }) {
   )
 }
 
-function Row({ entry }: { entry: ActivityEntry }) {
+function Row({ entry, flagsOf }: { entry: ActivityEntry; flagsOf: (account: string) => Flag[] }) {
   const what = WHAT[entry.kind]
-  const student = entry.user.split("\\").pop()
+  const student = entry.user.split("\\").pop() ?? ""
+  const flagged = flagsOf(student)
   return (
     <TableRow>
+      <TableCell className="pr-0">
+        <FlagActivity account={student} entry={entry} flagged={flagged} />
+      </TableCell>
       <TableCell className="text-muted-foreground tabular-nums">{isToday(entry.at) ? formatClock(entry.at) : formatTime(entry.at)}</TableCell>
       <TableCell>{entry.pc}</TableCell>
-      <TableCell className="font-medium">{student}</TableCell>
+      <TableCell className="font-medium">
+        <span className="flex items-center gap-2">
+          {student} <FlagMark entries={flagged} />
+        </span>
+      </TableCell>
       <TableCell>
         <span className="flex items-center gap-2">
           <what.icon className="text-muted-foreground size-4" />

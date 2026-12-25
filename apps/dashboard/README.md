@@ -7,6 +7,7 @@ The web dashboard for teachers and admins. Two sections:
 - **Accounts** (ADR 0010): everyone signed in can find a student and reset their password;
   account admins also import the school's student list, edit students (one at a time or many
   ticked at once), settle the import's decisions, manage staff accounts and read the history.
+- **Takip** (ADR 0027): what teachers and admins flagged about students, kept until it's cleared.
 - **Sunucu işlemleri** (ADR 0026): those who are both a PC admin and an account admin take a lost phone's second factor
   off, end someone's sessions and repair home folders.
 
@@ -43,8 +44,8 @@ Kept movable into the later lab app, so it uses no Next.js server features.
 | Path | What |
 | --- | --- |
 | `src/app/(signin)/giris/` | The password sign-in page. Not a dashboard page: `deploy/web/nginx.conf` serves it at Authelia's address (ADR 0024) |
-| `src/app/(panel)/` | One thin page per route: `/`, `/apps/`, `/screens/`, `/programs/`, `/activity/`, `/rooms/`, `/files/`, `/changes/`, `/account/`, `/master/`, and `/accounts/` with `import/` (and its Decisions tab), `staff/`, `history/` |
-| `src/features/<area>/` | Each page's components: `pcs`, `apps`, `screens`, `programs`, `activity`, `rooms`, `files`, `changes`, `accounts`, `account`, `master` |
+| `src/app/(panel)/` | One thin page per route: `/`, `/apps/`, `/screens/`, `/programs/`, `/activity/`, `/flags/`, `/rooms/`, `/files/`, `/changes/`, `/account/`, `/master/`, and `/accounts/` with `import/` (and its Decisions tab), `staff/`, `history/` |
+| `src/features/<area>/` | Each page's components: `pcs`, `apps`, `screens`, `programs`, `activity`, `flags`, `rooms`, `files`, `changes`, `accounts`, `account`, `master` |
 | `src/components/` | The app shell (its navigation shows each user only what they may use), sign-in gate, and small shared pieces |
 | `src/components/ui/` | shadcn/ui components, added with `npx shadcn add` |
 | `src/lib/api.ts` | The API's types and fetch wrapper |

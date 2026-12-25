@@ -9,6 +9,8 @@ const ACTIONS: Record<string, string> = {
   "second factor off": "Doğrulama kodu kapatıldı",
   "second factor taken off": "Başkasının doğrulama kodu kapatıldı",
   "sessions ended": "Oturumları kapatıldı",
+  "student flagged": "Öğrenci işaretlendi",
+  "flags cleared": "Takip kayıtları silindi",
   "PCs moved": "Bilgisayarlar taşındı",
   "PC role set": "Bilgisayar görevi",
   "PCs forgotten": "Bilgisayarlar silindi",

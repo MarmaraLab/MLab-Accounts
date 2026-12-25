@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useRef, useState } from "react"
 import useSWR, { useSWRConfig } from "swr"
 import { toast } from "sonner"
 import { PlusIcon } from "lucide-react"
@@ -17,18 +17,21 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { FlagCard } from "@/features/flags/flags"
 
 const NO_ROOM = "__none"
 
 export function PcSheet({ pc, onClose }: { pc: Pc | null; onClose: () => void }) {
   const me = useMe()
+  const title = useRef<HTMLHeadingElement>(null)
   return (
     <Sheet open={pc !== null} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full gap-0 sm:max-w-xl">
+      {/* Not on the first button, which may delete a student's record. */}
+      <SheetContent className="w-full gap-0 sm:max-w-xl" initialFocus={title}>
         {pc && (
           <>
             <SheetHeader>
-              <SheetTitle className="flex items-center gap-2">
+              <SheetTitle ref={title} tabIndex={-1} className="flex outline-none items-center gap-2">
                 <StatusDot online={pc.online} /> {pc.name}
               </SheetTitle>
               <SheetDescription>
@@ -39,6 +42,7 @@ export function PcSheet({ pc, onClose }: { pc: Pc | null; onClose: () => void })
             <ScrollArea className="min-h-0 flex-1">
               <div className="flex flex-col gap-5 px-4 pb-6">
                 <Details pc={pc} />
+                {pc.online && pc.role === "lab" && pc.users.map((user) => <FlagCard key={user} account={user} />)}
                 {me.role === "admin" && <Placement pc={pc} />}
                 <Separator />
                 <Tabs defaultValue="apps">

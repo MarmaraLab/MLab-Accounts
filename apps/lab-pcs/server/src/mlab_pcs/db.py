@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -244,6 +244,22 @@ ALTER TABLE profile ADD COLUMN decided INTEGER NOT NULL DEFAULT 0;
 -- 1: must turn a second factor on before anything else (MLAB_PCS_OIDC_MFA)
 ALTER TABLE web_session ADD COLUMN limited INTEGER NOT NULL DEFAULT 0
 """,
+    14: """
+CREATE TABLE student_flag (                   -- what staff flagged about a student (ADR 0027), kept until it's cleared
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    account  TEXT NOT NULL COLLATE NOCASE,
+    at       TEXT NOT NULL,
+    by       TEXT NOT NULL,
+    note     TEXT NOT NULL DEFAULT '',
+    activity TEXT,                            -- the activity log entry it's a copy of: the log's own is deleted in time
+    pc       TEXT,
+    seen_at  TEXT,
+    kind     TEXT,
+    name     TEXT,
+    detail   TEXT,
+    UNIQUE (account, activity)
+)
+""",
 }
 
 
@@ -345,6 +361,21 @@ class Activity:
     at: str
     kind: str
     name: str
+    detail: str | None = None
+
+
+@dataclass(frozen=True)
+class Flag:
+    id: int
+    account: str
+    at: str
+    by: str
+    note: str
+    activity: str | None = None
+    pc: str | None = None
+    seen_at: str | None = None
+    kind: str | None = None
+    name: str | None = None
     detail: str | None = None
 
 
@@ -643,6 +674,37 @@ class Database:
         with self.connect() as conn:
             rows = conn.execute(sql, [*params, limit]).fetchall()
         return [Activity(*row) for row in reversed(rows)]
+
+    def activity_entry(self, entry_id: str) -> Activity | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT id, pc, account, at, kind, name, detail FROM activity WHERE id = ?",
+                               (entry_id,)).fetchone()
+        return Activity(*row) if row else None
+
+    # Flags on students (ADR 0027) ---------------------------------------------------------
+
+    def flags(self) -> list[Flag]:
+        """Everyone's, newest first."""
+        with self.connect() as conn:
+            rows = conn.execute("SELECT id, account, at, by, note, activity, pc, seen_at, kind, name, detail "
+                                "FROM student_flag ORDER BY id DESC").fetchall()
+        return [Flag(*row) for row in rows]
+
+    def add_flag(self, account: str, now: datetime, by: str, note: str, seen: Activity | None, most: int) -> str | None:
+        """None when it's added, else why not: "full" or "there"."""
+        with self.connect() as conn:
+            if conn.execute("SELECT COUNT(*) FROM student_flag WHERE account = ?", (account,)).fetchone()[0] >= most:
+                return "full"
+            copy = (seen.id, seen.pc, seen.at, seen.kind, seen.name, seen.detail) if seen else (None,) * 6
+            added = conn.execute("INSERT OR IGNORE INTO student_flag (account, at, by, note, activity, pc, seen_at, kind, name, "
+                                 "detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (account, iso(now), by, note, *copy)).rowcount
+        return None if added else "there"
+
+    def clear_flags(self, account: str | None = None, flag_id: int | None = None) -> int:
+        """One entry, all of a student's, or everyone's. Returns how many are gone."""
+        with self.connect() as conn:
+            return conn.execute("DELETE FROM student_flag WHERE (? IS NULL OR account = ?) AND (? IS NULL OR id = ?)",
+                                (account, account, flag_id, flag_id)).rowcount
 
     def log_activity_lookup(self, at: datetime, by: str, query: str, rows: int) -> None:
         with self.connect() as conn:

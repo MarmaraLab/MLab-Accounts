@@ -6,6 +6,7 @@ import { CircleArrowUpIcon, KeyRoundIcon, LockIcon, SearchIcon, WifiIcon, WifiOf
 
 import type { Pc } from "@/lib/api"
 import { ago, fold, plural } from "@/lib/format"
+import { cn } from "@/lib/utils"
 import { useMe } from "@/components/session"
 import { SimpleSelect } from "@/components/simple-select"
 import { LoadError, PageHeader, StatusDot, TableSkeleton } from "@/components/states"
@@ -14,6 +15,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { FlagMark, flaggedFirst, useFlags } from "@/features/flags/flags"
 import { OfflineCodeDialog } from "@/features/rooms/offline-code"
 import { AgentUpdateDialog } from "./agent-update"
 import { PcSheet } from "./pc-sheet"
@@ -24,6 +26,7 @@ const NO_ROOM = "__none"
 export function PcsView() {
   const me = useMe()
   const { data, error, isLoading } = useSWR<{ pcs: Pc[] }>("/pcs", { refreshInterval: 10_000 })
+  const flags = useFlags()
   const [room, setRoom] = useState(ALL)
   const [query, setQuery] = useState("")
   const [selected, setSelected] = useState<string | null>(null)
@@ -32,12 +35,13 @@ export function PcsView() {
 
   const pcs = useMemo(() => {
     const q = fold(query.trim())
-    return (data?.pcs ?? []).filter(
+    const found = (data?.pcs ?? []).filter(
       (pc) =>
         (room === ALL || (room === NO_ROOM ? pc.room === null : pc.room === room)) &&
         (!q || fold(pc.name).includes(q) || pc.users.some((u) => fold(u).includes(q))),
     )
-  }, [data, room, query])
+    return flaggedFirst(found, flags.on)
+  }, [data, room, query, flags])
 
   const all = data?.pcs ?? []
   const online = all.filter((pc) => pc.online).length
@@ -119,7 +123,9 @@ export function PcsView() {
                 </TableRow>
               )}
               {pcs.map((pc) => (
-                <TableRow key={pc.name} className="cursor-pointer" onClick={() => setSelected(pc.name)}>
+                <TableRow key={pc.name} className={cn("cursor-pointer", flags.on(pc) && "bg-amber-500/10 hover:bg-amber-500/20")}
+                  onClick={() => setSelected(pc.name)}
+                >
                   <TableCell>
                     <div className="flex items-center gap-2 font-medium">
                       <StatusDot online={pc.online} />
@@ -129,7 +135,15 @@ export function PcsView() {
                     </div>
                   </TableCell>
                   <TableCell className="text-muted-foreground">{pc.room ?? "—"}</TableCell>
-                  <TableCell>{pc.online && pc.users.length ? pc.users.join(", ") : <span className="text-muted-foreground">—</span>}</TableCell>
+                  <TableCell>
+                    {pc.online && pc.users.length ? (
+                      <span className="flex items-center gap-2">
+                        {pc.users.join(", ")} <FlagMark entries={pc.users.flatMap(flags.of)} />
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </TableCell>
                   <TableCell>
                     <WifiCell pc={pc} />
                   </TableCell>

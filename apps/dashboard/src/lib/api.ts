@@ -270,6 +270,22 @@ export interface ActivityPage extends ActivityState {
   since: string | null
 }
 
+/** Something staff flagged about a student (ADR 0027), kept until it's cleared. */
+export interface Flag {
+  id: number
+  at: string
+  by: string
+  note: string
+  /** The activity log entry it was copied from, if any. */
+  activity: string | null
+  seen: { at: string; pc: string; kind: ActivityKind; name: string; detail: string | null } | null
+}
+
+export interface FlaggedStudent {
+  account: string
+  entries: Flag[]
+}
+
 export interface Lookup {
   at: string
   by: string

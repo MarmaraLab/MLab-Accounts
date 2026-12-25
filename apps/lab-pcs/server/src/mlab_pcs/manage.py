@@ -57,6 +57,8 @@ MAX_JOBS = 50
 _USER = re.compile(r"^([^@/$\s]{1,64})@([A-Za-z0-9.-]+)$")
 _ACCOUNT = re.compile(r"^[^\"/\\\[\]:;|=,+*?<>@\s]{1,64}$")
 _PC = re.compile(r"^[A-Za-z0-9-]{1,15}$")
+MAX_FLAG_NOTE = 200   # characters
+MAX_FLAGS = 100       # per student
 
 Handler = Callable[[Request, WebSession], Awaitable[Response]]
 
@@ -1055,10 +1057,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         def collect() -> dict[str, Any]:
             t = now()
             scope, start = None, since
-            if session.role != ADMIN:
-                # Teachers: their rooms, today (in the server's time zone).
+            if midnight := activity_since(session):   # teachers: their rooms, today
                 scope = [p.name for p in visible_pcs(session)]
-                midnight = t.astimezone().replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
                 start = max(since, midnight) if since else midnight
             entries = db.activity(user, pc, start, until, activity_kinds(parts) if parts else None, limit, scope)
             query = " ".join(f"{k}={v}" for k, v in (("user", user), ("pc", pc), ("since", start and iso(start)),
@@ -1069,6 +1069,67 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
                                  "detail": a.detail} for a in entries],
                     "limited": scope is not None, "since": start and iso(start), **activity_state()}
         return JSONResponse(await run_in_threadpool(collect))
+
+    # --- Flags on students (ADR 0027) --------------------------------------------------------
+
+    def activity_since(session: WebSession) -> datetime | None:
+        """How far back the activity log goes for them: teachers see today's, in the server's time zone."""
+        if session.role == ADMIN:
+            return None
+        return now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+
+    async def list_flags(request: Request, session: WebSession) -> Response:
+        students: dict[str, dict[str, Any]] = {}   # whoever was flagged last comes first
+        for f in await run_in_threadpool(db.flags):
+            entry = {"id": f.id, "at": f.at, "by": f.by, "note": f.note, "activity": f.activity,
+                     "seen": {"at": f.seen_at, "pc": f.pc, "kind": f.kind, "name": f.name, "detail": f.detail}
+                     if f.kind else None}
+            students.setdefault(f.account.lower(), {"account": f.account, "entries": []})["entries"].append(entry)
+        return JSONResponse({"students": list(students.values())}, headers={"Cache-Control": "no-store"})
+
+    async def add_flag(request: Request, session: WebSession) -> Response:
+        account, body = request.path_params["account"], await _body(request)
+        note, activity = (body.get("note", ""), body.get("activity")) if body else (None, None)
+        if not _ACCOUNT.match(account) or not isinstance(note, str) or not (activity is None or isinstance(activity, str)):
+            return error("send a note, an activity entry's ID, or both", 400)
+        note = " ".join(note.split())
+        if len(note) > MAX_FLAG_NOTE or not note.isprintable():
+            return error(f"not en çok {MAX_FLAG_NOTE} karakter olabilir", 400)
+        if not note and activity is None:
+            return error("bir not yazın", 400)
+
+        def add() -> Response:
+            person = directory.lookup(account)
+            if person is None or person.allowed:   # not staff, nor the shared offline account
+                return error("böyle bir öğrenci yok", 404)
+            seen = None
+            if activity is not None:
+                # Copied from the log, not from the request, and only what this person can see there.
+                seen, start = db.activity_entry(activity), activity_since(session)
+                if seen is None or seen.account.split("\\")[-1].lower() != account.lower() \
+                        or (start and (seen.at < iso(start) or may_see(session, seen.pc) is None)):
+                    return error("bu etkinlik artık kayıtta yok", 404)
+            refused = db.add_flag(person.account, now(), session.account, note, seen, MAX_FLAGS)
+            if refused:
+                return error("bu etkinlik zaten işaretli" if refused == "there" else
+                             f"bir öğrencide en çok {MAX_FLAGS} kayıt olabilir", 409)
+            changed(session, "student flagged", person.account)
+            return JSONResponse({"ok": True}, 201)
+        try:
+            return await run_in_threadpool(add)
+        except DirectoryError as e:
+            return error(str(e), 503)
+
+    async def clear_flags(request: Request, session: WebSession) -> Response:
+        """One entry, or all of a student's; everyone's only for admins (its route)."""
+        account, flag = request.path_params.get("account"), request.path_params.get("id")
+
+        def clear() -> int:
+            gone = db.clear_flags(account, flag)
+            if gone:   # never what it said: cleared means gone
+                changed(session, "flags cleared", f"{account or 'tümü'}: {gone}")
+            return gone
+        return JSONResponse({"cleared": await run_in_threadpool(clear)})
 
     async def activity_lookups(request: Request, session: WebSession) -> Response:
         lookups = await run_in_threadpool(db.activity_lookups, 500)
@@ -1361,6 +1422,11 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route("/f/{id}/{name:path}", public_download, methods=["GET"]),
         Route(f"{p}/jobs", guard(list_jobs, admin=True), methods=["GET"]),
         Route(f"{p}/activity", guard(read_activity), methods=["GET"]),
+        Route(f"{p}/flags", guard(list_flags), methods=["GET"]),
+        Route(f"{p}/flags", guard(clear_flags, admin=True, write=True), methods=["DELETE"]),
+        Route(f"{p}/flags/{{account}}", guard(add_flag, write=True), methods=["POST"]),
+        Route(f"{p}/flags/{{account}}", guard(clear_flags, write=True), methods=["DELETE"]),
+        Route(f"{p}/flags/{{account}}/{{id:int}}", guard(clear_flags, write=True), methods=["DELETE"]),
         Route(f"{p}/activity/lookups", guard(activity_lookups, admin=True), methods=["GET"]),
         Route(f"{p}/activity/switch", guard(switch_activity, admin=True, write=True), methods=["PUT"]),
         Route(f"{p}/changes", guard(list_changes, admin=True), methods=["GET"]),

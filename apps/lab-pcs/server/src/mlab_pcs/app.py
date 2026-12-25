@@ -299,6 +299,15 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
         except DirectoryError as e:
             log.warning("Checking whose photos to keep: %s", e)
 
+    def forget_flags() -> None:
+        """Removes what was flagged about students whose account is gone (ADR 0027). Disabled ones keep theirs."""
+        try:
+            for account in {flag.account.lower() for flag in db.flags()}:
+                if directory.lookup(account) is None:
+                    log.info("Removed %d flags of a deleted account", db.clear_flags(account))
+        except DirectoryError as e:
+            log.warning("Checking whose flags to keep: %s", e)
+
     @contextlib.asynccontextmanager
     async def lifespan(app: Starlette):
         async def prune() -> None:
@@ -327,6 +336,7 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
                         log.error("Clearing old shared files: %s", e)
                 if directory is not None:
                     await run_in_threadpool(forget_photos)
+                    await run_in_threadpool(forget_flags)
                 await asyncio.sleep(3600)
 
         task = asyncio.create_task(prune())

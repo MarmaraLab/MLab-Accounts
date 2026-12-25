@@ -8,6 +8,7 @@ import { KeyRoundIcon, UserCheckIcon, UserXIcon } from "lucide-react"
 import { ACCOUNTS, send, type ClassInfo, type Outcome, type StudentPage, type StudentRow } from "@/lib/api"
 import { formatTime } from "@/lib/format"
 import { actionLabel } from "@/lib/labels"
+import { useMe } from "@/components/session"
 import { LoadError, TableSkeleton } from "@/components/states"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -15,6 +16,7 @@ import { Label } from "@/components/ui/label"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { FlagCard } from "@/features/flags/flags"
 import { Confirm, PasswordsDialog, errorText, schoolYear } from "@/features/accounts/shared"
 
 export function StudentSheet(props: {
@@ -61,6 +63,7 @@ function Editor({
   classes: ClassInfo[]
   onReset: (student: StudentRow) => void
 }) {
+  const me = useMe()
   const { mutate } = useSWRConfig()
   const [given, setGiven] = useState(student.given)
   const [surname, setSurname] = useState(student.surname)
@@ -131,6 +134,8 @@ function Editor({
           </Button>
         )}
       </div>
+
+      {me.role && <FlagCard account={student.username} />}
 
       <Separator />
 
