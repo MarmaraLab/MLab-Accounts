@@ -192,7 +192,8 @@ def test_the_menu_lists_them(app, authelia) -> None:  # noqa: F811
 def test_the_settings(connected: Settings) -> None:
     assert connected_apps(f"print|3D Baskı|{INSIDE}/|{OUTSIDE}; other|Diğer|{OTHER.url}|;") == (PRINT, OTHER)
     assert connected_apps("") == () and connected.dashboard_problems() == []
-    for bad in ((dataclasses.replace(PRINT, id="Print"),), (dataclasses.replace(PRINT, title=""),), (PRINT, PRINT),
+    assert dataclasses.replace(connected, connected=(dataclasses.replace(PRINT, id="3dp"),)).dashboard_problems() == []
+    for bad in ((dataclasses.replace(PRINT, id="-print"),), (dataclasses.replace(PRINT, id="Print"),), (dataclasses.replace(PRINT, title=""),), (PRINT, PRINT),
                 (dataclasses.replace(PRINT, url="http://print.example.test"),), (dataclasses.replace(PRINT, public_url=PANEL),),
                 (dataclasses.replace(PRINT, public_url="https://print.example.org:8444"),)):
         assert "MLAB_PCS_CONNECTED" in " ".join(dataclasses.replace(connected, connected=bad).dashboard_problems()), bad

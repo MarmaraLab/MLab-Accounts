@@ -537,7 +537,7 @@ class Settings:
             if len(set(urls)) != len(urls) or ours & set(urls) or len({a.id for a in self.connected}) != len(self.connected):
                 errors.append("MLAB_PCS_CONNECTED: every app needs a name and addresses of its own")
             for app in self.connected:
-                if not (re.fullmatch(r"[a-z][a-z0-9-]{0,30}", app.id) and 0 < len(app.title) <= 40
+                if not (re.fullmatch(r"[a-z0-9][a-z0-9-]{0,30}", app.id) and 0 < len(app.title) <= 40
                         and re.fullmatch(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?", app.url)
                         and (not app.public_url or re.fullmatch(r"https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", app.public_url))):
                     errors.append(f"MLAB_PCS_CONNECTED: {app.id!r} must be id|title|https://inside:port|https://public (public may be empty)")

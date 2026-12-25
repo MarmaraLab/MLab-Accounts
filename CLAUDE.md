@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0022 and 0024–0027 are accepted, 0023 and 0028 are proposed.
+ADRs 0001–0022 and 0024–0028 are accepted, 0023 is proposed.
 
 1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
@@ -131,7 +131,7 @@ ADRs 0001–0022 and 0024–0027 are accepted, 0023 and 0028 are proposed.
 27. **Student records**: ADR 0027. "Takip": teachers and admins flag an activity from the log or write a note about a
    student (`student_flag` table). It stays until it's cleared, and marks the student's PC in amber, first in the lists.
    Nothing on the PCs changes. Tested with VMs (2026-12-25).
-28. **Connected apps**: ADR 0028 (proposed). `MLAB_APPS` puts other apps on the server behind our sign-in, each at a subdomain:
+28. **Connected apps**: ADR 0028. `MLAB_APPS` puts other apps on the server behind our sign-in, each at a subdomain:
    the nginx in front of Authelia asks the PC server (`mlab_pcs/connected.py`, `/_mlab/`) before every request and passes on
    `X-MLab-User`. Teachers and lab admins only. Who may come in, second factor included, is decided in `mlab_pcs/admission.py`,
    for the dashboard too. Tested in a VM (2026-12-25).

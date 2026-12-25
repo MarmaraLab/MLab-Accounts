@@ -15,7 +15,7 @@ public_app_url() { ! public_on || echo "https://$1.${MLAB_DOMAIN,,}"; }   # noth
 check_apps() {
   local name title port open path seen=" "
   while IFS='|' read -r name title port open; do
-    [[ $name =~ ^[a-z][a-z0-9-]{0,30}$ ]] || die "MLAB_APPS: '$name' isn't a name (small letters, digits, -)"
+    [[ $name =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || die "MLAB_APPS: '$name' isn't a name (small letters, digits, -)"
     [[ $RESERVED_NAMES != *" $name "* && $seen != *" $name "* ]] || die "MLAB_APPS: the name '$name' is taken"
     seen+="$name "
     [[ -n $title && ${#title} -le 40 && $title != *[\'\"\\]* ]] || die "MLAB_APPS: $name needs a title of at most 40 characters, without quotes"
