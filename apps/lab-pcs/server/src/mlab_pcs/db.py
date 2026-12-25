@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -216,6 +216,19 @@ CREATE TABLE pc_program (                     -- each PC's Start menu, as last r
     PRIMARY KEY (pc, command)
 );
 """,
+    11: """
+CREATE TABLE shared_file (                    -- files admins share (ADR 0025), kept in MLAB_PCS_FILES_DIR
+    id         TEXT PRIMARY KEY,              -- random: whoever has a public file's link has the file
+    name       TEXT NOT NULL,
+    size       INTEGER NOT NULL,
+    access     TEXT NOT NULL CHECK (access IN ('public', 'staff', 'admins')),
+    by         TEXT NOT NULL,
+    added_at   TEXT NOT NULL,
+    expires_at TEXT,                          -- NULL: until it's deleted
+    complete   INTEGER NOT NULL DEFAULT 0,    -- 0 while it's being uploaded
+    downloads  INTEGER NOT NULL DEFAULT 0
+);
+""",
 }
 
 
@@ -370,6 +383,19 @@ class Message:
 LOOKUP_DAYS = 365
 # Room messages' texts, so the school can check what was sent: a message can name a student (ADR 0016).
 MESSAGE_DAYS = 7
+
+
+@dataclass(frozen=True)
+class SharedFile:
+    id: str
+    name: str
+    size: int
+    access: str
+    by: str
+    added_at: str
+    expires_at: str | None
+    complete: bool = False
+    downloads: int = 0
 
 
 @dataclass(frozen=True)
@@ -843,6 +869,41 @@ class Database:
                                (program_id,)).fetchone()
         return Program(*row) if row else None
 
+    # --- Shared files (ADR 0025) ---------------------------------------------------------
+
+    def shared_files(self) -> list[SharedFile]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM shared_file ORDER BY added_at DESC, name COLLATE NOCASE").fetchall()
+        return [_shared_file(row) for row in rows]
+
+    def shared_file(self, file_id: str) -> SharedFile | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM shared_file WHERE id = ?", (file_id,)).fetchone()
+        return _shared_file(row) if row else None
+
+    def add_shared_file(self, f: SharedFile) -> None:
+        with self.connect() as conn:
+            conn.execute("INSERT INTO shared_file (id, name, size, access, by, added_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                         (f.id, f.name, f.size, f.access, f.by, f.added_at, f.expires_at))
+
+    def complete_shared_file(self, file_id: str) -> None:
+        with self.connect() as conn:
+            conn.execute("UPDATE shared_file SET complete = 1 WHERE id = ?", (file_id,))
+
+    def change_shared_file(self, file_id: str, access: str, expires: datetime | None) -> None:
+        with self.connect() as conn:
+            conn.execute("UPDATE shared_file SET access = ?, expires_at = ? WHERE id = ?",
+                         (access, iso(expires) if expires else None, file_id))
+
+    def count_download(self, file_id: str) -> None:
+        with self.connect() as conn:
+            conn.execute("UPDATE shared_file SET downloads = downloads + 1 WHERE id = ?", (file_id,))
+
+    def remove_shared_file(self, file_id: str) -> SharedFile | None:
+        with self.connect() as conn:
+            row = conn.execute("DELETE FROM shared_file WHERE id = ? RETURNING *", (file_id,)).fetchone()
+        return _shared_file(row) if row else None
+
     def prune_events(self, before: datetime) -> int:
         with self.connect() as conn:
             return conn.execute("DELETE FROM event WHERE received_at < ?", (iso(before),)).rowcount
@@ -890,6 +951,10 @@ def _pc(row: sqlite3.Row) -> Pc:
     return Pc(row["name"], row["principal"], row["room"], row["first_seen"], row["last_seen"],
               row["agent_version"], row["config_version"], row["address"],
               json.loads(row["status"]) if row["status"] else None, row["role"], row["build"], row["build_since"])
+
+
+def _shared_file(row: sqlite3.Row) -> SharedFile:
+    return SharedFile(**{**dict(row), "complete": bool(row["complete"])})
 
 
 def _win_update(row: sqlite3.Row) -> WinUpdate:

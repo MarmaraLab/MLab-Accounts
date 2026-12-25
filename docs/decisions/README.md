@@ -32,6 +32,7 @@ the old one `Superseded by NNNN`.
 | 0022 | The dashboard from outside the school, through a tunnel and nginx | Accepted |
 | 0023 | A lab PC goes on the network only under its registered name and address | Proposed |
 | 0024 | Our own sign-in page in front of Authelia                     | Accepted |
+| 0025 | Shared files in the dashboard                                 | Proposed |
 
 ## Template
 

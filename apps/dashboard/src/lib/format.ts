@@ -31,6 +31,15 @@ export function ago(iso: string | null | undefined): string {
   return "az önce"
 }
 
+const decimal = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 1 })
+
+export function formatSize(bytes: number): string {
+  for (const [unit, size] of [["GB", 1024 ** 3], ["MB", 1024 ** 2], ["KB", 1024]] as const) {
+    if (bytes >= size) return `${decimal.format(bytes / size)} ${unit}`
+  }
+  return `${bytes} bayt`
+}
+
 /** "3 öğrenci": Turkish nouns stay singular after a number. */
 export function plural(n: number, noun: string): string {
   return `${n} ${noun}`

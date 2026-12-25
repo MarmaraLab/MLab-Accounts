@@ -194,6 +194,11 @@ class Settings:
     public_url: str = ""
     public_issuer: str = ""
     oidc_via: str = ""   # set by public_side(): where this server reaches that Authelia itself
+    # Files admins share from the dashboard (ADR 0025): the folder, the public address of links that need no
+    # sign-in, and how much all files may take.
+    files_dir: str = ""
+    files_url: str = ""
+    files_max_gb: int = 20
     # Screens in the dashboard, through Veyon's WebAPI (ADR 0013): its address, and the key it signs in with to
     # PCs without a room key of their own (teacher PCs, PCs in no room).
     veyon_webapi: str = ""
@@ -273,6 +278,9 @@ class Settings:
             oidc_mfa=e("MLAB_PCS_OIDC_MFA", "admins").strip().lower() or "admins",
             public_url=e("MLAB_PCS_PUBLIC_URL", "").strip().rstrip("/").lower(),
             public_issuer=e("MLAB_PCS_PUBLIC_OIDC_ISSUER", "").strip().rstrip("/"),
+            files_dir=e("MLAB_PCS_FILES_DIR", "").strip(),
+            files_url=e("MLAB_PCS_FILES_URL", "").strip().rstrip("/").lower(),
+            files_max_gb=_int("MLAB_PCS_FILES_MAX_GB", 20),
             veyon_webapi=e("MLAB_PCS_VEYON_WEBAPI", "").strip().rstrip("/"),
             veyon_key_name=e("MLAB_PCS_VEYON_KEY_NAME", "teacher").strip() or "teacher",
             veyon_private_key=e("MLAB_PCS_VEYON_PRIVATE_KEY", "").strip(),
@@ -307,10 +315,15 @@ class Settings:
                        oidc_client_id=f"{self.oidc_client_id}-public", oidc_mfa="everyone")
 
     def is_public(self, host: str | None) -> bool:
-        """Whether a request's Host header names a public address: the dashboard's, or that of the sign-in
-        page this server gives to the proxy in front of Authelia (ADR 0024)."""
+        """Whether a request's Host header names a public address: the dashboard's, that of the sign-in
+        page this server gives to the proxy in front of Authelia (ADR 0024), or the shared files'."""
         names = {url.lower().removeprefix("https://") for url in (self.public_url, self.public_issuer) if url}
-        return (host or "").lower().removesuffix(":443") in names
+        return (host or "").lower().removesuffix(":443") in names or self.is_files(host)
+
+    def is_files(self, host: str | None) -> bool:
+        """Whether a request's Host header names the shared files' public address (ADR 0025)."""
+        name = self.files_url.lower().removeprefix("https://")
+        return bool(name) and (host or "").lower().removesuffix(":443") == name
 
     def needs_second_factor(self, admin: bool) -> bool:
         """Whether a password sign-in must have used a second factor: `admin` is a PC admin or an
@@ -474,6 +487,16 @@ class Settings:
                 errors.append("MLAB_PCS_PUBLIC_URL needs password sign-in (MLAB_PCS_OIDC_ISSUER)")
             if self.public_url == self.dashboard_url.lower():
                 errors.append("MLAB_PCS_PUBLIC_URL must differ from MLAB_PCS_DASHBOARD_URL")
+        if self.files_url:
+            if not re.fullmatch(r"https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", self.files_url):
+                errors.append("MLAB_PCS_FILES_URL must be a public https:// address without a port, such as https://files.example.org")
+            # An address of its own keeps files apart from the dashboard's and the sign-in page's cookies.
+            if self.files_url in (self.public_url, self.public_issuer.lower()):
+                errors.append("MLAB_PCS_FILES_URL must be an address of its own")
+            if not self.files_dir:
+                errors.append("MLAB_PCS_FILES_URL needs MLAB_PCS_FILES_DIR")
+        if self.files_dir and self.files_max_gb < 1:
+            errors.append("MLAB_PCS_FILES_MAX_GB must be at least 1")
         if self.veyon_webapi:
             # A private key travels in every sign-in to a PC, so plain HTTP only on this machine.
             m = re.fullmatch(r"(https?)://(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?", self.veyon_webapi)

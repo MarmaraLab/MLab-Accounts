@@ -33,9 +33,11 @@ run_backup() {
   sqlite_copy "$STATE/registry/registry.sqlite3" "$STAGING/registry.sqlite3"
   sqlite_copy "$STATE/pcs/pcs.sqlite3" "$STAGING/pcs.sqlite3"
   sqlite_copy "$STATE/authelia/db.sqlite3" "$STAGING/authelia.sqlite3"
-  # The live databases and Samba's files are left out: their consistent copies are in $STAGING.
+  # The live databases and Samba's files are left out: their consistent copies are in $STAGING. Shared files
+  # (ADR 0025) aren't backed up: they're large, and whoever uploaded one still has it.
   restic backup --quiet --tag mlab --exclude "$STATE/samba" --exclude "$STATE/registry/registry.sqlite3*" \
-    --exclude "$STATE/pcs/pcs.sqlite3*" --exclude "$STATE/authelia/db.sqlite3*" "$STATE" "$HOMES"
+    --exclude "$STATE/pcs/pcs.sqlite3*" --exclude "$STATE/authelia/db.sqlite3*" --exclude "$STATE/pcs/shared" \
+    "$STATE" "$HOMES"
   restic forget --quiet --tag mlab --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune
   note "backed up: $(restic snapshots --tag mlab --latest 1 --compact | awk 'NR == 3 {print $1, $2, $3}')"
 }

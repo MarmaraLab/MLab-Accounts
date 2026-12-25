@@ -27,18 +27,18 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from mlab_pcs import actions, agentconfig, catalog, codes, raid, veyonkeys, winget, winupdates
+from mlab_pcs import actions, agentconfig, catalog, codes, files, raid, veyonkeys, winget, winupdates
 from mlab_pcs.accounts import Proxy
 from mlab_pcs.auth import Authenticator
 from mlab_pcs.config import ACTIVITY_KINDS, ROLE_NAMES, UPDATE_MODES, Settings, activity_kinds, activity_text, valid_room
-from mlab_pcs.db import MESSAGE_DAYS, Database, Message, Pc, Room, WebSession, iso
+from mlab_pcs.db import MESSAGE_DAYS, Database, Message, Pc, Room, SharedFile, WebSession, iso
 from mlab_pcs.oidc import Oidc, OidcError, safe_next
 from mlab_pcs.passwords import MAX_LENGTH, MIN_LENGTH, Limiter, Passwords, Refused, Unavailable, WrongPassword
 from mlab_pcs.screens import Screens, ScreenError, VeyonKey, key_for
@@ -124,7 +124,8 @@ class Jobs:
 def routes(settings: Settings, db: Database, authenticator: Authenticator, directory: Directory | None,
            now: Callable[[], datetime], registry_transport: Any = None,
            oidc: Oidc | None = None, screens: Screens | None = None,
-           public_oidc: Oidc | None = None, passwords: Passwords | None = None) -> tuple[list[Route], Jobs]:
+           public_oidc: Oidc | None = None, passwords: Passwords | None = None,
+           shelf: files.Shelf | None = None) -> tuple[list[Route], Jobs]:
     jobs = Jobs(now)
     limiter = Limiter()
     room_actions = actions.RoomActions(screens) if screens is not None else None
@@ -169,7 +170,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
                 "screens": screens is not None and session.role is not None,
                 # ADR 0014: the program can be downloaded from the dashboard, for staff's own Windows PCs.
                 "teacherApp": bool(settings.teacher_app),
-                "updates": settings.updates}
+                "updates": settings.updates, "files": shelf is not None}
 
     def activity_state() -> dict[str, Any]:
         return {"on": list(settings.activity_on(db.activity_parts())), "allowed": list(settings.activity_allowed),
@@ -981,6 +982,126 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         return JSONResponse({"changes": [{"at": c.at, "by": c.by, "action": c.action, "detail": c.detail,
                                           "message": c.message} for c in changes]})
 
+    # --- Shared files (ADR 0025) -----------------------------------------------------------
+
+    def file_json(f: SharedFile) -> dict[str, Any]:
+        assert shelf is not None
+        # A public file's link needs no sign-in. The others' opens the dashboard, which asks for one.
+        at = f"/f/{f.id}/{quote(f.name)}" if f.access == files.PUBLIC else f"/files/?f={f.id}"
+        outside = settings.files_url if f.access == files.PUBLIC else settings.public_url
+        return {"id": f.id, "name": f.name, "size": f.size, "access": f.access, "by": f.by, "addedAt": f.added_at,
+                "expiresAt": f.expires_at, "complete": f.complete, "received": shelf.received(f), "downloads": f.downloads,
+                "link": outside + at if outside else None, "schoolLink": settings.dashboard_url + at if settings.dashboard_url else None}
+
+    def may_download(session: WebSession, f: SharedFile) -> bool:
+        return f.access != files.ADMINS or session.role == ADMIN
+
+    def file_terms(body: dict[str, Any] | None, t: datetime) -> tuple[str, datetime | None] | None:
+        """Who may have a file and until when, from a request; None if it doesn't say."""
+        if not body or "days" not in body or body.get("access") not in files.ACCESS:
+            return None
+        days = body["days"]
+        if isinstance(days, bool) or days not in files.DAYS:
+            return None
+        return body["access"], t + timedelta(days=days) if days else None
+
+    async def list_files(request: Request, session: WebSession) -> Response:
+        if shelf is None:
+            return error("dosya paylaşımı kurulmamış", 404)
+
+        def read() -> dict[str, Any]:
+            admin, t = session.role == ADMIN, iso(now())
+            shown = [f for f in db.shared_files() if admin or (f.complete and may_download(session, f))]
+            return {"files": [file_json(f) for f in shown if not f.expires_at or f.expires_at > t],
+                    "used": shelf.used(), "limit": shelf.limit, "piece": files.PIECE}
+        return JSONResponse(await run_in_threadpool(read))
+
+    async def add_file(request: Request, session: WebSession) -> Response:
+        if shelf is None:
+            return error("dosya paylaşımı kurulmamış", 404)
+        body, t = await _body(request), now()
+        terms = file_terms(body, t)
+        name, size = files.clean_name((body or {}).get("name")), (body or {}).get("size")
+        if terms is None or name is None or not isinstance(size, int) or isinstance(size, bool) or size < 0:
+            return error("dosya adı, boyutu, kimlere açık olduğu ve süresi gerekli", 400)
+        if size == 0:
+            return error("dosya boş", 400)
+        try:
+            f = await run_in_threadpool(shelf.begin, name, size, terms[0], session.account, t, terms[1])
+        except files.Full:
+            return error("dosyalar için yer kalmadı; önce eskileri silin", 507)
+        return JSONResponse(file_json(f), 201)
+
+    async def add_piece(request: Request, session: WebSession) -> Response:
+        """The next piece of an upload, as the request's body. received: where the upload is."""
+        if shelf is None:
+            return error("dosya paylaşımı kurulmamış", 404)
+        offset = request.query_params.get("offset", "")
+        if not (offset.isascii() and offset.isdigit() and len(offset) <= 15):
+            return error("offset is needed", 400)
+        piece = bytearray()
+        async for chunk in request.stream():
+            piece += chunk
+            if len(piece) > files.PIECE:
+                return error("parça çok büyük", 413)
+        if not piece:
+            return error("parça boş", 400)
+        try:
+            f = await run_in_threadpool(shelf.add, request.path_params["id"], int(offset), bytes(piece))
+        except files.WrongPlace as e:
+            return error("yükleme başka bir yerde", 409, received=e.received)
+        except OSError as e:
+            log.error("Upload %s: %s", request.path_params["id"], e)
+            return error("dosya sunucuya yazılamadı", 507)
+        if f is None:
+            return error("yükleme artık yok", 404)
+        if f.complete:
+            await run_in_threadpool(changed, session, "file added", f"{f.name}: {files_text(f.access)}")
+        return JSONResponse(await run_in_threadpool(file_json, f))
+
+    async def change_file(request: Request, session: WebSession) -> Response:
+        t = now()
+        if (terms := file_terms(await _body(request), t)) is None:
+            return error("kimlere açık olduğu ve süresi gerekli", 400)
+
+        def apply() -> Response:
+            f = shelf.find(request.path_params["id"], t) if shelf is not None else None
+            if f is None:
+                return error("böyle bir dosya yok", 404)
+            db.change_shared_file(f.id, *terms)
+            changed(session, "file changed", f"{f.name}: {files_text(terms[0])}")
+            f = db.shared_file(f.id)
+            return JSONResponse(file_json(f)) if f else error("böyle bir dosya yok", 404)
+        return await run_in_threadpool(apply)
+
+    async def remove_file(request: Request, session: WebSession) -> Response:
+        f = await run_in_threadpool(shelf.remove, request.path_params["id"]) if shelf is not None else None
+        if f is None:
+            return error("böyle bir dosya yok", 404)
+        if f.complete:
+            await run_in_threadpool(changed, session, "file removed", f.name)
+        return JSONResponse({"ok": True})
+
+    async def send_file(request: Request, f: SharedFile) -> Response:
+        assert shelf is not None
+        # A download that goes on where it stopped, or fetches in parts, counts once.
+        if request.method == "GET" and request.headers.get("range", "bytes=0-").startswith("bytes=0-"):
+            await run_in_threadpool(db.count_download, f.id)
+        return FileResponse(shelf.path(f), media_type="application/octet-stream", filename=f.name, headers=files.HEADERS)
+
+    async def download(request: Request, session: WebSession) -> Response:
+        f = await run_in_threadpool(shelf.find, request.path_params["id"], now()) if shelf is not None else None
+        if f is None or not may_download(session, f):
+            return error("böyle bir dosya yok", 404)
+        return await send_file(request, f)
+
+    async def public_download(request: Request) -> Response:
+        """A public file, for whoever has its link. The others answer as if they weren't there."""
+        f = await run_in_threadpool(shelf.find, request.path_params["id"], now()) if shelf is not None else None
+        if f is None or f.access != files.PUBLIC:
+            return Response("Dosya yok ya da süresi dolmuş.\n", 404, {**files.HEADERS}, "text/plain; charset=utf-8")
+        return await send_file(request, f)
+
     proxy = Proxy(settings, registry_transport)
 
     p = "/api/manage"
@@ -1029,6 +1150,13 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/apps/search", guard(search_apps), methods=["GET"]),
         Route(f"{p}/apps/refresh", guard(refresh_index, admin=True, write=True), methods=["POST"]),
         Route(f"{p}/apps/{{app:path}}", guard(remove_app, admin=True, write=True), methods=["DELETE"]),
+        Route(f"{p}/files", guard(list_files, lab=False), methods=["GET"]),
+        Route(f"{p}/files", guard(add_file, admin=True, write=True), methods=["POST"]),
+        Route(f"{p}/files/{{id}}", guard(change_file, admin=True, write=True), methods=["PATCH"]),
+        Route(f"{p}/files/{{id}}", guard(remove_file, admin=True, write=True), methods=["DELETE"]),
+        Route(f"{p}/files/{{id}}/data", guard(add_piece, admin=True, write=True), methods=["PUT"]),
+        Route(f"{p}/files/{{id}}/download", guard(download, lab=False), methods=["GET"]),
+        Route("/f/{id}/{name:path}", public_download, methods=["GET"]),
         Route(f"{p}/jobs", guard(list_jobs, admin=True), methods=["GET"]),
         Route(f"{p}/activity", guard(read_activity), methods=["GET"]),
         Route(f"{p}/activity/lookups", guard(activity_lookups, admin=True), methods=["GET"]),
@@ -1042,6 +1170,11 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
 
 def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def files_text(access: str) -> str:
+    """How a file's access reads in the change log."""
+    return {files.PUBLIC: "bağlantısı olan herkes", files.STAFF: "personel", files.ADMINS: "yöneticiler"}[access]
 
 
 def _sendable(password: str) -> bool:

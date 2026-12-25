@@ -16,6 +16,9 @@ const ACTIONS: Record<string, string> = {
   "offline QR shown": "Derslik karekodu gösterildi",
   "app added": "Uygulama eklendi",
   "app removed": "Uygulama çıkarıldı",
+  "file added": "Dosya eklendi",
+  "file changed": "Dosya ayarı değişti",
+  "file removed": "Dosya silindi",
   // Screens and room actions (ADRs 0013, 0016)
   "Screen locked": "Ekran kilitlendi",
   "Screen unlocked": "Ekran kilidi açıldı",

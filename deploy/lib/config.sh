@@ -86,6 +86,7 @@ EOF
   declare -A pcs=(
     [MLAB_PCS_DB]="$STATE/pcs/pcs.sqlite3"
     [MLAB_PCS_APPS_DIR]="$STATE/pcs/apps"
+    [MLAB_PCS_FILES_DIR]="$STATE/pcs/shared"   # not in the backup (lib/backup.sh)
     [MLAB_PCS_LISTEN]=0.0.0.0:8443
     [MLAB_PCS_TLS_CERT]="$CONFIG/pcs/pcs.crt"
     [MLAB_PCS_TLS_KEY]="$CONFIG/pcs/pcs.key"
@@ -111,6 +112,7 @@ EOF
   if public_on; then
     pcs[MLAB_PCS_PUBLIC_URL]=$(public_dashboard_url)
     pcs[MLAB_PCS_PUBLIC_OIDC_ISSUER]=$(public_auth_url)
+    pcs[MLAB_PCS_FILES_URL]=$(public_files_url)
   fi
   [ "${MLAB_SCREENS:-false}" = true ] && pcs[MLAB_PCS_VEYON_WEBAPI]=http://127.0.0.1:11080
   # What step 5b put in place (lib/pcfiles.sh).

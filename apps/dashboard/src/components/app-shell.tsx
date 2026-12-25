@@ -12,6 +12,7 @@ import {
   DoorOpenIcon,
   DownloadIcon,
   FileUpIcon,
+  FolderDownIcon,
   GraduationCapIcon,
   HistoryIcon,
   KeyRoundIcon,
@@ -75,6 +76,7 @@ const labAdmin = (me: Me) => me.role === "admin"
 const screens = (me: Me) => me.role !== null && me.screens
 const screensAdmin = (me: Me) => me.role === "admin" && me.screens
 const updates = (me: Me) => me.role === "admin" && me.updates
+const files = (me: Me) => me.files
 const accounts = (me: Me) => me.accounts.on
 const accountAdmin = (me: Me) => me.accounts.on && me.accounts.admin
 
@@ -90,6 +92,7 @@ const NAV: { label: string; items: NavItem[] }[] = [
       { href: "/updates/", label: "Güncellemeler", icon: RefreshCwIcon, show: updates },
       { href: "/activity/", label: "Etkinlik", icon: ScrollTextIcon, show: lab },
       { href: "/rooms/", label: "Derslikler", icon: DoorOpenIcon, show: lab },
+      { href: "/files/", label: "Dosyalar", icon: FolderDownIcon, show: files },
       { href: "/changes/", label: "Değişiklikler", icon: HistoryIcon, show: labAdmin },
     ],
   },

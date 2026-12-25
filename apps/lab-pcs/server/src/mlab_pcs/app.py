@@ -18,6 +18,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from starlette.applications import Starlette
@@ -32,6 +33,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from mlab_pcs import actions, agentconfig, catalog, manage, veyonkeys, winupdates
 from mlab_pcs.auth import Authenticator, computer_name
 from mlab_pcs.config import Settings, activity_kinds
+from mlab_pcs.files import Shelf
 from mlab_pcs.oidc import Oidc
 from mlab_pcs.passwords import KerberosPasswords, Passwords
 from mlab_pcs.screens import Screens
@@ -190,7 +192,8 @@ class SecurityHeaders:
 
 
 class PublicSide:
-    """Requests to the public address (ADR 0022): no agents' API, and no Windows sign-in."""
+    """Requests to the public addresses (ADR 0022): no agents' API, and no Windows sign-in. At the shared files'
+    address (ADR 0025) there's nothing but downloads."""
 
     def __init__(self, app: ASGIApp, settings: Settings):
         self.app = app
@@ -200,7 +203,8 @@ class PublicSide:
         if scope["type"] == "http":
             headers = MutableHeaders(scope=scope)
             if self.settings.is_public(headers.get("host")):
-                if scope["path"].startswith("/api/agent") or scope["path"] == "/healthz":
+                if (scope["path"].startswith("/api/agent") or scope["path"] == "/healthz"
+                        or (self.settings.is_files(headers.get("host")) and not scope["path"].startswith("/f/"))):
                     await Response(status_code=404)(scope, receive, send)
                     return
                 if "authorization" in headers:
@@ -303,6 +307,12 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
                     log.info("Deleted %d room messages older than %d days", removed, MESSAGE_DAYS)
                 if settings.updates:
                     await run_in_threadpool(winupdates.check_restarts, db, now())
+                if shelf is not None:
+                    try:
+                        if removed := await run_in_threadpool(shelf.clear, now()):
+                            log.info("Removed %d shared files: past their time, or never finished", removed)
+                    except OSError as e:
+                        log.error("Clearing old shared files: %s", e)
                 await asyncio.sleep(3600)
 
         task = asyncio.create_task(prune())
@@ -323,8 +333,9 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
         screens = Screens(settings)
     if settings.veyon_config:
         ensure_room_keys(db)
+    shelf = Shelf(Path(settings.files_dir), settings.files_max_gb * 1024**3, db) if settings.files_dir else None
     dashboard_routes, jobs = manage.routes(settings, db, authenticator, directory, now, registry_transport, oidc,
-                                           screens, public_oidc, passwords)
+                                           screens, public_oidc, passwords, shelf)
     routes = [Route("/api/agent/checkin", checkin, methods=["POST"]),
               Route("/api/agent/wallpaper", wallpaper, methods=["GET"]),
               Route("/api/agent/apps/{sha256}", installer, methods=["GET"]),

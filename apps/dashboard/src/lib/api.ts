@@ -27,6 +27,38 @@ export interface Me {
   teacherApp: boolean
   /** Windows updates wait for a release (ADR 0018). */
   updates: boolean
+  /** Files can be shared (ADR 0025). */
+  files: boolean
+}
+
+export type FileAccess = "public" | "staff" | "admins"
+
+/** A file admins share (ADR 0025). */
+export interface SharedFile {
+  id: string
+  name: string
+  size: number
+  access: FileAccess
+  by: string
+  addedAt: string
+  /** null: until it's deleted. */
+  expiresAt: string | null
+  /** false while it's being uploaded; received says how far it is. */
+  complete: boolean
+  received: number
+  downloads: number
+  /** Works from anywhere; null when the server has no public address. */
+  link: string | null
+  /** Works on the school's network, without the internet. */
+  schoolLink: string | null
+}
+
+export interface SharedFiles {
+  files: SharedFile[]
+  used: number
+  limit: number
+  /** The most one request may carry of an upload. */
+  piece: number
 }
 
 export interface WifiStatus {
@@ -392,6 +424,8 @@ export class ApiError extends Error {
     message: string,
     /** The server offers password sign-in through Authelia (ADR 0012), on a failed sign-in. */
     readonly password = false,
+    /** Where the server is with an upload, when a piece didn't fit there. */
+    readonly received: number | null = null,
   ) {
     super(message)
   }
@@ -420,7 +454,7 @@ export async function signOut(): Promise<void> {
 
 /** Goes to Authelia to sign in with a username and password, then back to this page (ADR 0012). */
 export function passwordSignIn(): void {
-  const next = window.location.pathname
+  const next = window.location.pathname + window.location.search
   // A server route, not a page of this app: the browser must really load it to go on to Authelia.
   // eslint-disable-next-line @next/next/no-location-assign-relative-destination
   window.location.assign(`${BASE}/oidc/start?${new URLSearchParams({ next })}`)
@@ -462,6 +496,44 @@ export const upload = <T,>(path: string, file: File) =>
   api<T>(path, { method: "POST", body: file, headers: { "Content-Type": file.type || "application/octet-stream" } })
 
 /**
+ * Uploads a file to share (ADR 0025), in pieces: the public address refuses large requests. A piece that fails
+ * on the way is sent again, from where the server is.
+ */
+export async function shareFile(
+  file: File, access: FileAccess, days: number | null, piece: number, signal: AbortSignal, progress: (sent: number) => void,
+): Promise<SharedFile> {
+  let state = await send<SharedFile>("POST", "/files", { name: file.name, size: file.size, access, days })
+  try {
+    let failures = 0
+    while (!state.complete) {
+      signal.throwIfAborted()
+      progress(state.received)
+      try {
+        const body = file.slice(state.received, state.received + piece)
+        state = await api<SharedFile>(`/files/${state.id}/data?offset=${state.received}`, {
+          method: "PUT", body, signal, headers: { "Content-Type": "application/octet-stream" },
+        })
+        failures = 0
+      } catch (e) {
+        if (signal.aborted || ++failures > 5) throw e
+        if (e instanceof ApiError && e.received !== null) {
+          // The last answer was lost: the server has the piece. If it was the last one, the file is there.
+          if (e.received === file.size) return { ...state, complete: true, received: file.size }
+          state = { ...state, received: e.received }
+        } else if (e instanceof ApiError && e.status < 500) throw e
+        else await new Promise((resolve) => setTimeout(resolve, 2000 * failures))
+      }
+    }
+    return state
+  } catch (e) {
+    await send("DELETE", `/files/${state.id}`).catch(() => {})
+    throw e
+  }
+}
+
+export const fileDownload = (id: string) => `${BASE}/files/${encodeURIComponent(id)}/download`
+
+/**
  * A room's offline code and its QR code. They open the room's PCs, so they're fetched when shown and
  * kept only while shown: not in SWR. The server records each look.
  */
@@ -495,7 +567,8 @@ async function parse<T>(res: Response): Promise<T> {
   if (!res.ok) {
     // A file that can't be read comes back with each problem listed.
     const details = Array.isArray(body.errors) ? `: ${body.errors.slice(0, 5).join("; ")}` : ""
-    throw new ApiError(res.status, (body.error ?? `${res.status} ${res.statusText}`) + details, body.password === true)
+    throw new ApiError(res.status, (body.error ?? `${res.status} ${res.statusText}`) + details, body.password === true,
+      typeof body.received === "number" ? body.received : null)
   }
   return body as T
 }

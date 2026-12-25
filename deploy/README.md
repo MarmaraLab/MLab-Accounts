@@ -176,9 +176,19 @@ ADR 0022. For a server where a tunnel (such as Cloudflare's) already hands `*.<d
    ```
 
 The dashboard is then at `https://panel.<domain>`. Everyone needs a second factor there. To take it off the
-internet, remove the link and reload nginx.
+internet, remove the link and reload nginx. When an update changes the site, `bootstrap.sh` says so: repeat step 2.
 
 If a site was listening on port 80 of every address before, nginx needs a restart, not a reload.
+
+## Shared files
+
+ADR 0025. In the dashboard, "Dosyalar": admins upload a file and choose who may have it (anyone with the link, staff, admins)
+and for how long. Links that need no sign-in are at `https://files.<domain>`, with the public side on; "okul içi" links work
+on the school's network without the internet, on PCs that are in the domain. All files together may take 20 GB
+(`MLAB_PCS_FILES_MAX_GB` in `deploy/.env`). They're in `/var/lib/mlab/pcs/shared` and **not in the backup**.
+
+Don't share what holds passwords or people's data, such as a Windows USB image, password slips or student lists: a public
+link can be passed on, and Cloudflare sees what goes through it.
 
 ## The sign-in page
 
