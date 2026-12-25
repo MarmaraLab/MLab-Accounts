@@ -138,6 +138,24 @@ _GROUP = re.compile(r'^[^"/\\\[\]:;|=,+*?<>@]{1,64}$')
 
 
 @dataclass(frozen=True)
+class ConnectedApp:
+    """Another app on this server, behind this server's sign-in (ADR 0028)."""
+    id: str
+    title: str        # in the dashboard's menu
+    url: str          # its address inside the school
+    public_url: str   # and from outside; empty: none
+
+
+def connected_apps(text: str) -> tuple[ConnectedApp, ...]:
+    """MLAB_PCS_CONNECTED: `id|title|inside address|public address`, with ; between apps."""
+    apps = []
+    for entry in filter(None, (part.strip() for part in text.split(";"))):
+        fields = [f.strip() for f in entry.split("|")] + ["", "", ""]
+        apps.append(ConnectedApp(fields[0], fields[1], fields[2].rstrip("/"), fields[3].rstrip("/")))
+    return tuple(apps)
+
+
+@dataclass(frozen=True)
 class Settings:
     db_path: Path = Path("data/pcs.sqlite3")
     listen_host: str = "0.0.0.0"
@@ -194,6 +212,7 @@ class Settings:
     # The same dashboard from outside the school (ADR 0022): its public address, and Authelia's.
     public_url: str = ""
     public_issuer: str = ""
+    connected: tuple[ConnectedApp, ...] = ()   # other apps behind this server's sign-in (ADR 0028)
     oidc_via: str = ""   # set by public_side(): where this server reaches that Authelia itself
     # Files admins share from the dashboard (ADR 0025): the folder, the public address of links that need no
     # sign-in, and how much all files may take.
@@ -280,6 +299,7 @@ class Settings:
             oidc_notice_file=e("MLAB_PCS_OIDC_NOTICE_FILE", "").strip(),
             public_url=e("MLAB_PCS_PUBLIC_URL", "").strip().rstrip("/").lower(),
             public_issuer=e("MLAB_PCS_PUBLIC_OIDC_ISSUER", "").strip().rstrip("/"),
+            connected=connected_apps(e("MLAB_PCS_CONNECTED", "")),
             files_dir=e("MLAB_PCS_FILES_DIR", "").strip(),
             files_url=e("MLAB_PCS_FILES_URL", "").strip().rstrip("/").lower(),
             files_max_gb=_int("MLAB_PCS_FILES_MAX_GB", 20),
@@ -315,6 +335,21 @@ class Settings:
         public address, and a client of its own there."""
         return replace(self, dashboard_url=self.public_url, oidc_issuer=self.public_issuer, oidc_via=self.oidc_issuer,
                        oidc_client_id=f"{self.oidc_client_id}-public")
+
+    def app_side(self, app: ConnectedApp, public: bool) -> Settings:
+        """These settings as they apply to someone at a connected app's address: a client of its own in Authelia."""
+        side = self.public_side() if public else self
+        return replace(side, dashboard_url=app.public_url if public else app.url,
+                       oidc_client_id=f"mlab-app-{app.id}{'-public' if public else ''}")
+
+    def connected_at(self, host: str | None) -> tuple[ConnectedApp, bool] | None:
+        """The connected app a request's Host header names, and whether it's its public address."""
+        name = (host or "").lower()
+        for app in self.connected:
+            for url, public in ((app.url, False), (app.public_url, True)):
+                if url and name.removesuffix(":443") == url.lower().removeprefix("https://"):
+                    return app, public
+        return None
 
     def is_public(self, host: str | None) -> bool:
         """Whether a request's Host header names a public address: the dashboard's, that of the sign-in
@@ -494,6 +529,20 @@ class Settings:
                 errors.append("MLAB_PCS_PUBLIC_URL needs password sign-in (MLAB_PCS_OIDC_ISSUER)")
             if self.public_url == self.dashboard_url.lower():
                 errors.append("MLAB_PCS_PUBLIC_URL must differ from MLAB_PCS_DASHBOARD_URL")
+        if self.connected:
+            if not self.oidc_issuer:
+                errors.append("MLAB_PCS_CONNECTED needs password sign-in (MLAB_PCS_OIDC_ISSUER)")
+            ours = {u.lower() for u in (self.dashboard_url, self.oidc_issuer, self.public_url, self.public_issuer, self.files_url) if u}
+            urls = [u.lower() for app in self.connected for u in (app.url, app.public_url) if u]
+            if len(set(urls)) != len(urls) or ours & set(urls) or len({a.id for a in self.connected}) != len(self.connected):
+                errors.append("MLAB_PCS_CONNECTED: every app needs a name and addresses of its own")
+            for app in self.connected:
+                if not (re.fullmatch(r"[a-z][a-z0-9-]{0,30}", app.id) and 0 < len(app.title) <= 40
+                        and re.fullmatch(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?", app.url)
+                        and (not app.public_url or re.fullmatch(r"https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", app.public_url))):
+                    errors.append(f"MLAB_PCS_CONNECTED: {app.id!r} must be id|title|https://inside:port|https://public (public may be empty)")
+                if app.public_url and not self.public_url:
+                    errors.append(f"MLAB_PCS_CONNECTED: {app.id}'s public address needs MLAB_PCS_PUBLIC_URL")
         if self.files_url:
             if not re.fullmatch(r"https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", self.files_url):
                 errors.append("MLAB_PCS_FILES_URL must be a public https:// address without a port, such as https://files.example.org")

@@ -23,4 +23,5 @@ write_public_site() {
 public_site() {
   sed -e "s/@PANEL@/panel.${MLAB_DOMAIN,,}/g" -e "s/@AUTH@/auth.${MLAB_DOMAIN,,}/g" \
     -e "s/@FILES@/files.${MLAB_DOMAIN,,}/g" "$DEPLOY/nginx/mlab.conf"
+  public_apps
 }

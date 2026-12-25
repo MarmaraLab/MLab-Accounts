@@ -35,6 +35,7 @@ the old one `Superseded by NNNN`.
 | 0025 | Shared files in the dashboard                                 | Accepted |
 | 0026 | Own account, second factor by choice, server account commands  | Accepted |
 | 0027 | Student records: what staff flag stays until it's cleared      | Accepted |
+| 0028 | Other apps behind our sign-in                                   | Proposed |
 
 ## Template
 

@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -259,6 +259,10 @@ CREATE TABLE student_flag (                   -- what staff flagged about a stud
     detail   TEXT,
     UNIQUE (account, activity)
 )
+""",
+    15: """
+-- The connected app it's for (ADR 0028), empty for the dashboard
+ALTER TABLE web_session ADD COLUMN app TEXT NOT NULL DEFAULT ''
 """,
 }
 
@@ -846,22 +850,29 @@ class Database:
         return [row[0] for row in rows]
 
     def add_web_session(self, id_hash: str, account: str, name: str, role: str | None, now: datetime,
-                        expires: datetime, accounts: bool = False, password: bool = False, limited: bool = False) -> None:
+                        expires: datetime, accounts: bool = False, password: bool = False, limited: bool = False,
+                        app: str = "") -> None:
+        """app: the connected app it's for (ADR 0028); empty: the dashboard."""
         with self.connect() as conn:
-            conn.execute("INSERT INTO web_session (id_hash, account, name, role, accounts, password, limited, created_at, "
-                         "expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                         (id_hash, account, name, role, int(accounts), int(password), int(limited), iso(now),
+            conn.execute("INSERT INTO web_session (id_hash, account, name, role, accounts, password, limited, app, created_at, "
+                         "expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         (id_hash, account, name, role, int(accounts), int(password), int(limited), app, iso(now),
                           iso(expires)))
 
-    def web_session(self, id_hash: str, now: datetime) -> WebSession | None:
+    def web_session(self, id_hash: str, now: datetime, app: str = "") -> WebSession | None:
         with self.connect() as conn:
             row = conn.execute("SELECT account, name, role, expires_at, accounts, password, limited FROM web_session "
-                               "WHERE id_hash = ? AND expires_at > ?", (id_hash, iso(now))).fetchone()
+                               "WHERE id_hash = ? AND expires_at > ? AND app = ?", (id_hash, iso(now), app)).fetchone()
         return WebSession(*row[:4], *map(bool, row[4:])) if row else None
 
     def end_web_session(self, id_hash: str) -> None:
         with self.connect() as conn:
             conn.execute("DELETE FROM web_session WHERE id_hash = ?", (id_hash,))
+
+    def end_app_sessions(self, account: str) -> None:
+        """Those in connected apps (ADR 0028)."""
+        with self.connect() as conn:
+            conn.execute("DELETE FROM web_session WHERE account = ? COLLATE NOCASE AND app != ''", (account,))
 
     def lift_limit(self, id_hash: str) -> None:
         with self.connect() as conn:

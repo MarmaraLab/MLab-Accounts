@@ -44,6 +44,7 @@ issue_certs() {
   leaf dc1 "DNS:dc1.$r,DNS:$r" && echo dc
   leaf pcs "DNS:pcs.$r" && echo pcs
   leaf auth "DNS:auth.$r" && echo signin
+  [ -n "$(app_names)" ] && leaf apps "$(apps_san)" && echo signin
   return 0
 }
 

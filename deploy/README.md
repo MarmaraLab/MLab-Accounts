@@ -193,6 +193,18 @@ on the school's network without the internet, on PCs that are in the domain. All
 Don't share what holds passwords or people's data, such as a Windows USB image, password slips or student lists: a public
 link can be passed on, and Cloudflare sees what goes through it.
 
+## Other apps behind the sign-in
+
+ADR 0028. For an app without accounts of its own, running on this server in its own containers. It listens on `127.0.0.1:<port>`
+only, and takes the signed-in person from the header `X-MLab-User`.
+
+1. In `deploy/.env`: `MLAB_APPS="print|3D Print|3100|/api/hook/"` (name, title in the menu, port, paths that need no sign-in;
+   `;` between apps). Then run `bootstrap.sh`.
+2. With the public side on, put the new nginx site in place (above, step 2). The tunnel must hand `<name>.<domain>` to nginx too.
+
+The app is at `https://<name>.ad.<domain>:8444` in the school and `https://<name>.<domain>` outside, for teachers and lab
+admins. Its data isn't in our backup. Its sign-out address is `/_mlab/signout`.
+
 ## The sign-in page
 
 ADR 0024. The page at `auth.<domain>` is ours, with Authelia behind it. If it ever misbehaves, Authelia's own page

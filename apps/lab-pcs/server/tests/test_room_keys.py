@@ -116,6 +116,7 @@ def test_schema_7_rooms_get_keys(settings: Settings, keyed: Settings, auth) -> N
         conn.execute("ALTER TABLE change DROP COLUMN message")
         before_updates(conn)
         conn.execute("ALTER TABLE web_session DROP COLUMN limited")   # schema 14 (ADR 0026)
+        conn.execute("ALTER TABLE web_session DROP COLUMN app")       # schema 16 (ADR 0028)
         conn.execute("UPDATE meta SET value = '7' WHERE key = 'schema_version'")
     db = Database(settings.db_path)
     assert db.room("lab-1").veyon_key is None

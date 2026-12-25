@@ -66,11 +66,12 @@ def safe_next(path: str | None) -> str:
 
 
 class Oidc:
-    def __init__(self, settings: Settings, transport: Any = None, now: Callable[[], float] = time.time):
+    def __init__(self, settings: Settings, transport: Any = None, now: Callable[[], float] = time.time,
+                 callback: str = CALLBACK):
         self.settings = settings
         self.transport = transport
         self.now = now
-        self.redirect_uri = settings.dashboard_url + CALLBACK
+        self.redirect_uri = settings.dashboard_url + callback
         self.flows: dict[str, Flow] = {}
         self._discovery: dict[str, Any] | None = None
         self._keys: jwk.KeySet | None = None

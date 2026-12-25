@@ -105,7 +105,7 @@ def test_sign_in_asks_for_kerberos_and_sets_a_strict_cookie(client: TestClient) 
     assert r.json() == {"account": "ogretmen1", "name": "Deneme Öğretmen", "role": "teacher", "rooms": ["lab-1"],
                         "activity": {"on": [], "allowed": ["sessions", "apps", "web"], "days": 14},
                         "accounts": {"on": False, "admin": False}, "screens": False, "teacherApp": False,
-                        "updates": False, "files": False, "photo": None, "master": False,
+                        "updates": False, "files": False, "apps": [], "photo": None, "master": False,
                         "mustAddSecondFactor": False}
     cookie = r.headers["set-cookie"]
     assert all(flag in cookie for flag in ("HttpOnly", "Secure", "SameSite=strict", "Max-Age=3600"))

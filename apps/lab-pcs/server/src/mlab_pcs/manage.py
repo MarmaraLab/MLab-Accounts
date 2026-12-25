@@ -34,7 +34,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from mlab_pcs import actions, agentconfig, catalog, codes, files, photos, raid, secondfactor, veyonkeys, winget, winupdates
+from mlab_pcs import actions, admission, agentconfig, catalog, codes, connected, files, photos, raid, secondfactor, veyonkeys, winget, winupdates
 from mlab_pcs.accounts import Proxy
 from mlab_pcs.auth import Authenticator
 from mlab_pcs.config import ACTIVITY_KINDS, ROLE_NAMES, UPDATE_MODES, Settings, activity_kinds, activity_text, valid_room
@@ -55,7 +55,7 @@ WRONG_PASSWORD_SECONDS = 1.0
 MAX_JOBS = 50
 
 _USER = re.compile(r"^([^@/$\s]{1,64})@([A-Za-z0-9.-]+)$")
-_ACCOUNT = re.compile(r"^[^\"/\\\[\]:;|=,+*?<>@\s]{1,64}$")
+_ACCOUNT = admission.ACCOUNT
 _PC = re.compile(r"^[A-Za-z0-9-]{1,15}$")
 MAX_FLAG_NOTE = 200   # characters
 MAX_FLAGS = 100       # per student
@@ -180,6 +180,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
                 # ADR 0014: the program can be downloaded from the dashboard, for staff's own Windows PCs.
                 "teacherApp": bool(settings.teacher_app),
                 "updates": settings.updates, "files": shelf is not None,
+                # ADR 0028: other apps behind the same sign-in, for those with a lab PC role.
+                "apps": [{"id": a.id, "title": a.title} for a in settings.connected if session.role],
                 # When it was set, so that a page can tell a new one from the old; None: no photo.
                 "photo": db.photos().get(session.account.lower()),
                 "master": session.master and second_factor is not None, "mustAddSecondFactor": session.limited}
@@ -298,29 +300,17 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         except OidcError as e:
             log.warning("Password sign-in failed: %s", e)
             return back("/", "failed")
-        if not _ACCOUNT.match(who.username):
-            log.warning("Password sign-in refused: Authelia named an odd account %r", who.username[:80])
-            return back("/", "failed")
-        try:
-            person = await run_in_threadpool(directory.lookup, who.username)
-        except DirectoryError as e:
-            log.error("Password sign-in for %s: %s", who.username, e)
-            return back("/", "unavailable")
-        if person is None or not person.allowed:
-            log.info("Password sign-in refused for %s: not a teacher or admin", who.username)
+        verdict = await admission.judge(who, side, db, directory)
+        person, limited = verdict.person, verdict.answer == admission.MUST_ADD
+        if verdict.answer in (admission.FAILED, admission.UNAVAILABLE):
+            return back("/", verdict.answer)
+        if verdict.answer == admission.DENIED or person is None:
             return refuse(side, "denied")
-        # ADR 0026: Authelia lets the password alone through to here, so this is what asks for the second factor.
-        limited = False
-        if who.second_factor:
-            await run_in_threadpool(db.found_second_factor, person.account)
-        elif await run_in_threadpool(db.second_factor, person.account):
-            log.info("Password sign-in for %s: a code is needed", person.account)
+        if verdict.answer == admission.CODE:
             return ask_code(side, safe_next(next_path))
-        elif side.needs_second_factor(person.role == ADMIN or person.accounts):
-            if second_factor is None:
-                log.warning("Password sign-in refused for %s: no second factor", person.account)
-                return refuse(side, "mfa")
-            limited = True   # in, but only to turn one on
+        if limited and second_factor is None:
+            log.warning("Password sign-in refused for %s: no second factor", person.account)
+            return refuse(side, "mfa")
         token, _ = await open_session(request, person, "password and second factor" if who.second_factor else
                                       "password, must turn on a second factor" if limited else "password",
                                       password=True, limited=limited)
@@ -337,9 +327,21 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             if session and session.password and oidc is not None:
                 # Without this, the next person on a borrowed laptop would get straight back in.
                 result["signout"] = authelia_signout(side, "/")
+            if session:
+                await run_in_threadpool(db.end_app_sessions, session.account)
         response = JSONResponse(result)
         response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="strict")
         return response
+
+    async def open_app(request: Request) -> Response:
+        """To a connected app (ADR 0028), from the menu and after the sign-in page asked for a code. The app's own
+        sign-in decides whether they may come in."""
+        public = settings.is_public(request.headers.get("host"))
+        app = next((a for a in settings.connected if a.id == request.path_params["id"]), None)
+        if app is None or (public and not app.public_url):
+            return error("böyle bir uygulama yok", 404)
+        return RedirectResponse(connected.open_address(settings, app, public, request.query_params.get("next") or "/"), 303,
+                                headers={"Cache-Control": "no-store"})
 
     async def app_info(request: Request) -> Response:
         """For the teacher program (ADR 0014), without a session: the other sites the dashboard
@@ -347,6 +349,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         sign-out pages). Everything else opens in the default browser."""
         side, oidc = password_side(request)
         origins = [_origin(side.oidc_issuer)] if oidc is not None else []
+        origins += [a.public_url if side is not settings else a.url for a in settings.connected]
         return JSONResponse({"origins": [o for o in origins if o]})
 
     # --- Changing one's own password (ADR 0024) --------------------------------------------
@@ -1362,6 +1365,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/oidc/start", oidc_start, methods=["GET"]),
         Route(f"{p}/oidc/callback", oidc_callback, methods=["GET"]),
         Route(f"{p}/me", guard(whoami, lab=False, limited=True), methods=["GET"]),
+        Route(f"{p}/connected/{{id}}", open_app, methods=["GET"]),
         Route(f"{p}/app", app_info, methods=["GET"]),
         Route(f"{p}/server", guard(server_state, admin=True), methods=["GET"]),
         Route(f"{p}/password", guard(own_password, write=True, lab=False, limited=True), methods=["POST"]),

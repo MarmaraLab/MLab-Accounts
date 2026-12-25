@@ -19,7 +19,7 @@ PY
 }
 
 render_firewall() {
-  local lan_tcp="53, 88, 135, 389, 445, 464, 3268, 8443, 9091, $RPC_PORTS"
+  local lan_tcp="53, 88, 135, 389, 445, 464, 3268, 8443, 8444, 9091, $RPC_PORTS"
   local lan_udp="53, 88, 123, 389, 464"
   cat <<NFT
 # Written by deploy/bootstrap.sh from deploy/.env: edit those, not this file (ADR 0011).
@@ -53,8 +53,8 @@ $(nft_set ssh6 ipv6_addr "$MLAB_ADMIN_SSH_FROM")
     ip6 saddr @lan6 udp dport { $lan_udp } accept
 
     # Personal devices (ADR 0012): the dashboard and the sign-in page only.
-    ip saddr @web4 tcp dport { 8443, 9091 } accept
-    ip6 saddr @web6 tcp dport { 8443, 9091 } accept
+    ip saddr @web4 tcp dport { 8443, 8444, 9091 } accept
+    ip6 saddr @web6 tcp dport { 8443, 8444, 9091 } accept
   }
 }
 NFT

@@ -30,7 +30,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from mlab_pcs import actions, agentconfig, catalog, manage, veyonkeys, winupdates
+from mlab_pcs import actions, agentconfig, catalog, connected, manage, veyonkeys, winupdates
 from mlab_pcs.auth import Authenticator, computer_name
 from mlab_pcs.config import Settings, activity_kinds
 from mlab_pcs.files import Shelf
@@ -210,6 +210,10 @@ class PublicSide:
                     return
                 if "authorization" in headers:
                     del headers["authorization"]
+            # At a connected app's address (ADR 0028) this server only answers for the door.
+            if self.settings.connected_at(headers.get("host")) and not scope["path"].startswith(connected.PREFIX + "/"):
+                await Response(status_code=404)(scope, receive, send)
+                return
         await self.app(scope, receive, send)
 
 
@@ -224,7 +228,8 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
                now: Callable[[], datetime] = utc_now, directory: Directory | None = None,
                registry_transport: Any = None, oidc: Oidc | None = None,
                screens: Screens | None = None, public_oidc: Oidc | None = None,
-               passwords: Passwords | None = None, second_factor: SecondFactor | None = None) -> Starlette:
+               passwords: Passwords | None = None, second_factor: SecondFactor | None = None,
+               app_sign_ins: dict[tuple[str, bool], Oidc] | None = None) -> Starlette:
     async def authenticate(request: Request) -> tuple[str, str, dict[str, str]] | Response:
         """(PC name, principal, mutual-auth headers) for a computer of our realm, or the refusal."""
         auth = await run_in_threadpool(authenticator.authenticate, request.headers.get("authorization"))
@@ -366,6 +371,7 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
               Route("/api/agent/wallpaper", wallpaper, methods=["GET"]),
               Route("/api/agent/apps/{sha256}", installer, methods=["GET"]),
               Route("/healthz", healthz, methods=["GET"]),
+              *connected.routes(settings, db, directory, now, app_sign_ins or connected.sign_ins(settings)),
               *dashboard_routes]
     if settings.dashboard_dir:
         routes.append(Mount("/", StaticFiles(directory=settings.dashboard_dir, html=True), name="dashboard"))

@@ -29,6 +29,8 @@ export interface Me {
   updates: boolean
   /** Files can be shared (ADR 0025). */
   files: boolean
+  /** Other apps behind the same sign-in (ADR 0028), at CONNECTED_APP/<id>. */
+  apps: { id: string; title: string }[]
   /** When their photo was set (ADR 0026), or null: no photo. */
   photo: string | null
   /** Both kinds of admin: gets what else takes a shell on the server (ADR 0026). */
@@ -619,6 +621,8 @@ export const screenUrl = (pc: string, width: number, tick: number) =>
 /** The teacher program. The browser records this address with the file, and the program takes its
  * server from it (ServerAddress.DownloadPath in teacher-app). */
 export const TEACHER_APP_DOWNLOAD = `${BASE}/teacher-app`
+/** Sends the browser on to a connected app (ADR 0028), signed in. */
+export const CONNECTED_APP = "/api/manage/connected"
 
 export const liveUrl = (pc: string, width: number) => `${BASE}/pcs/${encodeURIComponent(pc)}/live?w=${width}`
 

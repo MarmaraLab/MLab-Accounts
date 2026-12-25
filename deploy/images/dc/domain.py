@@ -38,6 +38,7 @@ HOMES = "/srv/users"
 REALM = os.environ.get("MLAB_REALM", "").lower()   # ad.example.org
 DOMAIN = os.environ.get("MLAB_DOMAIN", "").lower()  # example.org
 SERVER_IP = os.environ.get("MLAB_SERVER_IP", "")
+APP_NAMES = os.environ.get("MLAB_APP_NAMES", "").split()   # connected apps (ADR 0028)
 BASE = ",".join(f"DC={part}" for part in REALM.split("."))
 
 OUS = ["OU=MLab", "OU=Students,OU=MLab", "OU=Staff,OU=MLab", "OU=Classes,OU=MLab", "OU=Groups,OU=MLab",
@@ -214,10 +215,10 @@ def ensure_spns(db: SamDB) -> None:
 
 
 def ensure_dns() -> None:
-    """pcs (the PC server and the dashboard) and auth (Authelia), on this server; moved when
+    """pcs (the PC server and the dashboard) auth (Authelia) and connected apps, on this server; moved when
     MLAB_SERVER_IP changes. The DC's own records (dc1, the domain's name, SRV records) are Samba's:
     samba_dnsupdate keeps them on the address in smb.conf's interfaces."""
-    for name in ("pcs", "auth"):
+    for name in ("pcs", "auth", *APP_NAMES):
         out = run("samba-tool", "dns", "query", "127.0.0.1", REALM, name, "A", "-P", check=False)
         current = re.findall(r"A: (\d+\.\d+\.\d+\.\d+)", out)
         if current == [SERVER_IP]:

@@ -12,6 +12,7 @@ import {
   CircleUserRoundIcon,
   DoorOpenIcon,
   DownloadIcon,
+  ExternalLinkIcon,
   FileUpIcon,
   FlagIcon,
   FolderDownIcon,
@@ -31,7 +32,7 @@ import {
 } from "lucide-react"
 
 import logo from "@/app/icon.svg"
-import { ACCOUNTS, TEACHER_APP_DOWNLOAD, type Me, type Review } from "@/lib/api"
+import { ACCOUNTS, CONNECTED_APP, TEACHER_APP_DOWNLOAD, type Me, type Review } from "@/lib/api"
 import { useTeacherApp } from "@/lib/teacher-app"
 import { PersonAvatar } from "@/components/person-avatar"
 import { ServerAlerts } from "@/components/server-alerts"
@@ -182,6 +183,24 @@ export function AppShell({ children }: { children: ReactNode }) {
               </SidebarGroupContent>
             </SidebarGroup>
           ))}
+          {me.apps.length > 0 && (
+            <SidebarGroup>
+              <SidebarGroupLabel>Diğer</SidebarGroupLabel>
+              <SidebarGroupContent>
+                <SidebarMenu>
+                  {me.apps.map((app) => (
+                    <SidebarMenuItem key={app.id}>
+                      {/* Another address: a full page load, not the dashboard's router. */}
+                      <SidebarMenuButton render={<a href={`${CONNECTED_APP}/${app.id}`} />} tooltip={app.title}>
+                        <ExternalLinkIcon />
+                        <span>{app.title}</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  ))}
+                </SidebarMenu>
+              </SidebarGroupContent>
+            </SidebarGroup>
+          )}
         </SidebarContent>
         <SidebarFooter>
           <UserMenu />

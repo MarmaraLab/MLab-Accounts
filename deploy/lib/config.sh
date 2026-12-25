@@ -45,6 +45,7 @@ $(envline MLAB_REALM "$r")
 $(envline MLAB_DOMAIN "${MLAB_DOMAIN,,}")
 $(envline MLAB_SERVER_IP "$MLAB_SERVER_IP")
 $(envline MLAB_DNS_FORWARDER "${MLAB_DNS_FORWARDER:-1.1.1.1}")
+$(envline MLAB_APP_NAMES "$(app_names | paste -sd " ")")
 EOF
 
   local quota_default=${MLAB_QUOTA_DEFAULT:-1g} quota_staff=${MLAB_QUOTA_STAFF:-5g}
@@ -121,6 +122,7 @@ EOF
     pcs[MLAB_PCS_PUBLIC_OIDC_ISSUER]=$(public_auth_url)
     pcs[MLAB_PCS_FILES_URL]=$(public_files_url)
   fi
+  [ -n "$(app_entries)" ] && pcs[MLAB_PCS_CONNECTED]=$(apps_for_pcs)
   [ "${MLAB_SCREENS:-false}" = true ] && pcs[MLAB_PCS_VEYON_WEBAPI]=http://127.0.0.1:11080
   # What step 5b put in place (lib/pcfiles.sh).
   local teacher agent
@@ -141,9 +143,10 @@ EOF
   # The sign-in address: our page in front of Authelia (ADR 0024).
   install -d -m 755 "$CONFIG/signin"
   install -d -m 750 -o "$SIGNIN_UID" -g "$SIGNIN_UID" "$CONFIG/signin/certs"
-  for f in auth.crt auth.key; do
-    install -m 400 -o "$SIGNIN_UID" -g "$SIGNIN_UID" "$SECRETS/$f" "$CONFIG/signin/certs/$f"
+  for f in auth.crt auth.key apps.crt apps.key; do
+    [ ! -f "$SECRETS/$f" ] || install -m 400 -o "$SIGNIN_UID" -g "$SIGNIN_UID" "$SECRETS/$f" "$CONFIG/signin/certs/$f"
   done
+  apps_proxy | write_if_changed "$CONFIG/signin/apps.conf" 444 root:root && restart+=(signin)
   write_if_changed "$CONFIG/signin/nginx.conf" 444 root:root < "$DEPLOY/web/nginx.conf" && restart+=(signin)
 
   install -m 400 -o "$AUTHELIA_UID" -g "$AUTHELIA_UID" "$SECRETS/oidc-jwk.pem" "$CONFIG/authelia/oidc-jwk.pem"
@@ -256,7 +259,7 @@ identity_providers:
         pkce_challenge_method: 'S256'
         token_endpoint_auth_method: 'client_secret_basic'
         response_types: ['code']
-        grant_types: ['authorization_code']$(public_on && public_client)
+        grant_types: ['authorization_code']$(public_on && public_client)$(apps_clients)
 EOF
 }
 
@@ -289,15 +292,17 @@ public_policy() {
 EOF
 }
 
-public_client() {
+public_client() { oidc_client mlab-dashboard-public MLab "$(public_dashboard_url)/api/manage/oidc/callback" dashboard_public; }
+
+oidc_client() {  # id, name, where it returns to, policy
   cat <<EOF
 
-      - client_id: 'mlab-dashboard-public'
-        client_name: 'MLab'
+      - client_id: '$1'
+        client_name: '$2'
         client_secret: '{{ env "DASHBOARD_OIDC_SECRET_DIGEST" }}'
-        redirect_uris: ['$(public_dashboard_url)/api/manage/oidc/callback']
+        redirect_uris: ['$3']
         scopes: ['openid', 'profile', 'groups']
-        authorization_policy: 'dashboard_public'
+        authorization_policy: '$4'
         consent_mode: 'implicit'
         require_pkce: true
         pkce_challenge_method: 'S256'
