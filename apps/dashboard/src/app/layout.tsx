@@ -1,12 +1,9 @@
 import type { Metadata } from "next"
-import { Geist } from "next/font/google"
+// From a package, not next/font/google: that downloads it in every build. It has latin-ext, for Turkish letters.
+import "@fontsource-variable/geist"
 import "./globals.css"
 
-import { cn } from "@/lib/utils"
 import { Providers } from "@/components/providers"
-
-// latin-ext has Turkish letters: ç ğ ı İ ö ş ü.
-const geist = Geist({ subsets: ["latin", "latin-ext"], variable: "--font-sans" })
 
 export const metadata: Metadata = {
   title: "MLab",
@@ -15,7 +12,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="tr" className={cn("font-sans", geist.variable)} suppressHydrationWarning>
+    <html lang="tr" className="font-sans" suppressHydrationWarning>
       <body>
         <Providers>{children}</Providers>
       </body>
