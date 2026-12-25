@@ -29,11 +29,13 @@ build_programs() {
   [ -f "$out/mlab-agent.exe" ] && compgen -G "$out/mlab-teacher-*.exe" >/dev/null \
     || die "the programs' build gave no mlab-agent.exe or mlab-teacher-*.exe"
 
-  install -d -m 755 "$USB"
-  install -m 644 "$out/mlab-agent.exe" "$USB/mlab-agent.exe"
-  install -m 644 "$DEPLOY"/pc/{join.cmd,join-pc.ps1,leave.cmd,leave-pc.ps1,usb/join.ps1} "$USB/"
-  printf '{"domain": "%s", "server": "%s"}\n' "$(realm)" "$MLAB_SERVER_IP" > "$USB/kit.json"
-  chmod 644 "$USB/kit.json"
+  # On top only what's to be double-clicked: Windows hides file endings, so join.cmd and join.ps1 look the same.
+  install -d -m 755 "$USB" "$USB/files"
+  rm -f "$USB"/{mlab-agent.exe,join-pc.ps1,join.ps1,leave-pc.ps1,kit.json}   # where they were before
+  install -m 644 "$DEPLOY"/pc/{join,leave}.cmd "$USB/"
+  install -m 644 "$out/mlab-agent.exe" "$DEPLOY"/pc/{join-pc.ps1,leave-pc.ps1,usb/join.ps1} "$USB/files/"
+  printf '{"domain": "%s", "server": "%s"}\n' "$(realm)" "$MLAB_SERVER_IP" > "$USB/files/kit.json"
+  chmod 644 "$USB/files/kit.json"
   install -d -m 750 -o "$PCS_UID" -g "$PCS_UID" "$PROGRAMS"
   version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$DEPLOY/../apps/lab-pcs/agent/Directory.Build.props")
   [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "no agent version in apps/lab-pcs/agent/Directory.Build.props"

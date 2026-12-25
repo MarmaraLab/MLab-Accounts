@@ -50,7 +50,7 @@ Keep a copy of `deploy/.env` away from the server: it holds the backup password.
 1. Download the normal Windows 11 ISO (x64, Turkish) from microsoft.com/software-download/windows11.
    Not the evaluation one: it can never be activated.
 2. Copy `pc/usb/usb.env.example` to `pc/usb/usb.env` and fill it in. Get `mlab-agent.exe` from
-   `/var/lib/mlab/usb/` on the server, or build it.
+   `/var/lib/mlab/usb/files/` on the server, or build it.
 3. Optional, for a whole room (ADR 0020):
    - Names: list the PCs' serial numbers and names in `pc/usb/pcs.csv` (see `pcs.csv.example`).
    - No disk page: set `MLAB_USB_ERASE_MODEL` in `usb.env` to the PCs' exact model. **A PC of that
@@ -94,12 +94,15 @@ checkout), the scripts and this server's address there. On each PC, **double-cli
 
 Then restart the PC. The GPOs and the internal CA arrive, and the agent checks in.
 
+The folder can also go to PCs as a zip, for example through "Dosyalar" (ADR 0025): extract it before running `join.cmd`. It
+holds no password, but it does name the domain and the server's internal address.
+
 - **Before:** the PC needs Windows Pro or Education, not Home. Let Windows Update finish, restarting until it has
   nothing left: a restart that cuts an update off can leave Windows unable to boot. For a teacher PC, run
   `mlab pcs role teacher <name>` on the server before the restart, or it's set up as a lab PC first.
 - **What it does:** sends the domain's names to the server (the PC keeps the school's DNS for everything else,
   ADR 0015), installs the agent and joins the PC into `OU=LabPCs` or `OU=TeacherPCs`.
-- **Without questions:** `powershell -ExecutionPolicy Bypass -File join-pc.ps1 -Domain ad.example.org -Server
+- **Without questions:** `powershell -ExecutionPolicy Bypass -File files\join-pc.ps1 -Domain ad.example.org -Server
   10.0.0.10 -Restart`, as an administrator (`-Role teacher`, `-Rejoin`).
 - **Before the server exists:** the agent alone can go on a PC (`mlab-agent install --server
   https://pcs.ad.<domain>:8443`). It waits, doing nothing, until it reaches the server.

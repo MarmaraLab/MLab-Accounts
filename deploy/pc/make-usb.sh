@@ -177,7 +177,7 @@ build() {
     command -v "$tool" >/dev/null || die "$tool is missing (packages: 7zip, wimlib or wimtools, mtools, dosfstools, fdisk)"
   done
   [ -f "$iso" ] || die "no such ISO: $iso"
-  [ -f "$agent" ] || die "no agent at $agent: copy /var/lib/mlab/usb/mlab-agent.exe from the server, or build it"
+  [ -f "$agent" ] || die "no agent at $agent: copy /var/lib/mlab/usb/files/mlab-agent.exe from the server, or build it"
   [ ! -e "$out" ] || die "$out exists already"
 
   local MLAB_USB_EDITION='Windows 11 Education' MLAB_USB_SETUP_KEY='' MLAB_USB_ADMIN=mlabadmin MLAB_USB_ADMIN_PASSWORD='' \
