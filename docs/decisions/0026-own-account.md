@@ -1,6 +1,6 @@
 # 0026: One's own account, a second factor by choice, and the server's account commands
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-25
 
 ## Context

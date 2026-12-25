@@ -33,7 +33,7 @@ the old one `Superseded by NNNN`.
 | 0023 | A lab PC goes on the network only under its registered name and address | Proposed |
 | 0024 | Our own sign-in page in front of Authelia                     | Accepted |
 | 0025 | Shared files in the dashboard                                 | Accepted |
-| 0026 | Own account, second factor by choice, server account commands  | Proposed |
+| 0026 | Own account, second factor by choice, server account commands  | Accepted |
 
 ## Template
 

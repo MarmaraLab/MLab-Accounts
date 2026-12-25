@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0022, 0024 and 0025 are accepted, 0023 and 0026 are proposed.
+ADRs 0001–0022 and 0024–0026 are accepted, 0023 is proposed.
 
 1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
@@ -123,7 +123,7 @@ ADRs 0001–0022, 0024 and 0025 are accepted, 0023 and 0026 are proposed.
 25. **Shared files**: ADR 0025. "Dosyalar" in the dashboard (`mlab_pcs/files.py`): admins upload files for anyone with the
    link, staff or admins, for a limited time. Public links are at `files.<domain>`, through our nginx site; files are only
    ever downloaded, never shown, and aren't in the backup. Tested in a VM (2026-12-25), not through Cloudflare.
-26. **Own account**: ADR 0026 (proposed). "Hesabım": photo, password and a second factor that's optional for everyone, admins
+26. **Own account**: ADR 0026. "Hesabım": photo, password and a second factor that's optional for everyone, admins
    included. Authelia lets the password through; the PC server refuses whoever turned a code on and didn't use it
    (`profile` table). It sets codes up through Authelia's API (`mlab_pcs/secondfactor.py`), reading the one-time code from
    Authelia's notice file. `MLAB_PCS_OIDC_MFA=admins` or `everyone` requires it. "Sunucu işlemleri", for those who are both a
