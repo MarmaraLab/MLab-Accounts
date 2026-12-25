@@ -1,6 +1,6 @@
 # 0027: Student records: what staff flag stays until it's cleared
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-25
 
 ## Context

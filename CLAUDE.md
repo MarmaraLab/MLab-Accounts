@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0022 and 0024–0026 are accepted, 0023 and 0027 are proposed.
+ADRs 0001–0022 and 0024–0027 are accepted, 0023 is proposed.
 
 1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
@@ -128,7 +128,7 @@ ADRs 0001–0022 and 0024–0026 are accepted, 0023 and 0027 are proposed.
    (`profile` table). It sets codes up through Authelia's API (`mlab_pcs/secondfactor.py`), reading the one-time code from
    Authelia's notice file. `MLAB_PCS_OIDC_MFA=admins` or `everyone` requires it. "Sunucu işlemleri", for those who are both a
    PC admin and an account admin: take a lost phone's code off, end sessions, repair home folders. Tested in a VM (2026-12-25).
-27. **Student records**: ADR 0027 (proposed). "Takip": teachers and admins flag an activity from the log or write a note about a
+27. **Student records**: ADR 0027. "Takip": teachers and admins flag an activity from the log or write a note about a
    student (`student_flag` table). It stays until it's cleared, and marks the student's PC in amber, first in the lists.
    Nothing on the PCs changes. Tested with VMs (2026-12-25).
 
