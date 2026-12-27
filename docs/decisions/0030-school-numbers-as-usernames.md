@@ -1,6 +1,6 @@
 # 0030: School numbers as usernames, and deleting accounts
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-27
 - Changes the username, number reuse and leavers parts of ADR 0001 (decisions 1 and 7), and what ADR 0010 says about deleting.
 

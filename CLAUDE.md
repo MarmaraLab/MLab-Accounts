@@ -19,9 +19,9 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0022 and 0024–0029 are accepted, 0023 and 0030 are proposed.
+ADRs 0001–0022 and 0024–0030 are accepted, 0023 is proposed.
 
-1. **Student identity model**: ADR 0001, with ADR 0030 (proposed): the username is the school number (item 30);
+1. **Student identity model**: ADR 0001, with ADR 0030: the username is the school number (item 30);
    class as yearly group membership, no email, word-based slips that must be changed.
 2. **Auth backend**: Samba AD (Windows domain + SMB home drives) plus Authelia
    (web OIDC) plus our own school registry (ADR 0002). Validated end to end with a Windows 11 Pro
@@ -139,7 +139,7 @@ ADRs 0001–0022 and 0024–0029 are accepted, 0023 and 0030 are proposed.
    (agent 0.14.0 sets Windows' "Allow log on locally" right), and profiles stay. Account admins authorize students in Öğrenciler.
    The classroom code opens only the shared offline account there. Making one a lab PC deletes the profiles on it. Tested with VMs (2026-12-27).
 
-30. **School numbers as usernames**: ADR 0030 (proposed). `1409` instead of `26-1409`; a number change renames the account. Accounts can be
+30. **School numbers as usernames**: ADR 0030. `1409` instead of `26-1409`; a number change renames the account. Accounts can be
    deleted (AD, `H:`, registry, activity log, flags), and leavers are after a waiting period set in "Dönem sonu" (30 days, or off).
    The same page empties everyone's `H:` except students marked "Dosyaları saklansın", also from a spreadsheet. The PC server fetches
    deletions and renames from the registry (`/api/system/account-changes`). Old accounts: `mlab registry plain-usernames --apply`.

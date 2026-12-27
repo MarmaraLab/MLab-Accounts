@@ -37,7 +37,7 @@ the old one `Superseded by NNNN`.
 | 0027 | Student records: what staff flag stays until it's cleared      | Accepted |
 | 0028 | Other apps behind our sign-in                                   | Accepted |
 | 0029 | General PCs for authorized students                             | Accepted |
-| 0030 | School numbers as usernames, and deleting accounts               | Proposed |
+| 0030 | School numbers as usernames, and deleting accounts               | Accepted |
 
 ## Template
 
