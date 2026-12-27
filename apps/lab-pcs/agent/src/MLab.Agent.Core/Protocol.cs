@@ -35,6 +35,8 @@ public sealed record StatusReport
     public IReadOnlyList<SessionInfo> Sessions { get; init; } = [];
     public IReadOnlyList<WifiStatus> Wifi { get; init; } = [];
     public bool WifiLocked { get; init; }
+    /// <summary>Only the server's groups may sign in here (ADR 0029).</summary>
+    public bool SignInLimited { get; init; }
     public bool OfflineMode { get; init; }
     public DateTimeOffset? MaintenanceUntil { get; init; }
     public IReadOnlyList<AgentEvent> Events { get; init; } = [];

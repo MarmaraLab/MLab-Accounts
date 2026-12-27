@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0022 and 0024–0028 are accepted, 0023 is proposed.
+ADRs 0001–0022 and 0024–0028 are accepted, 0023 and 0029 are proposed.
 
 1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
@@ -135,6 +135,9 @@ ADRs 0001–0022 and 0024–0028 are accepted, 0023 is proposed.
    the nginx in front of Authelia asks the PC server (`mlab_pcs/connected.py`, `/_mlab/`) before every request and passes on
    `X-MLab-User`. Teachers and lab admins only. Who may come in, second factor included, is decided in `mlab_pcs/admission.py`,
    for the dashboard too. Tested in a VM (2026-12-25).
+29. **General PCs**: ADR 0029 (proposed). A third PC role, `general`: only staff and students in "MLab General PC Users" sign in
+   (agent 0.14.0 sets Windows' "Allow log on locally" right), and profiles stay. Account admins authorize students in Öğrenciler.
+   The classroom code opens only the shared offline account there. Making one a lab PC deletes the profiles on it. Tested with VMs (2026-12-27).
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 

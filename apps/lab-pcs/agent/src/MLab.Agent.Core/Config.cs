@@ -32,6 +32,15 @@ public sealed record AgentConfig
     public AgentUpdateConfig? Agent { get; init; }
     /// <summary>Windows updates (ADR 0018). Absent: Windows updates itself.</summary>
     public UpdatesConfig? Updates { get; init; }
+    /// <summary>General PCs only (ADR 0029): who may sign in. Absent: anyone, as Windows has it.</summary>
+    public SignInConfig? SignIn { get; init; }
+}
+
+/// <summary>Who may sign in at this PC, besides its administrators and the offline account.</summary>
+public sealed record SignInConfig
+{
+    /// <summary>Groups of the PC's domain, by name.</summary>
+    public IReadOnlyList<string> Groups { get; init; } = [];
 }
 
 /// <summary>Which parts of the activity log (ADR 0008) the server has switched on.</summary>
@@ -81,7 +90,11 @@ public sealed record WifiConfig
 
 public sealed record WipeConfig
 {
+    /// <summary>Students' profiles and what they left in the shared folders, and the offline account's.</summary>
     public bool Enabled { get; init; } = true;
+    /// <summary>With <see cref="Enabled"/> off: the same, for the offline account alone (ADR 0029).</summary>
+    public bool OfflineOnly { get; init; }
+    [JsonIgnore] public bool Any => Enabled || OfflineOnly;
     /// <summary>Accounts whose profiles are never deleted, as <c>DOMAIN\name</c>.</summary>
     public IReadOnlyList<string> Keep { get; init; } = [];
     /// <summary>Also clean up outside the profiles: close the top level of the shared folders

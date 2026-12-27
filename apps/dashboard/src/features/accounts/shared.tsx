@@ -151,6 +151,7 @@ const emptyOutcome: Outcome = {
   reactivated: [],
   disabled: [],
   reset: [],
+  generalPcs: [],
   homesDone: 0,
   reviews: 0,
   passwords: [],

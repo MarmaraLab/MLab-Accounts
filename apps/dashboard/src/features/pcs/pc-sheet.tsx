@@ -17,9 +17,11 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Confirm } from "@/features/accounts/shared"
 import { FlagCard } from "@/features/flags/flags"
 
 const NO_ROOM = "__none"
+const ROLES = { lab: "lab bilgisayarı", general: "genel bilgisayar", teacher: "öğretmen bilgisayarı" }
 
 export function PcSheet({ pc, onClose }: { pc: Pc | null; onClose: () => void }) {
   const me = useMe()
@@ -36,13 +38,13 @@ export function PcSheet({ pc, onClose }: { pc: Pc | null; onClose: () => void })
               </SheetTitle>
               <SheetDescription>
                 {pc.online ? "Çevrimiçi" : `Son görülme ${ago(pc.lastSeen)}`} · {pc.room ?? "dersliksiz"} ·{" "}
-                {pc.role === "teacher" ? "öğretmen bilgisayarı" : "lab bilgisayarı"} · ajan {pc.agentVersion ?? "—"}
+                {ROLES[pc.role]} · ajan {pc.agentVersion ?? "—"}
               </SheetDescription>
             </SheetHeader>
             <ScrollArea className="min-h-0 flex-1">
               <div className="flex flex-col gap-5 px-4 pb-6">
                 <Details pc={pc} />
-                {pc.online && pc.role === "lab" && pc.users.map((user) => <FlagCard key={user} account={user} />)}
+                {pc.online && pc.role !== "teacher" && pc.users.map((user) => <FlagCard key={user} account={user} />)}
                 {me.role === "admin" && <Placement pc={pc} />}
                 <Separator />
                 <Tabs defaultValue="apps">
@@ -77,6 +79,7 @@ function Details({ pc }: { pc: Pc }) {
         "—",
     ],
     ["Wi-Fi kilidi", pc.wifiLocked ? "açık: yalnızca okul ağı" : "kapalı"],
+    ...(pc.role === "general" ? ([["Giriş", pc.signInLimited ? "personel ve izinli öğrenciler" : "henüz sınırlanmadı"]] as [string, string][]) : []),
     ["Çevrimdışı açma", pc.offlineMode ? "derslik koduyla açık" : "kapalı"],
     ["Adres", pc.address ?? "—"],
   ]
@@ -97,6 +100,7 @@ function Placement({ pc }: { pc: Pc }) {
   const me = useMe()
   const { mutate } = useSWRConfig()
   const [busy, setBusy] = useState(false)
+  const [toLab, setToLab] = useState(false)
 
   async function update(change: { room?: string | null; role?: string }, done: string) {
     setBusy(true)
@@ -129,13 +133,27 @@ function Placement({ pc }: { pc: Pc }) {
           value={pc.role}
           disabled={busy}
           label="Görev"
-          onChange={(role) => update({ role }, role === "teacher" ? `${pc.name} artık öğretmen bilgisayarı` : `${pc.name} artık lab bilgisayarı`)}
+          onChange={(role) => {
+            if (role === pc.role) return
+            if (role === "lab") setToLab(true)
+            else void update({ role }, `${pc.name} artık ${ROLES[role as Pc["role"]]}`)
+          }}
           options={[
             { value: "lab", label: "Lab bilgisayarı" },
+            { value: "general", label: "Genel bilgisayar" },
             { value: "teacher", label: "Öğretmen bilgisayarı (Veyon Master)" },
           ]}
         />
       </label>
+      <Confirm
+        open={toLab}
+        onOpenChange={setToLab}
+        title={`${pc.name} lab bilgisayarı olsun mu?`}
+        description="Bilgisayardaki kullanıcı profilleri silinir. H: sürücüsündekiler kalır."
+        action="Lab bilgisayarı yap"
+        destructive
+        onConfirm={() => update({ role: "lab" }, `${pc.name} artık lab bilgisayarı`)}
+      />
     </div>
   )
 }

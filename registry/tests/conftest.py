@@ -13,7 +13,7 @@ class FakeDirectory:
         self.groups: dict[str, set[str]] = {}
         self.rid = 1100
         self.outside: set[str] = set()  # accounts in AD the registry didn't make
-        self.known_groups = {"MLab Teachers", "MLab PC Admins", "MLab Account Admins"}
+        self.known_groups = {"MLab Teachers", "MLab PC Admins", "MLab Account Admins", "MLab General PC Users"}
 
     def user_dn(self, username):
         return f"CN={username},OU=Students"

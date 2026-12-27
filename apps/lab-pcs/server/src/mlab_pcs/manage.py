@@ -620,8 +620,14 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         body = await _body(request)
         if body is None or not _PC.match(name):
             return error("bad request", 400)
-        if await run_in_threadpool(db.pc, name) is None:
+        pc = await run_in_threadpool(db.pc, name)
+        if pc is None:
             return error(f"bilinmeyen bilgisayar: {name}", 404)
+        if "role" in body:
+            if body["role"] not in ROLE_NAMES:
+                return error("role must be lab, general or teacher", 400)
+            if body["role"] == agentconfig.GENERAL and agentconfig.too_old_for_general(pc.agent_version):
+                return error("önce ajanı güncelleyin (en az 0.14.0)", 409)
         done = []
         if "room" in body:
             room = body["room"]
@@ -630,8 +636,6 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             await run_in_threadpool(db.assign, name, room)
             done.append(f"derslik {room or 'yok'}")
         if "role" in body:
-            if body["role"] not in (agentconfig.TEACHER, "lab"):
-                return error("role must be lab or teacher", 400)
             await run_in_threadpool(db.set_role, name, body["role"])
             done.append(ROLE_NAMES[body["role"]])
         if done:
@@ -1509,6 +1513,7 @@ def _pc_json(pc: Pc, settings: Settings, now: datetime) -> dict[str, Any]:
         "users": [s.get("user") for s in status.get("sessions", []) if s.get("user")],
         "wifi": [{"ssid": w.get("ssid"), "connected": bool(w.get("connected")), "radioOn": w.get("radioOn") is not False,
                   "hardwareRadioOn": w.get("hardwareRadioOn") is not False} for w in status.get("wifi", [])],
-        "wifiLocked": bool(status.get("wifiLocked")), "offlineMode": bool(status.get("offlineMode")),
+        "wifiLocked": bool(status.get("wifiLocked")), "signInLimited": bool(status.get("signInLimited")),
+        "offlineMode": bool(status.get("offlineMode")),
         "maintenanceUntil": status.get("maintenanceUntil"),
     }

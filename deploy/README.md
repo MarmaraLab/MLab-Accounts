@@ -89,7 +89,7 @@ Copy `/var/lib/mlab/usb/` from the server to a USB stick: `bootstrap.sh` puts th
 checkout), the scripts and this server's address there. On each PC, **double-click `join.cmd`**. It asks:
 
 - for administrator rights;
-- whether it's a teacher PC, and whether it's one of this name reinstalled (the domain has its account already);
+- whether it's a lab, general (ADR 0029) or teacher PC, and whether it's one of this name reinstalled (the domain has its account already);
 - for `MLAB\Administrator`, whose password is in `/var/lib/mlab/secrets/admin.pw`.
 
 Then restart the PC. The GPOs and the internal CA arrive, and the agent checks in.
@@ -98,12 +98,12 @@ The folder can also go to PCs as a zip, for example through "Dosyalar" (ADR 0025
 holds no password, but it does name the domain and the server's internal address.
 
 - **Before:** the PC needs Windows Pro or Education, not Home. Let Windows Update finish, restarting until it has
-  nothing left: a restart that cuts an update off can leave Windows unable to boot. For a teacher PC, run
-  `mlab pcs role teacher <name>` on the server before the restart, or it's set up as a lab PC first.
+  nothing left: a restart that cuts an update off can leave Windows unable to boot. For a general or teacher PC, run
+  `mlab pcs role general <name>` (or `teacher`) on the server before the restart, or it's set up as a lab PC first.
 - **What it does:** sends the domain's names to the server (the PC keeps the school's DNS for everything else,
-  ADR 0015), installs the agent and joins the PC into `OU=LabPCs` or `OU=TeacherPCs`.
+  ADR 0015), installs the agent and joins the PC into `OU=LabPCs`, `OU=GeneralPCs` or `OU=TeacherPCs`.
 - **Without questions:** `powershell -ExecutionPolicy Bypass -File files\join-pc.ps1 -Domain ad.example.org -Server
-  10.0.0.10 -Restart`, as an administrator (`-Role teacher`, `-Rejoin`).
+  10.0.0.10 -Restart`, as an administrator (`-Role general` or `teacher`, `-Rejoin`).
 - **Before the server exists:** the agent alone can go on a PC (`mlab-agent install --server
   https://pcs.ad.<domain>:8443`). It waits, doing nothing, until it reaches the server.
 

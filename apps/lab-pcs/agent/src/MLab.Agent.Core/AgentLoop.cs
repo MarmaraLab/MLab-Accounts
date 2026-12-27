@@ -240,6 +240,7 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
         }
 
         RunOffline(cfg, now);
+        RunSignIn(cfg, now);
         RunWipe(cfg, now);
         RunShared(cfg, now, ct);
         var interfaces = Get(() => p.Wifi.Interfaces(), [], "list Wi-Fi interfaces");
@@ -357,7 +358,7 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
     void RunWipe(AgentConfig? cfg, DateTimeOffset now)
     {
         if (_wipePendingSince is null || now < _nextWipe) return;
-        if (cfg?.Wipe is not { Enabled: true } wipe)
+        if (cfg?.Wipe is not { Any: true } wipe)
         {
             _wipePendingSince = null;
             return;
@@ -366,7 +367,8 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
 
         var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var unresolved = new List<string>();
-        foreach (var account in wipe.Keep)
+        // On a general PC (ADR 0029) only the offline account's profile goes: no keep list to look up.
+        foreach (var account in wipe.Enabled ? wipe.Keep : [])
         {
             // Until the first probe answers, a cached SID beats asking a DC that may be down: the
             // lookup can take over 10 s to fail, and holds up the whole step.
@@ -395,7 +397,7 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
             return;
         }
 
-        var domainSid = Get<string?>(() => p.Profiles.DomainSid, null, "read the domain SID");
+        var domainSid = wipe.Enabled ? Get<string?>(() => p.Profiles.DomainSid, null, "read the domain SID") : null;
         var offlineName = cfg.Offline?.Account ?? _state.OfflineAccount;
         var offlineSid = offlineName is null ? null : Get(() => p.Account.Sid(offlineName), null, "read the offline account SID");
         var profiles = Get<IReadOnlyList<ProfileInfo>?>(() => p.Profiles.List(), null, "list profiles");
@@ -413,7 +415,7 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
             AddEvent(AgentEvent.Create("wipe", now, ("deleted", deleted.ToString()), ("failed", failed.ToString())));
 
         // Loaded profiles beyond the signed-in users are still unloading after a logoff: come back for them.
-        var waiting = plan.Busy > _domainSessions;
+        var waiting = plan.Busy > (wipe.Enabled ? _domainSessions : _offlineSessionActive ? 1 : 0);
         if (failed == 0 && !waiting)
             _wipePendingSince = null;
         else if (now - _wipePendingSince >= WipeGiveUp)
@@ -448,17 +450,19 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
                 log.LogWarning("Shared-folder sweep failed: {Error}", done.Exception?.GetBaseException().Message);
         }
         if (cfg is null) return; // nothing to go on yet
-        var on = cfg.Wipe is { Enabled: true, Shared: true };
+        var closes = cfg.Wipe is { Enabled: true, Shared: true };
+        var on = cfg.Wipe is { Any: true, Shared: true };
         var keepPaths = cfg.Wipe?.KeepPaths ?? [];
-        Reopen(on, keepPaths, now);
+        Reopen(closes, keepPaths, now);
         // A sweep that comes due while the cleanup is off is dropped: one kept until it's turned
         // on would run with a stale list of who's signed in.
-        if (!on) _sweepDue = null;
+        // So is one for students' files, on a PC that has become a general one meanwhile.
+        if (!on || (!closes && _sweepDue?.DomainSid is not null)) _sweepDue = null;
         if (_sweepDue is not { } target || _sweep is not null) return;
         _sweepDue = null;
 
         var groups = SharedFolders.StudentGroups(target.DomainSid);
-        Close(keepPaths, groups, now);
+        if (closes) Close(keepPaths, groups, now);
         var shared = p.Shared;
         var roots = shared.SweepRoots;
         var alwaysCheck = shared.CloseRoots.Concat(shared.AlwaysCheck).ToList();
@@ -1038,6 +1042,7 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
             Sessions = sessions,
             Wifi = interfaces.Select(i => new WifiStatus(i.Description, i.SoftwareRadioOn, i.HardwareRadioOn, i.Connected, i.Ssid)).ToList(),
             WifiLocked = _state.LockedSsids is not null,
+            SignInLimited = _state.SignInBefore is not null,
             OfflineMode = OfflineModeOn,
             MaintenanceUntil = _state.MaintenanceUntil,
             Events = _checkInSent,

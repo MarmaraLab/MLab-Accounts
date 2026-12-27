@@ -31,6 +31,8 @@ public static partial class ConfigRules
         }
         if (c.Veyon is { } veyon) ValidateVeyon(veyon, errors);
         if (c.VeyonRooms is { } rooms) ValidateRooms(rooms, errors);
+        if (c.SignIn is { } signIn && (signIn.Groups.Count is 0 or > 50 || signIn.Groups.Any(g => !GroupName().IsMatch(g))))
+            errors.Add("signIn.groups must hold 1-50 group names");
         if (c.Language is { } language && !LanguageTag().IsMatch(language))
             errors.Add("language must be a language tag such as tr-TR");
         if (c.Activity is { } activity)

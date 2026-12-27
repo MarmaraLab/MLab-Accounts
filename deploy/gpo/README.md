@@ -7,13 +7,16 @@ is loaded again at the next run; a value taken out of a file is removed from its
 
 | GPO | File | Linked to | Domain Admins |
 | --- | --- | --- | --- |
-| MLab lab PC sign-in | `lab-pc-signin.json` | `OU=LabPCs,OU=MLab` | denied |
-| MLab lab PC lockdown | `lab-pc-lockdown.json` | `OU=LabPCs,OU=MLab` | denied |
-| MLab lab PC Education | `lab-pc-education.json` | `OU=LabPCs,OU=MLab` | denied |
-| MLab lab PC folders | `folders.ini` (folder redirection to `H:`) | `OU=LabPCs,OU=MLab` | denied |
-| MLab browser sign-in | `browser-sign-in.json` | `OU=MLab` (lab and teacher PCs) | |
+| MLab lab PC sign-in | `lab-pc-signin.json` | `OU=LabPCs` and `OU=GeneralPCs` | denied |
+| MLab lab PC lockdown | `lab-pc-lockdown.json` | `OU=LabPCs` | denied |
+| MLab general PC lockdown | `general-pc-lockdown.json` (the Wi-Fi parts only; ADR 0029) | `OU=GeneralPCs` | denied |
+| MLab lab PC Education | `lab-pc-education.json` | `OU=LabPCs` and `OU=GeneralPCs` | denied |
+| MLab lab PC folders | `folders.ini` (folder redirection to `H:`) | `OU=LabPCs` and `OU=GeneralPCs` | denied |
+| MLab browser sign-in | `browser-sign-in.json` | `OU=MLab` (all PCs) | |
 | MLab domain DNS | `domain-dns.json` (a Name Resolution Policy rule: `ad.<domain>` names to the server) | `OU=MLab` | |
 | MLab CA | made from the internal CA's certificate | the domain | |
+
+The PC OUs are under `OU=MLab`.
 
 "Denied" means Domain Admins lose the "Apply Group Policy" right on that GPO, so an admin who
 signs in on a lab PC doesn't get the lockdown (ADR 0006). Teacher PCs go in `OU=TeacherPCs`,

@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react"
 import useSWR, { useSWRConfig } from "swr"
 import { toast } from "sonner"
-import { KeyRoundIcon, UserCheckIcon, UserXIcon } from "lucide-react"
+import { KeyRoundIcon, MonitorCheckIcon, MonitorXIcon, UserCheckIcon, UserXIcon } from "lucide-react"
 
 import { ACCOUNTS, send, type ClassInfo, type Outcome, type StudentPage, type StudentRow } from "@/lib/api"
 import { formatTime } from "@/lib/format"
@@ -100,6 +100,7 @@ function Editor({
   const details: [string, string][] = [
     ["Okul no", student.number],
     ["Hesap açılışı", schoolYear(student.createdYear)],
+    ["Genel bilgisayar", student.generalPcs ? "izinli" : "izinsiz"],
     ...(student.leftOn ? ([["Devre dışı", student.leftOn]] as [string, string][]) : []),
   ]
 
@@ -119,6 +120,16 @@ function Editor({
           <>
             <Button variant="outline" onClick={() => onReset(student)}>
               <KeyRoundIcon /> Şifre sıfırla
+            </Button>
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                void change({ generalPcs: !student.generalPcs }, student.generalPcs ? "Genel bilgisayar izni kaldırıldı" : "Genel bilgisayar izni verildi")
+              }
+            >
+              {student.generalPcs ? <MonitorXIcon /> : <MonitorCheckIcon />}
+              {student.generalPcs ? "Genel bilgisayar iznini kaldır" : "Genel bilgisayar izni ver"}
             </Button>
             <Button variant="outline" disabled={busy} onClick={() => setDisabling(true)}>
               <UserXIcon /> Devre dışı bırak

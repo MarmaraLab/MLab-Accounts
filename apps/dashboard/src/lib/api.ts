@@ -120,7 +120,7 @@ export interface WifiStatus {
 export interface Pc {
   name: string
   room: string | null
-  role: "lab" | "teacher"
+  role: "lab" | "general" | "teacher"
   lastSeen: string | null
   online: boolean | null
   agentVersion: string | null
@@ -130,6 +130,8 @@ export interface Pc {
   users: string[]
   wifi: WifiStatus[]
   wifiLocked: boolean
+  /** Only staff and authorized students may sign in (ADR 0029). */
+  signInLimited: boolean
   offlineMode: boolean
   maintenanceUntil: string | null
 }
@@ -369,6 +371,8 @@ export interface Student extends StudentRow {
   status: AccountStatus
   leftOn: string | null
   createdYear: number
+  /** May sign in to general PCs (ADR 0029). */
+  generalPcs: boolean
 }
 
 export interface HistoryItem {
@@ -410,6 +414,8 @@ export interface Outcome {
   moved: string[]
   reactivated: string[]
   disabled: string[]
+  /** Allowed on general PCs, or no longer (ADR 0029). */
+  generalPcs: string[]
   reset: string[]
   homesDone: number
   reviews: number

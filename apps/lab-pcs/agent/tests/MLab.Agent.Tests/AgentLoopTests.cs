@@ -39,6 +39,7 @@ public class AgentLoopTests
         public readonly FakeUpdate Update = new();
         public readonly FakeUpdates Updates = new();
         public readonly FakeRecovery Recovery = new();
+        public readonly FakeSignIn SignIn = new();
         public readonly AgentLoop Loop;
         public bool ShuttingDown;
 
@@ -46,7 +47,7 @@ public class AgentLoopTests
         {
             Store.State.Config = saved;
             Wifi.Account = Account;
-            Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store, Shared, Wallpaper, Apps, Activity, Language, Update, Updates, Recovery),
+            Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store, Shared, Wallpaper, Apps, Activity, Language, Update, Updates, Recovery, SignIn),
                 NullLogger.Instance, Time, "0.1.0") { WakeSettle = TimeSpan.Zero, UpdateSearchDelay = TimeSpan.Zero, SystemShutdown = () => ShuttingDown };
             Loop.Start();
         }
@@ -478,6 +479,84 @@ public class AgentLoopTests
         f.Profiles.Current = [new(StudentSid, @"C:\Users\25-1409", false, false), new(AdminSid, @"C:\Users\yonetici", false, false)];
         await f.Steps(7); // the retry comes 30 s later
         Assert.Equal([StudentSid], f.Profiles.Deleted);
+    }
+
+    const string Domain = "S-1-5-21-900-800-700";
+    static readonly AgentConfig General = Config with
+    {
+        Wipe = new WipeConfig { Enabled = false, OfflineOnly = true, Keep = [@"MLAB\yonetici"] },
+        SignIn = new SignInConfig { Groups = ["MLab General PC Users", "MLab Teachers"] },
+    };
+
+    static Fakes GeneralPc(AgentConfig? config = null)
+    {
+        var f = new Fakes(config ?? General);
+        f.Profiles.Resolve["MLab General PC Users"] = Domain + "-1200";
+        f.Profiles.Resolve["MLab Teachers"] = Domain + "-1201";
+        return f;
+    }
+
+    [Fact]
+    public async Task A_general_pc_lets_only_the_servers_groups_and_admins_sign_in()
+    {
+        var f = GeneralPc();
+        await f.Steps(3);
+        Assert.Equivalent(new[] { AgentLoop.Administrators, Domain + "-1200", Domain + "-1201", Machine + "-1002" }, f.SignIn.Holders, strict: true);
+        Assert.Equal([AgentLoop.Administrators, "S-1-5-32-545", "S-1-5-32-551"], f.Store.State.SignInBefore);
+        var writes = f.SignIn.Writes;
+        await f.Steps(30);
+        Assert.Equal(writes, f.SignIn.Writes); // nothing to change, nothing written
+
+        // Somebody opened it again by hand: closed at the next look, and the first list is still the one kept.
+        f.SignIn.Holders.Add("S-1-5-32-545");
+        await f.Steps(13);
+        Assert.DoesNotContain("S-1-5-32-545", f.SignIn.Holders);
+        Assert.Equal(3, f.Store.State.SignInBefore!.Count);
+    }
+
+    [Fact]
+    public async Task A_general_pc_with_an_unknown_group_changes_nothing()
+    {
+        var f = GeneralPc();
+        f.Profiles.Resolve.Remove("MLab Teachers");
+        f.Profiles.Resolve["MLab General PC Users"] = Machine + "-1005"; // a local group of that name
+        await f.Steps(10);
+        Assert.Equal(0, f.SignIn.Writes);
+        Assert.Null(f.Loop.State.SignInBefore);
+        Assert.Contains("error", f.Server.Reports.SelectMany(r => r.Events).Select(e => e.Kind).Concat(f.PendingKinds));
+
+        f.Profiles.Resolve["MLab Teachers"] = Domain + "-1201";
+        f.Profiles.Resolve["MLab General PC Users"] = Domain + "-1200";
+        await f.Steps(20);
+        Assert.DoesNotContain("S-1-5-32-545", f.SignIn.Holders);
+    }
+
+    [Fact]
+    public async Task A_general_pc_made_a_lab_pc_lets_everyone_sign_in_again()
+    {
+        var f = GeneralPc();
+        await f.Steps(3);
+        f.SignIn.Fails = true;
+        f.Server.Responses.Enqueue(new CheckInResponse { Config = Config with { Version = "v2" } });
+        await f.Steps(8);
+        Assert.NotNull(f.Loop.State.SignInBefore); // still to be put back
+        f.SignIn.Fails = false;
+        await f.Steps(15);
+        Assert.Equal([AgentLoop.Administrators, "S-1-5-32-545", "S-1-5-32-551"], f.SignIn.Holders);
+        Assert.Null(f.Store.State.SignInBefore);
+    }
+
+    [Fact]
+    public async Task A_general_pc_wipes_the_offline_account_and_nobody_else()
+    {
+        var f = GeneralPc();
+        f.Profiles.Current = [new(StudentSid, @"C:\Users\25-1409", false, false), new(Machine + "-1002", @"C:\Users\ogrenci", false, false)];
+        f.Shared.Tree.File(@"C:\Users\Public\student.txt", StudentSid).File(@"C:\Users\Public\offline.txt", Machine + "-1002");
+        await f.Steps(20);
+        Assert.Equal([Machine + "-1002"], f.Profiles.Deleted);
+        Assert.True(f.Shared.Tree.Exists(@"C:\Users\Public\student.txt"));
+        Assert.False(f.Shared.Tree.Exists(@"C:\Users\Public\offline.txt"));
+        Assert.DoesNotContain("shared-closed", f.Server.Reports.SelectMany(r => r.Events).Select(e => e.Kind).Concat(f.PendingKinds));
     }
 
     [Fact]
@@ -1462,6 +1541,20 @@ public class AgentLoopTests
 
         public int Resumed;
         void ILanguage.ResumeUpdates() => Resumed++;
+    }
+
+    sealed class FakeSignIn : ISignInRights
+    {
+        public List<string> Holders = [AgentLoop.Administrators, "S-1-5-32-545", "S-1-5-32-551"];
+        public int Writes;
+        public bool Fails;
+        public IReadOnlyList<string> Read() => [.. Holders];
+        public void Write(IReadOnlyList<string> sids)
+        {
+            if (Fails) throw new InvalidOperationException("denied");
+            Writes++;
+            Holders = [.. sids];
+        }
     }
 
     sealed class FakeRecovery : IRecovery

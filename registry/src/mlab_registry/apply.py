@@ -53,9 +53,10 @@ class Outcome:
     slips: Path | None = None
     issued: list[slips.Slip] = field(default_factory=list)  # handed back instead of a file
     staff: StaffMember | None = None
+    general_pcs: list[str] = field(default_factory=list)  # allowed on general PCs, or no longer
 
 ROLE_LABELS = {"teacher": "Öğretmenler", "admin": "Yöneticiler"}  # slip page titles for staff
-BULK_ACTIONS = ("reset", "move", "disable", "enable")
+BULK_ACTIONS = ("reset", "move", "disable", "enable", "allow-general", "deny-general")
 
 
 class Registry:
@@ -178,8 +179,8 @@ class Registry:
 
     def bulk(self, action: str, usernames: list[str], year: int,
              klass: str | None = None) -> tuple[Outcome, list[tuple[str, str]]]:
-        """One action for many students (ADR 0010): "reset", "move" (to `klass`), "disable", or
-        "enable" (in `klass`, or their class this year). Each student succeeds or fails alone, so
+        """One action for many students (ADR 0010): "reset", "move" (to `klass`), "disable",
+        "enable" (in `klass`, or their class this year), "allow-general" or "deny-general" (ADR 0029). Each student succeeds or fails alone, so
         a refusal halfway never loses the passwords already set; the failures come back with
         their reasons. Class groups and home folders are synced once, at the end."""
         from ldap3.core.exceptions import LDAPException
@@ -205,6 +206,8 @@ class Registry:
                     elif action == "disable":
                         if person.status == "active":
                             self._disable(person, out)
+                    elif action in ("allow-general", "deny-general"):
+                        self.set_general_pcs(username, action == "allow-general", out)
                     elif person.status != "active":
                         jobs.append(self._enable(person, klass, year, out))
                 except (ValueError, LDAPException) as e:
@@ -266,6 +269,19 @@ class Registry:
             raise ValueError("ad ve soyad girin")
         self.dir.set_name(person.username, given, surname)
         self.db.set_name(person.id, given, surname)
+
+    def set_general_pcs(self, username: str, allowed: bool, out: Outcome | None = None) -> None:
+        """Whether the student may sign in to general PCs (ADR 0029), from the PC's next sign-in on."""
+        person = self._student(username)
+        if allowed and person.status != "active":
+            raise ValueError(f"{username}: aktif öğrenci değil")
+        if person.general_pcs == allowed:
+            return
+        group = self.cfg.general_pcs_group
+        self.dir.set_member_of(person.username, [group] if allowed else [], [group])
+        self.db.set_general_pcs(person.id, allowed)
+        if out is not None:
+            out.general_pcs.append(person.username)
 
     def move(self, username: str, klass: str, year: int, *, sync: bool = True) -> None:
         person = self._student(username, year)

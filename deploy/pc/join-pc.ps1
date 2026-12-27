@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Puts a school PC on the MLab domain (ADR 0011): run once on each lab or teacher PC, as an
+Puts a school PC on the MLab domain (ADR 0011): run once on each PC, as an
 administrator, from a folder that also holds mlab-agent.exe.
 
 .DESCRIPTION
@@ -9,7 +9,7 @@ administrator, from a folder that also holds mlab-agent.exe.
    the server is down. After the join, the "MLab domain DNS" GPO keeps the same rule.
 2. Checks that the domain controller answers.
 3. Installs the agent (mlab-agent install). It waits, doing nothing, until it can reach the server.
-4. Joins the domain, into OU=LabPCs or OU=TeacherPCs under OU=MLab. Asks for a domain account that
+4. Joins the domain, into OU=LabPCs, OU=GeneralPCs or OU=TeacherPCs under OU=MLab. Asks for a domain account that
    may join PCs (MLAB\Administrator; its password is in /var/lib/mlab/secrets/admin.pw on the server).
    If the domain already has a PC of this name, it stops, unless -Rejoin says this is that PC
    reinstalled.
@@ -30,7 +30,7 @@ powershell -ExecutionPolicy Bypass -File join-pc.ps1 -Domain ad.example.org -Ser
 param(
     [Parameter(Mandatory)] [string] $Domain,   # the AD realm: ad.<domain>
     [Parameter(Mandatory)] [string] $Server,   # the server's IPv4 address (MLAB_SERVER_IP)
-    [ValidateSet('lab', 'teacher')] [string] $Role = 'lab',
+    [ValidateSet('lab', 'general', 'teacher')] [string] $Role = 'lab',
     [string] $Agent = (Join-Path $PSScriptRoot 'mlab-agent.exe'),
     [pscredential] $Credential,
     [switch] $Rejoin,   # reuse the domain's existing account for this PC's name (a reinstalled PC)
@@ -85,7 +85,7 @@ if ($LASTEXITCODE -ne 0) { Fail "mlab-agent install failed ($LASTEXITCODE)" }
 if ($computer.PartOfDomain) {
     Step "Already in $Domain"
 } else {
-    $ou = if ($Role -eq 'teacher') { 'TeacherPCs' } else { 'LabPCs' }
+    $ou = @{ lab = 'LabPCs'; general = 'GeneralPCs'; teacher = 'TeacherPCs' }[$Role]
     $dn = "OU=$ou,OU=MLab," + (($Domain.Split('.') | ForEach-Object { "DC=$_" }) -join ',')
     Step "Joining $Domain, into $dn"
     if (-not $Credential) {
@@ -118,8 +118,8 @@ if ($computer.PartOfDomain) {
     Add-Computer -DomainName $Domain -OUPath $dn -Credential $Credential -Server $dc.NameTarget
 }
 
-if ($Role -eq 'teacher') {
-    Write-Host "    Before the restart, make it a teacher PC on the server: mlab pcs role teacher $env:COMPUTERNAME"
+if ($Role -ne 'lab') {
+    Write-Host "    Before the restart, make it a $Role PC on the server: mlab pcs role $Role $env:COMPUTERNAME"
 }
 # A restart that cuts Windows Update off while it installs can leave the PC unable to boot (seen
 # on a test VM): leave that restart to Windows.

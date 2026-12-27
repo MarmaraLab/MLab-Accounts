@@ -24,6 +24,8 @@ screen monitoring. Our agent handles the rest:
   config and keys are the whole set, so a setting or key it drops is removed from every PC.
 - **Teacher PCs:** a PC marked as the teacher's gets Veyon Master's settings and the room list
   (every room and its PCs), and none of the lab lockdown. See "Teacher PCs" below.
+- **General PCs** (ADR 0029): a PC marked as general lets only staff and authorized students sign in, and keeps their
+  profiles. The rest is as on a lab PC. The offline account is still wiped.
 - **Wallpaper:** downloads the school wallpaper set on the server and keeps it where the lab PC
   GPO's wallpaper policy points (`C:\ProgramData\MLab\Wallpaper\wallpaper.jpg`). Without one,
   it puts Windows' default image there.
@@ -102,6 +104,7 @@ On the server:
 mlab-pcs assign lab-1 LAB1-TEACHER   # the teacher's PC goes in its room, like the others
 mlab-pcs role teacher LAB1-TEACHER   # then it gets Veyon Master's settings and the room list
 mlab-pcs role lab LAB1-TEACHER       # back to a lab PC
+mlab-pcs role general LIB-PC01       # keeps profiles, for authorized students and staff (ADR 0029)
 mlab-pcs veyon-rooms                 # the room list, as a `veyon-cli config import` file
 mlab-pcs forget OLD-PC               # a PC that left the school: off the room list
 ```

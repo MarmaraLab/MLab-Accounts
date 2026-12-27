@@ -14,7 +14,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from string import ascii_lowercase
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _SCHEMA = """
 CREATE TABLE person (
@@ -80,6 +80,9 @@ CREATE TABLE staff (
     created_at  TEXT NOT NULL
 );
 """,
+    3: """
+ALTER TABLE person ADD COLUMN general_pcs INTEGER NOT NULL DEFAULT 0;   -- 1: may use general PCs (ADR 0029)
+""",
 }
 
 
@@ -96,6 +99,7 @@ class Person:
     ad_guid: str | None
     ad_sid: str | None
     klass: str | None = None  # class in the year it was loaded for, if enrolled
+    general_pcs: bool = False  # may use general PCs (ADR 0029)
 
     @property
     def full_name(self) -> str:
@@ -186,7 +190,8 @@ class Database:
     def _person(self, row: sqlite3.Row) -> Person:
         return Person(row["id"], row["username"], row["school_number"], row["given_name"],
                       row["surname"], row["status"], row["created_year"], row["left_on"],
-                      row["ad_guid"], row["ad_sid"], row["class"] if "class" in row.keys() else None)
+                      row["ad_guid"], row["ad_sid"], row["class"] if "class" in row.keys() else None,
+                      bool(row["general_pcs"]))
 
     def people(self, year: int | None = None, status: str | None = None) -> list[Person]:
         sql = ("SELECT p.*, e.class FROM person p "
@@ -239,6 +244,11 @@ class Database:
             self.conn.execute("UPDATE person SET given_name = ?, surname = ? WHERE id = ?",
                               (given, surname, person_id))
             self._log("rename", person_id, f"{given} {surname}")
+
+    def set_general_pcs(self, person_id: str, allowed: bool) -> None:
+        with self.conn:
+            self.conn.execute("UPDATE person SET general_pcs = ? WHERE id = ?", (int(allowed), person_id))
+            self._log("general pcs on" if allowed else "general pcs off", person_id, None)
 
     def enroll(self, person_id: str, year: int, klass: str) -> None:
         with self.conn:
@@ -311,7 +321,7 @@ class Database:
     def last_student_change(self) -> int:
         """The latest event that can change an import's plan: not a password reset, home folders or staff."""
         return self.conn.execute("SELECT coalesce(max(id), 0) FROM event "
-                                 "WHERE action NOT IN ('reset', 'homes') AND action NOT LIKE 'staff %'").fetchone()[0]
+                                 "WHERE action NOT IN ('reset', 'homes', 'general pcs on', 'general pcs off') AND action NOT LIKE 'staff %'").fetchone()[0]
 
     def enrollments(self, person_id: str) -> list[tuple[int, str]]:
         """(year, class), newest year first."""

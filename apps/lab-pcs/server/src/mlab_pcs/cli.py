@@ -35,8 +35,8 @@ def build_parser() -> argparse.ArgumentParser:
     assign.add_argument("room")
     assign.add_argument("pcs", nargs="+", metavar="pc")
 
-    role = sub.add_parser("role", help="mark PCs as lab PCs (the default) or teacher PCs")
-    role.add_argument("role", choices=["lab", "teacher"])
+    role = sub.add_parser("role", help="mark PCs as lab PCs (the default), general PCs (ADR 0029) or teacher PCs")
+    role.add_argument("role", choices=["lab", "general", "teacher"])
     role.add_argument("pcs", nargs="+", metavar="pc")
 
     forget = sub.add_parser("forget", help="remove PCs that left the school, so the room list drops them")
@@ -220,18 +220,31 @@ def cmd_assign(args: argparse.Namespace, settings: Settings, db: Database) -> in
 
 def cmd_role(args: argparse.Namespace, settings: Settings, db: Database) -> int:
     pcs = [_pc_arg(name) for name in args.pcs]
+    if args.role == agentconfig.GENERAL:
+        old = [name for name in pcs if (pc := db.pc(name)) and agentconfig.too_old_for_general(pc.agent_version)]
+        if old:
+            print(f"Update the agent first (0.14.0 or newer): {', '.join(old)}", file=sys.stderr)
+            return 1
     for pc in pcs:
         db.set_role(pc, args.role)
     _changed(db, "PC role set", f"{', '.join(pcs)}: {ROLE_NAMES.get(args.role, args.role)}")
     if args.role == agentconfig.TEACHER:
         print(f"{len(args.pcs)} PC(s) are now teacher PCs. At their next check-in they get Veyon Master's settings "
               "and the room list, and no offline account, profile wipe, shared-folder cleanup or Wi-Fi lock.")
+    elif args.role == agentconfig.GENERAL:
+        print(f"{len(args.pcs)} PC(s) are now general PCs. From their next check-in only staff and authorized students "
+              "can sign in, and profiles are kept.")
     else:
-        print(f"{len(args.pcs)} PC(s) are now lab PCs.")
+        print(f"{len(args.pcs)} PC(s) are now lab PCs: students' profiles on them are deleted.")
     return 0
 
 
 def cmd_forget(args: argparse.Namespace, settings: Settings, db: Database) -> int:
+    # One that checks in again comes back as a lab PC, which would delete its students' profiles.
+    if general := [name for name in args.pcs if (pc := db.pc(_pc_arg(name))) and pc.role == agentconfig.GENERAL]:
+        print(f"General PC(s): {', '.join(general)}. Make them lab PCs first (role lab); that deletes the profiles on them.",
+              file=sys.stderr)
+        return 1
     unknown = [name for name in args.pcs if not db.forget(_pc_arg(name))]
     if forgotten := [_pc_arg(name) for name in args.pcs if name not in unknown]:
         _changed(db, "PCs forgotten", ", ".join(forgotten))

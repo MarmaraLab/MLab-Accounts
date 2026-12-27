@@ -45,6 +45,7 @@ class Config:
     teachers_group: str
     admins_group: str
     account_admins_group: str
+    general_pcs_group: str
     listen: str
     token: str
     db_path: Path
@@ -74,6 +75,7 @@ class Config:
             teachers_group=e("MLAB_TEACHERS_GROUP", "MLab Teachers").strip(),
             admins_group=e("MLAB_ADMINS_GROUP", "MLab PC Admins").strip(),
             account_admins_group=e("MLAB_ACCOUNT_ADMINS_GROUP", "MLab Account Admins").strip(),
+            general_pcs_group=e("MLAB_GENERAL_PCS_GROUP", "MLab General PC Users").strip(),
             listen=e("MLAB_REGISTRY_LISTEN", "127.0.0.1:8450").strip(),
             token=e("MLAB_REGISTRY_TOKEN", ""),
             db_path=Path(e("MLAB_DB", "data/registry.sqlite3")),
@@ -109,7 +111,8 @@ class Config:
             raise ConfigError("MLAB_REGISTRY_LISTEN must be a loopback address and port, "
                               "such as 127.0.0.1:8450: only the PC server talks to the registry")
         for name, group in (("MLAB_TEACHERS_GROUP", self.teachers_group), ("MLAB_ADMINS_GROUP", self.admins_group),
-                            ("MLAB_ACCOUNT_ADMINS_GROUP", self.account_admins_group)):
+                            ("MLAB_ACCOUNT_ADMINS_GROUP", self.account_admins_group),
+                            ("MLAB_GENERAL_PCS_GROUP", self.general_pcs_group)):
             if not group or any(ch in group for ch in "*()\\\0"):
                 raise ConfigError(f"{name}: give a group name")
 

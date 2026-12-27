@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react"
 import { useSWRConfig } from "swr"
 import { toast } from "sonner"
-import { ArrowRightLeftIcon, KeyRoundIcon, UserCheckIcon, UserXIcon, XIcon } from "lucide-react"
+import { ArrowRightLeftIcon, KeyRoundIcon, MonitorCheckIcon, MonitorXIcon, UserCheckIcon, UserXIcon, XIcon } from "lucide-react"
 
 import { ACCOUNTS, send, type ClassInfo, type Outcome, type Student } from "@/lib/api"
 import { plural } from "@/lib/format"
@@ -21,14 +21,14 @@ import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
 import { Confirm, PasswordsDialog, errorText, outcomeSummary } from "@/features/accounts/shared"
 
-type Action = "reset" | "move" | "disable" | "enable"
+type Action = "reset" | "move" | "disable" | "enable" | "allow-general" | "deny-general"
 
 interface BulkOutcome extends Outcome {
   failed: { username: string; error: string }[]
 }
 
 /**
- * Actions on the selected students. Reset, move and disable apply to the active ones, enable to
+ * Actions on the selected students. Reset, move, disable and the general PC permission apply to the active ones, enable to
  * the disabled ones; the server does each student on its own and says which it couldn't do.
  * Stays mounted with nothing selected: a reset clears the selection, and its passwords dialog
  * must outlive that.
@@ -49,6 +49,8 @@ export function BulkActions({
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const active = selected.filter((s) => s.status === "active")
   const left = selected.filter((s) => s.status !== "active")
+  const denied = active.filter((s) => !s.generalPcs)
+  const allowed = active.filter((s) => s.generalPcs)
   const ask = (action: Action, students: Student[]) => {
     setTarget(students)
     setAsking(action)
@@ -77,7 +79,10 @@ export function BulkActions({
           .concat(out.failed.length > 3 ? " …" : ""),
       })
     }
-    if (action === "reset") {
+    if (action === "allow-general" || action === "deny-general") {
+      if (out.generalPcs.length)
+        toast.success(`${plural(out.generalPcs.length, "öğrenci")}: genel bilgisayar izni ${action === "allow-general" ? "verildi" : "kaldırıldı"}`)
+    } else if (action === "reset") {
       if (out.passwords.length) setOutcome(out)
     } else {
       const lines = outcomeSummary(out)
@@ -98,6 +103,16 @@ export function BulkActions({
               <Button size="sm" variant="outline" onClick={() => ask("move", active)}>
                 <ArrowRightLeftIcon /> Sınıfa taşı
               </Button>
+              {denied.length > 0 && (
+                <Button size="sm" variant="outline" onClick={() => void run("allow-general", denied).catch(() => {})}>
+                  <MonitorCheckIcon /> Genel bilgisayar izni ver
+                </Button>
+              )}
+              {allowed.length > 0 && (
+                <Button size="sm" variant="outline" onClick={() => void run("deny-general", allowed).catch(() => {})}>
+                  <MonitorXIcon /> İzni kaldır
+                </Button>
+              )}
               <Button size="sm" variant="outline" onClick={() => ask("disable", active)}>
                 <UserXIcon /> Devre dışı bırak
               </Button>

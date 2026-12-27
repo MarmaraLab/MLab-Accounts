@@ -91,6 +91,7 @@ def parse_report(body: Any, pc: str) -> Report:
         "wifi": [_fields(w, ("interface", "radioOn", "hardwareRadioOn", "connected", "ssid")) for w in wifi[:8]
                  if isinstance(w, dict)],
         "wifiLocked": body.get("wifiLocked") is True,
+        "signInLimited": body.get("signInLimited") is True,
         "offlineMode": body.get("offlineMode") is True,
         "maintenanceUntil": _text(body.get("maintenanceUntil"), 40),
         "restartPending": body.get("restartPending") is True,

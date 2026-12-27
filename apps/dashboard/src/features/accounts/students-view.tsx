@@ -151,6 +151,7 @@ function FindStudent() {
 }
 
 const ALL = "__all"
+const GENERAL = "general" // active students allowed on general PCs
 
 /** Account admins: every student, by class and status, with a sheet to edit each. */
 function AllStudents() {
@@ -162,18 +163,19 @@ function AllStudents() {
   const flags = useFlags()
   const { reset, dialogs } = useReset()
 
-  const params = new URLSearchParams({ status })
+  const params = new URLSearchParams({ status: status === GENERAL ? "active" : status })
   if (klass !== ALL) params.set("class", klass)
   const { data, error, isLoading } = useSWR<StudentList>(`${ACCOUNTS}/students?${params}`)
   const { data: classes } = useSWR<{ year: number; classes: ClassInfo[] }>(`${ACCOUNTS}/classes`)
 
   const shown = useMemo(() => {
     const q = fold(text.trim())
-    if (!data || !q) return data?.students ?? []
-    return data.students.filter(
+    const students = (data?.students ?? []).filter((s) => status !== GENERAL || s.generalPcs)
+    if (!q) return students
+    return students.filter(
       (s) => fold(s.name).includes(q) || s.username.includes(q) || s.number.includes(q),
     )
-  }, [data, text])
+  }, [data, text, status])
 
   // Only ticked rows on screen count: a filter that hides a row leaves it out of an action.
   const selected = shown.filter((s) => picked.has(s.username))
@@ -214,9 +216,10 @@ function AllStudents() {
           options={[
             { value: "active", label: "Aktif" },
             { value: "left", label: "Devre dışı" },
+            { value: GENERAL, label: "Genel bilgisayar izinli" },
             { value: "all", label: "Tümü" },
           ]}
-          className="w-36"
+          className="w-56"
           label="Durum"
         />
         {data && <span className="text-muted-foreground text-sm">{plural(shown.length, "öğrenci")}</span>}
@@ -278,11 +281,14 @@ function AllStudents() {
                   <TableCell className="tabular-nums">{s.number}</TableCell>
                   <TableCell>{s.class ?? "—"}</TableCell>
                   <TableCell>
-                    {s.status === "active" ? (
-                      <Badge variant="secondary">aktif</Badge>
-                    ) : (
-                      <Badge variant="outline">devre dışı</Badge>
-                    )}
+                    <span className="flex gap-1.5">
+                      {s.status === "active" ? (
+                        <Badge variant="secondary">aktif</Badge>
+                      ) : (
+                        <Badge variant="outline">devre dışı</Badge>
+                      )}
+                      {s.generalPcs && <Badge variant="outline">genel bilgisayar</Badge>}
+                    </span>
                   </TableCell>
                   <TableCell>
                     {s.status === "active" && (

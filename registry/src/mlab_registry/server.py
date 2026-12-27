@@ -131,7 +131,7 @@ def _student_json(p: Person, full: bool) -> dict[str, Any]:
     out = {"username": p.username, "name": p.full_name, "class": p.klass}
     if full:
         out.update(number=p.number, given=p.given, surname=p.surname, status=p.status, leftOn=p.left_on,
-                   createdYear=p.created_year)
+                   createdYear=p.created_year, generalPcs=p.general_pcs)
     return out
 
 
@@ -203,7 +203,7 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
     def outcome_json(out: Outcome) -> dict[str, Any]:
         result: dict[str, Any] = {
             "created": out.created, "moved": out.moved, "reactivated": out.reactivated,
-            "disabled": out.disabled, "reset": out.reset, "homesDone": out.homes_done, "reviews": out.reviews,
+            "disabled": out.disabled, "reset": out.reset, "generalPcs": out.general_pcs, "homesDone": out.homes_done, "reviews": out.reviews,
             # Shown once in the browser, never stored (ADR 0010).
             "passwords": [{"username": s.username, "name": f"{s.given} {s.surname}", "class": s.klass,
                            "password": s.password} for s in out.issued],
@@ -291,6 +291,8 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
                 registry.rename(username, str(data.get("given", person.given)), str(data.get("surname", person.surname)))
             if klass and "active" not in data:
                 registry.move(username, klass, year)
+            if isinstance(data.get("generalPcs"), bool):
+                registry.set_general_pcs(username, data["generalPcs"], out)
             return outcome_json(out)
 
         return await with_registry(caller, edit)
@@ -307,14 +309,14 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
         data, year = await body(request), year_of(request)
         action, usernames, klass = data.get("action"), data.get("usernames"), data.get("class")
         if action not in BULK_ACTIONS:
-            raise ApiError("işlem: reset, move, disable veya enable")
+            raise ApiError("işlem: reset, move, disable, enable, allow-general veya deny-general")
         if not isinstance(usernames, list) or not 0 < len(usernames) <= BULK_LIMIT \
                 or not all(isinstance(u, str) and 0 < len(u) <= 64 for u in usernames):
             raise ApiError(f"1-{BULK_LIMIT} öğrenci seçin")
         if klass is not None and not isinstance(klass, str):
             raise ApiError("sınıf adı girin, ör. 9-A")
         out, failed = await with_registry(caller, lambda registry, db: registry.bulk(action, usernames, year, klass),
-                                          students=action != "reset")
+                                          students=action not in ("reset", "allow-general", "deny-general"))
         log.info("Bulk %s: %d students by %s, %d failed", action, len(usernames), caller.account, len(failed))
         return {**outcome_json(out), "failed": [{"username": u, "error": e} for u, e in failed]}
 

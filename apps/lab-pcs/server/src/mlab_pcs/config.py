@@ -121,7 +121,7 @@ ACTIVITY_KINDS = {
 
 # The change log's details are shown in the dashboard, which is in Turkish.
 _PART_NAMES = {"sessions": "oturumlar", "apps": "uygulamalar", "web": "siteler"}
-ROLE_NAMES = {"lab": "lab bilgisayarı", "teacher": "öğretmen bilgisayarı"}
+ROLE_NAMES = {"lab": "lab bilgisayarı", "general": "genel bilgisayar", "teacher": "öğretmen bilgisayarı"}
 
 
 def activity_text(parts: tuple[str, ...] | list[str]) -> str:
@@ -193,6 +193,7 @@ class Settings:
     admin_groups: tuple[str, ...] = ()
     teacher_groups: tuple[str, ...] = ()
     account_admin_groups: tuple[str, ...] = ()   # ADR 0010
+    general_group: str = "MLab General PC Users"  # the students who may use general PCs (ADR 0029)
     service_account: str = "mlab-pcs-svc"
     ldap_url: str = ""
     ldap_ca_file: str = ""
@@ -283,6 +284,7 @@ class Settings:
             admin_groups=_list("MLAB_PCS_ADMINS"),
             teacher_groups=_list("MLAB_PCS_TEACHERS"),
             account_admin_groups=_list("MLAB_PCS_ACCOUNT_ADMINS"),
+            general_group=e("MLAB_PCS_GENERAL_GROUP", "").strip() or "MLab General PC Users",
             service_account=e("MLAB_PCS_SERVICE_ACCOUNT", "mlab-pcs-svc").strip(),
             ldap_url=e("MLAB_PCS_LDAP_URL", "").strip(),
             ldap_ca_file=e("MLAB_PCS_LDAP_CA_FILE", "").strip(),
@@ -486,6 +488,8 @@ class Settings:
 
     def dashboard_problems(self) -> list[str]:
         errors: list[str] = []
+        if not _GROUP.match(self.general_group):
+            errors.append("MLAB_PCS_GENERAL_GROUP must be one group name")
         if any(not _GROUP.match(g) for g in (*self.admin_groups, *self.teacher_groups, *self.account_admin_groups)):
             errors.append("MLAB_PCS_ADMINS, MLAB_PCS_TEACHERS and MLAB_PCS_ACCOUNT_ADMINS hold AD group names, "
                           "separated by commas")

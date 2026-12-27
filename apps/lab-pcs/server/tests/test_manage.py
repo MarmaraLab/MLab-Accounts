@@ -366,6 +366,17 @@ def test_staff_download_the_program(settings: Settings, world: Database, auth, d
     assert r.headers["content-disposition"] == 'attachment; filename="mlab-teacher-0.1.0.exe"'
 
 
+def test_the_general_role_needs_a_new_enough_agent(client: TestClient, world: Database) -> None:
+    sign_in(client, "bt-yonetici")
+    pc = "/api/manage/pcs/LAB1-PC01"
+    r = client.patch(pc, json={"room": None, "role": "general"}, headers=WRITE)
+    assert r.status_code == 409 and world.pc("LAB1-PC01").room == "lab-1"   # nothing half done
+    world.record_checkin("LAB1-PC01", f"LAB1-PC01$@{REALM}", T0, "0.14.0", None, "10.0.0.5", {"signInLimited": True}, [])
+    r = client.patch(pc, json={"role": "general"}, headers=WRITE)
+    assert r.status_code == 200 and (r.json()["role"], r.json()["signInLimited"]) == ("general", True)
+    assert client.patch(pc, json={"role": "boss"}, headers=WRITE).status_code == 400
+
+
 def test_admins_add_and_remove_rooms(client: TestClient, world: Database) -> None:
     sign_in(client, "bt-yonetici")
     r = client.post("/api/manage/rooms", json={"name": "lab-9"}, headers=WRITE)

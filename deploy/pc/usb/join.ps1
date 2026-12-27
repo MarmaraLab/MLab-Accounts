@@ -7,7 +7,7 @@ $kit = Get-Content (Join-Path $PSScriptRoot 'kit.json') -Raw | ConvertFrom-Json
 Write-Host "This PC: $env:COMPUTERNAME" -ForegroundColor Cyan
 $domain = if ($kit.domain) { $kit.domain } else { Read-Host 'Domain (ad.example.org)' }
 $server = if ($kit.server) { $kit.server } else { Read-Host "The server's IP address" }
-$role = if ((Read-Host 'A teacher PC? (y/N)') -match '^[yYeE]') { 'teacher' } else { 'lab' }
+$role = switch -Regex (Read-Host 'Lab, general or teacher PC? (L/g/t)') { '^[tT]' { 'teacher' } '^[gG]' { 'general' } default { 'lab' } }
 $rejoin = (Read-Host 'Was a PC of this name on the domain before, and is this it, reinstalled? (y/N)') -match '^[yYeE]'
 & (Join-Path $PSScriptRoot 'join-pc.ps1') -Domain $domain -Server $server -Role $role -Rejoin:$rejoin
 Read-Host 'Press Enter to close' | Out-Null

@@ -72,6 +72,11 @@ internal static class Installer
         var state = Directory.Exists(Paths.StateDir) ? store.Load() : new AgentState();
         if (state.LockedSsids is { } locked) new WinWifi(NullLogger.Instance).ClearFilters(locked);
         if (state.OfflineAccount is { } account) new WinOfflineAccount().Disable(account);
+        if (state.SignInBefore is { } couldSignIn)
+        {
+            try { new WinSignInRights().Write(couldSignIn); }
+            catch (Exception e) { Console.Error.WriteLine($"Couldn't let everyone sign in again (secpol.msc, Allow log on locally): {e.Message}"); }
+        }
         if (state.UpdatesManaged) new WinUpdates().SetManaged(false);
         if (state.RecoveryOff)
         {
@@ -204,6 +209,7 @@ internal static class Cli
         Console.WriteLine($"Offline account:  {state.OfflineAccount ?? "(none)"}");
         Console.WriteLine($"Wi-Fi network:    {c?.Wifi?.Ssid ?? "(none)"}");
         Console.WriteLine($"Wi-Fi lock:       {(state.LockedSsids is { } l ? "on, allows " + string.Join(", ", l) : "off")}");
+        Console.WriteLine($"Sign-in:          {(state.SignInBefore is null ? "anyone" : "administrators, " + string.Join(", ", c?.SignIn?.Groups ?? []))}");
         Console.WriteLine($"Maintenance:      {(state.MaintenanceUntil is { } m && m > DateTimeOffset.UtcNow ? "until " + m.ToLocalTime() : "off")}");
         Console.WriteLine($"Closed folders:   {(state.ClosedFolders.Count > 0 ? string.Join(", ", state.ClosedFolders.Keys) : "(none)")}");
         Console.WriteLine($"Unsent events:    {state.PendingEvents.Count}");

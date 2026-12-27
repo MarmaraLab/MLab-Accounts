@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -264,6 +264,13 @@ CREATE TABLE student_flag (                   -- what staff flagged about a stud
 -- The connected app it's for (ADR 0028), empty for the dashboard
 ALTER TABLE web_session ADD COLUMN app TEXT NOT NULL DEFAULT ''
 """,
+    16: """
+-- A third role, 'general' (ADR 0029). SQLite can't change a column's CHECK, so the column is made again.
+ALTER TABLE pc RENAME COLUMN role TO old_role;
+ALTER TABLE pc ADD COLUMN role TEXT NOT NULL DEFAULT 'lab' CHECK (role IN ('lab', 'teacher', 'general'));
+UPDATE pc SET role = old_role;
+ALTER TABLE pc DROP COLUMN old_role
+""",
 }
 
 
@@ -299,7 +306,7 @@ class Pc:
     config_version: str | None
     address: str | None
     status: dict[str, Any] | None
-    role: str = "lab"                        # lab, or teacher: the teacher's PC in a room
+    role: str = "lab"                        # lab, teacher (the teacher's PC in a room) or general (ADR 0029)
     build: str | None = None                 # Windows' build, such as 26300.10251
     build_since: str | None = None
 

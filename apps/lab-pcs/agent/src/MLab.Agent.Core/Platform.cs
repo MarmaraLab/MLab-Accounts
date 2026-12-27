@@ -18,7 +18,8 @@ public sealed record Platform(
     ILanguage Language,
     ISelfUpdate Update,
     IWindowsUpdates Updates,
-    IRecovery Recovery);
+    IRecovery Recovery,
+    ISignInRights SignIn);
 
 public interface IDcProbe
 {
@@ -222,6 +223,16 @@ public interface IRecovery
     Task SetAsync(bool on, CancellationToken ct);
 }
 
+/// <summary>Who may sign in at the PC: Windows' "Allow log on locally" right (ADR 0029).</summary>
+public interface ISignInRights
+{
+    /// <summary>The SIDs of the accounts and groups that hold it.</summary>
+    IReadOnlyList<string> Read();
+
+    /// <summary>Makes these the only holders. Refuses a list without the Administrators group.</summary>
+    void Write(IReadOnlyList<string> sids);
+}
+
 public interface IStateStore
 {
     AgentState Load();
@@ -260,6 +271,10 @@ public sealed class AgentState
     /// <summary>Updates installed since the last restart for updates.</summary>
     public HashSet<string> UpdatesToFinish { get; set; } = [];
     public DateTimeOffset? LastUpdateRestart { get; set; }
+    /// <summary>Who could sign in before the agent limited it (ADR 0029), to put back. Null: not limited.</summary>
+    public List<string>? SignInBefore { get; set; }
+    /// <summary>Resolved SIDs of the groups that may sign in, so the limit holds with no DC.</summary>
+    public Dictionary<string, string> SignInSids { get; set; } = [];
     /// <summary>Resolved SIDs of the wipe keep list, so the wipe works with no DC.</summary>
     public Dictionary<string, string> KeepSids { get; set; } = [];
     /// <summary>Folders whose top level the agent closed to students, with their access lists

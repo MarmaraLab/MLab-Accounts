@@ -42,18 +42,19 @@ APP_NAMES = os.environ.get("MLAB_APP_NAMES", "").split()   # connected apps (ADR
 BASE = ",".join(f"DC={part}" for part in REALM.split("."))
 
 OUS = ["OU=MLab", "OU=Students,OU=MLab", "OU=Staff,OU=MLab", "OU=Classes,OU=MLab", "OU=Groups,OU=MLab",
-       "OU=LabPCs,OU=MLab", "OU=TeacherPCs,OU=MLab"]
-GROUPS = ["MLab Teachers", "MLab PC Admins", "MLab Account Admins"]
-LAB_PCS, MLAB_OU = "OU=LabPCs,OU=MLab", "OU=MLab"
+       "OU=LabPCs,OU=MLab", "OU=GeneralPCs,OU=MLab", "OU=TeacherPCs,OU=MLab"]
+GROUPS = ["MLab Teachers", "MLab PC Admins", "MLab Account Admins", "MLab General PC Users"]
+LAB_PCS, GENERAL_PCS, MLAB_OU = "OU=LabPCs,OU=MLab", "OU=GeneralPCs,OU=MLab", "OU=MLab"
 
-# (display name, file, linked to (relative to the domain; "" is the domain itself), deny admins)
+# (display name, file, linked to (relative to the domain), deny admins)
 GPOS = [
-    ("MLab lab PC sign-in", "lab-pc-signin.json", LAB_PCS, True),
-    ("MLab lab PC lockdown", "lab-pc-lockdown.json", LAB_PCS, True),
-    ("MLab lab PC Education", "lab-pc-education.json", LAB_PCS, True),
-    ("MLab lab PC folders", "folders.ini", LAB_PCS, True),
-    ("MLab browser sign-in", "browser-sign-in.json", MLAB_OU, False),
-    ("MLab domain DNS", "domain-dns.json", MLAB_OU, False),
+    ("MLab lab PC sign-in", "lab-pc-signin.json", (LAB_PCS, GENERAL_PCS), True),
+    ("MLab lab PC lockdown", "lab-pc-lockdown.json", (LAB_PCS,), True),
+    ("MLab general PC lockdown", "general-pc-lockdown.json", (GENERAL_PCS,), True),
+    ("MLab lab PC Education", "lab-pc-education.json", (LAB_PCS, GENERAL_PCS), True),
+    ("MLab lab PC folders", "folders.ini", (LAB_PCS, GENERAL_PCS), True),
+    ("MLab browser sign-in", "browser-sign-in.json", (MLAB_OU,), False),
+    ("MLab domain DNS", "domain-dns.json", (MLAB_OU,), False),
 ]
 CA_GPO = "MLab CA"
 ROOT_STORE = "Software\\Policies\\Microsoft\\SystemCertificates\\Root\\Certificates"
@@ -349,14 +350,15 @@ def deny_admins(db: SamDB, guid: str) -> None:
 
 def ensure_gpos(db: SamDB) -> None:
     gpos = gpos_by_name()
-    for name, file, container, deny in GPOS:
+    for name, file, containers, deny in GPOS:
         guid = ensure_gpo(name, gpos)
         text = render((GPO_DIR / file).read_text())
         if file.endswith(".ini"):
             load_folder_redirection(db, name, guid, text)
         else:
             load_registry_values(name, guid, json.loads(text))
-        ensure_link(guid, container)
+        for container in containers:
+            ensure_link(guid, container)
         if deny:
             deny_admins(db, guid)
     guid = ensure_gpo(CA_GPO, gpos)

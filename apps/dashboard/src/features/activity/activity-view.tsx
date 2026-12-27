@@ -141,7 +141,7 @@ function ActivityLog({ onSwitch }: { onSwitch?: () => void }) {
           onChange={setPc}
           label="Bilgisayar"
           className="w-44"
-          options={[{ value: ANY, label: "Tüm bilgisayarlar" }, ...(pcs?.pcs ?? []).filter((p) => p.role === "lab").map((p) => ({ value: p.name, label: p.name }))]}
+          options={[{ value: ANY, label: "Tüm bilgisayarlar" }, ...(pcs?.pcs ?? []).filter((p) => p.role !== "teacher").map((p) => ({ value: p.name, label: p.name }))]}
         />
         <SimpleSelect
           value={part}

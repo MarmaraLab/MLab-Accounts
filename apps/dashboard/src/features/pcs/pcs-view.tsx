@@ -131,6 +131,7 @@ export function PcsView() {
                       <StatusDot online={pc.online} />
                       {pc.name}
                       {pc.role === "teacher" && <Badge variant="secondary">öğretmen</Badge>}
+                      {pc.role === "general" && <Badge variant="secondary">genel</Badge>}
                       {pc.online && pc.offlineMode && <Badge variant="outline">çevrimdışı açma</Badge>}
                     </div>
                   </TableCell>

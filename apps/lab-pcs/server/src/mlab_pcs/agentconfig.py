@@ -3,6 +3,9 @@
 A teacher PC (role "teacher") gets a different config from a lab PC: no offline account, no
 profile wipe or shared-folder cleanup, no Wi-Fi lock, Windows' recovery menu left on, Veyon Master's settings on top of the lab
 PCs' Veyon config, and the room list Veyon Master shows.
+
+A general PC (role "general", ADR 0029) is a lab PC that only authorized students and staff may sign in
+to, and that keeps their profiles: only the offline account's is wiped.
 """
 
 from __future__ import annotations
@@ -22,7 +25,8 @@ from mlab_pcs import veyonkeys
 from mlab_pcs.config import AGENT, TEACHER_APP as TEACHER_APP_NAME, VEYON_INSTALLER, Settings
 from mlab_pcs.db import AgentRollout, App, Pc, Room
 
-TEACHER = "teacher"
+TEACHER, GENERAL = "teacher", "general"
+GENERAL_AGENT = (0, 14, 0)   # older agents can't limit who signs in
 # Sites never logged (ADR 0008): Windows' own connectivity checks and updates. The AD realm is
 # added to them.
 ACTIVITY_IGNORE_SITES = ("msftconnecttest.com", "msftncsi.com", "windowsupdate.com", "delivery.mp.microsoft.com")
@@ -61,6 +65,10 @@ def build(s: Settings, room: Room | None, apps: list[App] | None = None, role: s
         cfg["wifi"] = wifi
     cfg["wipe"] = {"enabled": s.wipe_enabled and not teacher, "keep": list(s.wipe_keep),
                    "shared": s.wipe_shared and not teacher, "keepPaths": list(s.wipe_keep_paths)}
+    if role == GENERAL:
+        # "enabled" stays off, so an agent too old to know the rest deletes nobody's profile.
+        cfg["wipe"] |= {"enabled": False, "offlineOnly": s.wipe_enabled}
+        cfg["signIn"] = {"groups": sorted({s.general_group, *s.teacher_groups, *s.admin_groups, *s.account_admin_groups})}
     if s.recovery_off and not teacher:
         cfg["recoveryOff"] = True
     if s.veyon_config:
@@ -92,6 +100,14 @@ def build(s: Settings, room: Room | None, apps: list[App] | None = None, role: s
         cfg["apps"] = listed
     cfg["version"] = _fingerprint(cfg)[:16]
     return cfg
+
+
+def too_old_for_general(agent_version: str | None) -> bool:
+    """A PC that has never checked in yet may still be given the role."""
+    if not agent_version:
+        return False
+    parts = agent_version.split(".")
+    return not all(p.isdigit() for p in parts) or tuple(map(int, parts)) < GENERAL_AGENT
 
 
 def redacted(cfg: dict[str, Any]) -> dict[str, Any]:

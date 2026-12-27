@@ -5,7 +5,7 @@ import sqlite3
 import pytest
 
 from mlab_registry.apply import Registry
-from mlab_registry.db import Database
+from mlab_registry.db import SCHEMA_VERSION, Database
 from mlab_registry.names import staff_username_base, staff_username_candidates
 from mlab_registry.plan import make_plan
 from mlab_registry.sources import Row
@@ -34,12 +34,13 @@ def test_a_version_1_database_is_migrated(tmp_path):
     path = tmp_path / "r.sqlite3"
     Database(path).close()
     conn = sqlite3.connect(path)  # back to version 1, as the trial's file was
-    conn.executescript("DROP TABLE staff; ALTER TABLE event DROP COLUMN by; PRAGMA user_version = 1;")
+    conn.executescript("DROP TABLE staff; ALTER TABLE event DROP COLUMN by; "
+                       "ALTER TABLE person DROP COLUMN general_pcs; PRAGMA user_version = 1;")
     conn.execute("INSERT INTO event (at, action) VALUES ('2026-12-11T00:00:00+00:00', 'create')")
     conn.commit()
     conn.close()
     db = Database(path)
-    assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert db.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     assert [(h.action, h.by) for h in db.history()] == [("create", None)]
     assert db.staff() == []
 

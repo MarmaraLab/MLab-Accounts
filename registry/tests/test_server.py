@@ -8,7 +8,7 @@ from starlette.testclient import TestClient
 from mlab_registry.db import Database
 from mlab_registry.server import create_app
 
-from conftest import FakeDirectory
+from conftest import FakeDirectory, in_group
 
 TOKEN = "t" * 40
 CSV = ("Öğrenci No,Adı,Soyadı,Sınıfı\n"
@@ -253,3 +253,30 @@ def test_home_folders_are_repaired_for_those_who_are_both_kinds_of_admin(setup):
     assert repair(["26-1409", "26-9999"]).status_code == 404
     for bad in ([], "26-1409", [5], ["26-1409"] * 51):
         assert repair(bad).status_code == 400
+
+
+def test_students_are_allowed_on_general_pcs(setup):
+    client, directory, cfg, _ = setup
+    plan = preview(client).json()
+    client.post(f"/api/accounts/import/{plan['id']}/apply", json={}, headers=ADMIN)
+    waiting = preview(client, CSV + b"7,Deniz,Ak,9-A\n").json()
+    member = lambda name: in_group(directory, "MLab General PC Users", name)  # noqa: E731
+    bulk = "/api/accounts/students/bulk"
+    body = {"action": "allow-general", "usernames": ["26-1409", "26-663", "nope"]}
+    assert client.post(bulk, json=body, headers=TEACHER).status_code == 403
+    out = client.post(bulk, json=body, headers=ADMIN).json()
+    assert out["generalPcs"] == ["26-1409", "26-663"] and [f["username"] for f in out["failed"]] == ["nope"]
+    assert out["passwords"] == [] and member("26-1409") and member("26-663") and not member("26-100")
+    assert client.post(bulk, json=body, headers=ADMIN).json()["generalPcs"] == []   # already allowed
+    # A permission isn't part of a list: an import someone is looking at still applies.
+    assert client.post(f"/api/accounts/import/{waiting['id']}/apply", json={}, headers=ADMIN).status_code == 200
+
+    one = "/api/accounts/students/26-1409"
+    page = client.get(one, headers=ADMIN).json()
+    assert page["generalPcs"] is True and page["history"][0]["action"] == "general pcs on"
+    assert client.patch(one, json={"generalPcs": False}, headers=ADMIN).status_code == 200
+    assert client.get(one, headers=ADMIN).json()["generalPcs"] is False and not member("26-1409")
+
+    client.patch("/api/accounts/students/26-100", json={"active": False}, headers=ADMIN)
+    r = client.post(bulk, json={"action": "allow-general", "usernames": ["26-100"]}, headers=ADMIN).json()
+    assert r["generalPcs"] == [] and len(r["failed"]) == 1
