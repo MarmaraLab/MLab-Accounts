@@ -97,7 +97,8 @@ def _read_xls(path: Path) -> list[tuple[str, list[list[str]]]]:
             for sh in book.sheets()]
 
 
-def _find_header(rows: list[list[str]]) -> tuple[int, dict[str, int]] | None:
+def _find_header(rows: list[list[str]], names: bool = True) -> tuple[int, dict[str, int]] | None:
+    """names: a header needs name columns too."""
     for i, row in enumerate(rows[:HEADER_SCAN_ROWS]):
         cols: dict[str, int] = {}
         for j, cell in enumerate(row):
@@ -106,22 +107,50 @@ def _find_header(rows: list[list[str]]) -> tuple[int, dict[str, int]] | None:
                 if key in aliases and field_name not in cols:
                     cols[field_name] = j
         has_name = "full" in cols or ("given" in cols and "surname" in cols)
-        if "number" in cols and has_name:
+        if "number" in cols and (has_name or not names):
             return i, cols
     return None
 
 
-def read_students(path: str | Path, default_class: str | None = None) -> ReadResult:
-    path = Path(path)
+def _sheets(path: Path) -> list[tuple[str, list[list[str]]]]:
     suffix = path.suffix.lower()
     readers = {".csv": _read_csv, ".txt": _read_csv, ".xlsx": _read_xlsx, ".xlsm": _read_xlsx,
                ".xls": _read_xls}
     if suffix not in readers:
         raise ValueError(f"unsupported file type {suffix!r}: use .csv, .xlsx or .xls")
+    return readers[suffix](path)
+
+
+def read_numbers(path: str | Path) -> tuple[dict[str, str], list[str]]:
+    """School numbers with their names ("" without a name column), and what couldn't be read (ADR 0030).
+    For picking students the registry already knows: a number column is enough."""
+    path, found, errors = Path(path), {}, []
+    for sheet, rows in _sheets(path):
+        header = _find_header(rows, names=False)
+        if header is None:
+            if any(any(r) for r in rows):
+                errors.append(f"{path.name}, {sheet}: numara sütunu olan başlık satırı yok")
+            continue
+        at, cols = header
+        columns = [cols[c] for c in (("full",) if "full" in cols else ("given", "surname")) if c in cols]
+        if len(columns) == 1 and "full" not in cols:
+            columns = []  # half a name can't be compared
+        for i, row in enumerate(rows[at + 1:], start=at + 2):
+            number = row[cols["number"]] if cols["number"] < len(row) else ""
+            name = clean(" ".join(row[c] for c in columns if c < len(row)))
+            if re.fullmatch(r"[0-9]{1,9}", number):
+                found[str(int(number))] = name
+            elif name and not re.search(r"\d", name):
+                errors.append(f"{path.name}, {sheet}, satır {i}: {name!r} için geçersiz okul numarası {number!r}")
+    return found, errors
+
+
+def read_students(path: str | Path, default_class: str | None = None) -> ReadResult:
+    path = Path(path)
     fallback = normalize_class(default_class) if default_class else None
 
     result = ReadResult()
-    for sheet, rows in readers[suffix](path):
+    for sheet, rows in _sheets(path):
         found = _find_header(rows)
         if found is None:
             if any(any(c for c in r) for r in rows):

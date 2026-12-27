@@ -8,8 +8,11 @@ are never lost to a later error.
 
 from __future__ import annotations
 
+import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Protocol
 
@@ -21,6 +24,8 @@ from mlab_registry.names import staff_username_candidates, tidy_name
 from mlab_registry.plan import Plan
 from mlab_registry.sources import Row
 from mlab_registry.years import current_school_year
+
+log = logging.getLogger("mlab_registry.apply")
 
 
 class DirectoryAPI(Protocol):
@@ -39,6 +44,14 @@ class DirectoryAPI(Protocol):
     def group_dn(self, name: str) -> str: ...
     def create_staff(self, username: str, given: str, surname: str, password: str) -> tuple[str, str]: ...
     def set_member_of(self, username: str, wanted: list[str], managed: list[str]) -> None: ...
+    def rename_student(self, username: str, new: str, number: str) -> None: ...
+    def delete_student(self, username: str) -> None: ...
+
+
+class FilesAPI(Protocol):
+    def remove(self, jobs: list[homes.HomeJob]) -> list[str]: ...
+    def clear(self, jobs: list[homes.HomeJob]) -> list[str]: ...
+    def move(self, username: str, job: homes.HomeJob) -> None: ...
 
 
 @dataclass
@@ -54,15 +67,20 @@ class Outcome:
     issued: list[slips.Slip] = field(default_factory=list)  # handed back instead of a file
     staff: StaffMember | None = None
     general_pcs: list[str] = field(default_factory=list)  # allowed on general PCs, or no longer
+    removed: list[str] = field(default_factory=list)      # accounts and files deleted (ADR 0030)
+    kept: list[str] = field(default_factory=list)         # files marked to be kept, or no longer
+    renumbered: list[tuple[str, str]] = field(default_factory=list)  # (old username, new one)
+
 
 ROLE_LABELS = {"teacher": "Öğretmenler", "admin": "Yöneticiler"}  # slip page titles for staff
-BULK_ACTIONS = ("reset", "move", "disable", "enable", "allow-general", "deny-general")
+BULK_ACTIONS = ("reset", "move", "disable", "enable", "allow-general", "deny-general",
+                "keep-files", "drop-files", "remove")
 
 
 class Registry:
     def __init__(self, cfg: Config, db: Database, directory: DirectoryAPI,
                  ensure_homes: Callable[[list[homes.HomeJob]], list[str]] | None = None,
-                 write_slips: bool = True):
+                 write_slips: bool = True, files: FilesAPI | None = None):
         """write_slips=False (the web service): new passwords come back in Outcome.issued, and
         no slip file is written."""
         self.cfg = cfg
@@ -70,6 +88,7 @@ class Registry:
         self.dir = directory
         self.ensure_homes = ensure_homes or (lambda jobs: homes.ensure(cfg, jobs))
         self.write_slips = write_slips
+        self.files = files or homes.Files(cfg)
 
     # Building blocks --------------------------------------------------------------------
 
@@ -78,7 +97,10 @@ class Registry:
 
     def _create(self, row: Row, year: int, out: Outcome, issued: list[slips.Slip],
                 jobs: list[homes.HomeJob]) -> Person:
-        username = self.db.next_username(year, row.number)
+        username = row.number  # ADR 0030
+        if holder := self.db.number_holder(username):
+            state = "" if holder.status == "active" else "devre dışı "
+            raise ValueError(f"{username} numarası {state}{holder.full_name} hesabında")
         password = passwords.generate(username, row.full_name)
         guid, sid = self.dir.create_student(username, row.number, row.given, row.surname,
                                             row.klass, password)
@@ -94,6 +116,16 @@ class Registry:
         self.dir.set_enabled(person.username, False)
         self.db.set_status(person.id, "left")
         out.disabled.append(person.username)
+
+    def _remove(self, person: Person, out: Outcome) -> None:
+        """The account first, so nobody is signed in to a half-deleted one; the DB last, so an interrupted run can be repeated."""
+        if person.keep_files:
+            raise ValueError(f"{person.username}: dosyaları saklanıyor, önce işaretini kaldırın")
+        self.dir.delete_student(person.username)
+        if person.ad_sid:
+            self.files.remove([self._home_job(person.username, person.ad_sid)])
+        self.db.remove_person(person)
+        out.removed.append(person.username)
 
     def _write_slips(self, issued: list[slips.Slip], label: str, out: Outcome) -> None:
         out.issued = list(issued)
@@ -120,10 +152,14 @@ class Registry:
 
     # Operations -------------------------------------------------------------------------
 
-    def apply(self, plan: Plan) -> Outcome:
+    def apply(self, plan: Plan, remove: bool = False) -> Outcome:
+        """remove: delete the accounts missing from a full list instead of disabling them (ADR 0030).
+        Those whose files are kept are only disabled."""
         out, issued, jobs = Outcome(), [], []
         try:
             self.dir.ensure_structure()
+            for person, _ in plan.replace:
+                self._remove(person, out)
             for row in plan.create:
                 self._create(row, plan.year, out, issued, jobs)
             for person, row in plan.reactivate:
@@ -141,10 +177,13 @@ class Registry:
             for person, row in plan.keep:
                 self.db.enroll(person.id, plan.year, row.klass)
             for person in plan.disable:
-                self._disable(person, out)
+                if remove and not person.keep_files:
+                    self._remove(person, out)
+                else:
+                    self._disable(person, out)
             self.db.record_reviews(plan.year, [
                 (i.row.number, i.row.given, i.row.surname, i.row.klass, i.reason,
-                 i.person.id if i.person else None) for i in plan.review], replace=not plan.partial)
+                 i.person.id if i.person else None, i.kind, int(i.missing)) for i in plan.review], replace=not plan.partial)
             out.reviews = len(plan.review)
             self._finish(plan.year, jobs, out)
         finally:
@@ -180,7 +219,8 @@ class Registry:
     def bulk(self, action: str, usernames: list[str], year: int,
              klass: str | None = None) -> tuple[Outcome, list[tuple[str, str]]]:
         """One action for many students (ADR 0010): "reset", "move" (to `klass`), "disable",
-        "enable" (in `klass`, or their class this year), "allow-general" or "deny-general" (ADR 0029). Each student succeeds or fails alone, so
+        "enable" (in `klass`, or their class this year), "allow-general" or "deny-general" (ADR 0029), "keep-files",
+        "drop-files" or "remove" (ADR 0030). Each student succeeds or fails alone, so
         a refusal halfway never loses the passwords already set; the failures come back with
         their reasons. Class groups and home folders are synced once, at the end."""
         from ldap3.core.exceptions import LDAPException
@@ -208,9 +248,13 @@ class Registry:
                             self._disable(person, out)
                     elif action in ("allow-general", "deny-general"):
                         self.set_general_pcs(username, action == "allow-general", out)
+                    elif action in ("keep-files", "drop-files"):
+                        self.set_keep_files(username, action == "keep-files", out)
+                    elif action == "remove":
+                        self._remove(person, out)
                     elif person.status != "active":
                         jobs.append(self._enable(person, klass, year, out))
-                except (ValueError, LDAPException) as e:
+                except (ValueError, LDAPException, homes.HomesError) as e:
                     failed.append((username, str(e)))
         finally:
             try:
@@ -229,20 +273,33 @@ class Registry:
             raise ValueError(f"açık karar yok: #{review_id}")
         out, issued, jobs = Outcome(), [], []
         try:
+            old = self.db.person(id=review.person_id) if review.person_id else None
             if decision == "same":
-                if review.person_id is None:
+                if old is None:
                     raise ValueError(f"#{review_id} için mevcut öğrenci yok: yeni öğrenci veya yok say seçin")
-                person = self.db.person(id=review.person_id)
-                self.dir.set_name(person.username, review.given, review.surname)
-                self.dir.set_class(person.username, review.klass)
-                self.db.set_name(person.id, review.given, review.surname)
-                self.db.enroll(person.id, review.year, review.klass)
-                out.moved.append(person.username)
+                if review.kind == "number":
+                    old = self._renumber(old, review.number, out)
+                elif old.number != review.number:
+                    raise ValueError(f"{old.full_name} artık {review.number} numaralı değil: yeni öğrenci veya yok say seçin")
+                if (old.given, old.surname) != (review.given, review.surname):
+                    self.dir.set_name(old.username, review.given, review.surname)
+                    self.db.set_name(old.id, review.given, review.surname)
+                if old.status == "active":
+                    self.dir.set_class(old.username, review.klass)
+                    self.db.enroll(old.id, review.year, review.klass)
+                    out.moved.append(old.username)
+                else:
+                    jobs.append(self._enable(old, review.klass, review.year, out))
             elif decision == "new":
-                if review.person_id:
-                    old = self.db.person(id=review.person_id)
-                    if old.status == "active":
+                if old and review.kind == "number":
+                    if review.missing and old.status == "active":
                         self._disable(old, out)
+                elif old and old.number == review.number:
+                    # Its number goes to someone else, so the account goes (ADR 0030). Not while another row says
+                    # the student is still here under a new number.
+                    if waiting := [r.id for r in self.db.open_reviews() if r.kind == "number" and r.person_id == old.id]:
+                        raise ValueError(f"{old.full_name} yeni numarayla listede olabilir: önce #{waiting[0]} için karar verin")
+                    self._remove(old, out)
                 row = Row(review.number, review.given, review.surname, review.klass, f"review #{review_id}")
                 self._create(row, review.year, out, issued, jobs)
             elif decision != "dismiss":
@@ -269,6 +326,64 @@ class Registry:
             raise ValueError("ad ve soyad girin")
         self.dir.set_name(person.username, given, surname)
         self.db.set_name(person.id, given, surname)
+
+    def renumber(self, username: str, number: str, out: Outcome) -> str:
+        """The same student under a new number, and so a new username (ADR 0030). Returns it."""
+        if not re.fullmatch(r"[0-9]{1,9}", number.strip()):
+            raise ValueError("okul numarası yalnızca rakamlardan oluşur")
+        return self._renumber(self._student(username), str(int(number)), out).username
+
+    def _renumber(self, person: Person, number: str, out: Outcome) -> Person:
+        if person.username == number and person.number == number:
+            return person
+        holder = self.db.number_holder(number)
+        if holder and holder.id != person.id:
+            state = "" if holder.status == "active" else "devre dışı "
+            raise ValueError(f"{number} numarası {state}{holder.full_name} hesabında")
+        self.dir.rename_student(person.username, number, number)
+        try:
+            if person.ad_sid and person.username != number:
+                self.files.move(person.username, self._home_job(number, person.ad_sid))
+        except homes.HomesError:
+            self.dir.rename_student(number, person.username, person.number)
+            raise
+        self.db.set_username(person, number, number)
+        out.renumbered.append((person.username, number))
+        return self.db.person(id=person.id)
+
+    def remove(self, username: str) -> Outcome:
+        out = Outcome()
+        self._remove(self._student(username), out)
+        return out
+
+    def remove_due(self, today: date | None = None) -> list[str]:
+        """Deletes the leavers whose waiting period is over. One that fails doesn't stop the others."""
+        from ldap3.core.exceptions import LDAPException
+
+        out = Outcome()
+        for person in self.db.leavers_due(today or date.today()):
+            try:
+                self._remove(person, out)
+            except (ValueError, LDAPException, homes.HomesError) as e:
+                log.warning("Couldn't delete the leaver %s: %s: %s", person.username, type(e).__name__, e)
+        return out.removed
+
+    def set_keep_files(self, username: str, keep: bool, out: Outcome) -> None:
+        person = self._student(username)
+        if person.keep_files != keep:
+            self.db.set_keep_files(person.id, keep)
+            out.kept.append(person.username)
+
+    def clear_files(self, usernames: list[str]) -> int:
+        """Empties the home folders of the named students (ADR 0030). Refuses all if one's files are kept."""
+        people = [self._student(u) for u in dict.fromkeys(usernames)]
+        if kept := [p.username for p in people if p.keep_files]:
+            raise ValueError(f"dosyaları saklanıyor: {', '.join(kept[:5])}")
+        done = set(self.files.clear([self._home_job(p.username, p.ad_sid) for p in people if p.ad_sid]))
+        for person in people:
+            if person.username in done:
+                self.db.log("files cleared", person.id)
+        return len(done)
 
     def set_general_pcs(self, username: str, allowed: bool, out: Outcome | None = None) -> None:
         """Whether the student may sign in to general PCs (ADR 0029), from the PC's next sign-in on."""

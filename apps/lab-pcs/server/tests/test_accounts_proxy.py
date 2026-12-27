@@ -6,6 +6,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+from datetime import timedelta
 
 import httpx2 as httpx
 import pytest
@@ -14,7 +15,7 @@ from starlette.testclient import TestClient
 from mlab_pcs.app import create_app
 from mlab_pcs.cli import NoQuery
 from mlab_pcs.config import Settings
-from mlab_pcs.db import Database
+from mlab_pcs.db import Activity, Database, iso
 from mlab_pcs.staff import Person
 
 from conftest import REALM, T0
@@ -29,8 +30,15 @@ class FakeRegistry:
     def __init__(self) -> None:
         self.seen: list[httpx.Request] = []
         self.status = 200
+        self.changes: list[dict] = []   # deleted and renamed accounts (ADR 0030)
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/system/account-changes":
+            assert request.headers["authorization"] == f"Bearer {TOKEN}" or self.status == 401
+            if request.method == "POST":
+                done = json.loads(request.content)["done"]
+                self.changes = [c for c in self.changes if c["id"] not in done]
+            return httpx.Response(200, json={"changes": self.changes})
         self.seen.append(request)
         if request.headers.get("authorization") != f"Bearer {TOKEN}":
             return httpx.Response(401, json={"error": "not from the PC server"})
@@ -135,3 +143,65 @@ def test_access_log_lines_lose_their_query_strings() -> None:
                                ("10.0.0.5:5000", "GET", "/api/accounts/students?q=yilmaz", "1.1", 200), None)
     NoQuery().filter(record)
     assert record.getMessage() == '10.0.0.5:5000 - "GET /api/accounts/students HTTP/1.1" 200'
+
+
+def test_deleted_and_renamed_students_take_their_log_and_flags_along(client: TestClient, registry: FakeRegistry,
+                                                                     world: Database) -> None:
+    def entry(id: str, account: str, minutes: int) -> Activity:
+        return Activity(id, "PC-1", account, iso(T0 + timedelta(minutes=minutes)), "app-open", "Notepad")
+
+    def send(*entries: Activity) -> None:
+        world.record_checkin("PC-1", "PC-1$@" + REALM, T0, "0.14.1", None, "10.0.0.5", {}, [], None, list(entries))
+
+    def logged() -> list[tuple[str, str]]:
+        return [(a.id, a.account) for a in world.activity()]
+
+    send(entry("a", "MLAB\\1409", 0), entry("b", "MLAB\\663", 0), entry("c", "MLAB\\11409", 0), entry("d", "MLAB\\1409", 30))
+    for account in ("1409", "663", "11409"):
+        world.add_flag(account, T0, "ogretmen1", "not", None, 50)
+    at = (T0 + timedelta(minutes=10)).isoformat()
+    registry.changes = [{"id": "1", "at": at, "username": "1409", "newUsername": None},
+                        {"id": "2", "at": at, "username": "663", "newUsername": "700"}]
+    sign_in(client, "hesap.yonetici")
+    assert client.get("/api/accounts/term").status_code == 200 and len(registry.changes) == 2  # only after a change
+    client.delete("/api/accounts/students/1409", headers=WRITE)
+    assert registry.changes == []
+    # "d" is from after the deletion: it's the number's next holder's.
+    assert logged() == [("b", "MLAB\\700"), ("c", "MLAB\\11409"), ("d", "MLAB\\1409")]
+    assert sorted(f.account for f in world.flags()) == ["11409", "700"]
+
+    # A PC that was off the network sends what it still had.
+    send(entry("e", "MLAB\\1409", 5), entry("f", "MLAB\\663", 5), entry("g", "MLAB\\663", 15))
+    assert {i: a for i, a in logged() if i in "efg"} == {"f": "MLAB\\700", "g": "MLAB\\663"}
+
+    # The same change again does nothing: 1409 is someone else now.
+    world.add_flag("1409", T0, "ogretmen1", "yeni", None, 50)
+    registry.changes = [{"id": "1", "at": at, "username": "1409", "newUsername": None}]
+    client.post("/api/accounts/students/bulk", json={}, headers=WRITE)
+    assert registry.changes == [] and "1409" in [f.account for f in world.flags()]
+
+
+def test_the_browser_cant_reach_the_registrys_own_list(client: TestClient, registry: FakeRegistry) -> None:
+    sign_in(client, "hesap.yonetici")
+    for path in ("../system/account-changes", "%2e%2e/system/account-changes", "..%2fsystem/account-changes"):
+        client.get(f"/api/accounts/{path}")
+    assert not [r for r in registry.seen if "system" in r.url.path]
+
+
+def test_what_a_signed_in_student_did_after_the_change_is_cleared_later(world: Database) -> None:
+    def at(minutes: int) -> str:
+        return iso(T0 + timedelta(minutes=minutes))
+
+    log = [Activity(id, "PC-1", f"MLAB\\{account}", at(60), "app-open", "Notepad")
+           for id, account in (("a", "26-501"), ("b", "663"), ("c", "800"), ("d", "11800"))]
+    world.record_checkin("PC-1", "PC-1$@" + REALM, T0, "0.14.1", None, "10.0.0.5", {}, [], None, log)
+    assert world.changed_accounts() == []
+    for n, (username, new) in enumerate((("26-501", "501"), ("501", None), ("663", "700"), ("800", None))):
+        world.change_account(str(n), T0 + timedelta(minutes=n), username, new)
+    names = world.changed_accounts()
+    assert names == ["26-501", "501", "663", "800"]
+    for name in names:
+        if name != "800":   # a new student has it
+            world.finish_change(name)
+    assert [(a.id, a.account) for a in world.activity()] == [("b", "MLAB\\700"), ("c", "MLAB\\800"), ("d", "MLAB\\11800")]
+    assert world.finish_change("nobody") == 0

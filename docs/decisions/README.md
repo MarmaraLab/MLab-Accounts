@@ -8,7 +8,7 @@ the old one `Superseded by NNNN`.
 
 | #    | Decision                                                        | Status   |
 | ---- | --------------------------------------------------------------- | -------- |
-| 0001 | Student identity model: never-reused `{yy}-{number}` usernames   | Accepted |
+| 0001 | Student identity model (usernames changed by 0030)               | Accepted |
 | 0002 | Auth backend: Samba AD + Authelia + our school registry         | Accepted |
 | 0003 | Deployment and network access: on-site server, Cloudflare Tunnel | Accepted |
 | 0004 | School registry: Python CLI, SQLite, LDAPS                       | Accepted |
@@ -37,6 +37,7 @@ the old one `Superseded by NNNN`.
 | 0027 | Student records: what staff flag stays until it's cleared      | Accepted |
 | 0028 | Other apps behind our sign-in                                   | Accepted |
 | 0029 | General PCs for authorized students                             | Accepted |
+| 0030 | School numbers as usernames, and deleting accounts               | Proposed |
 
 ## Template
 

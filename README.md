@@ -18,8 +18,10 @@ The interface is in Turkish. All the names and accounts in the pictures are made
 
 - **Made from the school's list.** Upload an `.xlsx`, `.xls` or `.csv`, see what would change, then apply
   it. New students, class changes, leavers and returning students are all handled.
-- **Usernames that are never reused** (`26-611`), even when the school gives the same number to
-  someone else later.
+- **The school number is the username** (`611`). When the school gives a number to someone else, the old account
+  and its files are deleted first, so nothing passes from one student to the next.
+- **A clean start each year.** Empty the students' folders except for those you pick, by hand or from a spreadsheet.
+  Leavers are deleted after a waiting period you set, or at once.
 - **Password slips** to print and hand out. Students choose their own password at the first sign-in.
 - **Personal files** on every lab PC as the drive `H:`, with a size limit for each student.
 - **Teachers can reset passwords.** Account admins can also move, disable or reset many students at once.

@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react"
 import { useSWRConfig } from "swr"
 import { toast } from "sonner"
-import { ArrowRightLeftIcon, KeyRoundIcon, MonitorCheckIcon, MonitorXIcon, UserCheckIcon, UserXIcon, XIcon } from "lucide-react"
+import { ArchiveIcon, ArchiveXIcon, ArrowRightLeftIcon, KeyRoundIcon, MonitorCheckIcon, MonitorXIcon, Trash2Icon, UserCheckIcon, UserXIcon, XIcon } from "lucide-react"
 
 import { ACCOUNTS, send, type ClassInfo, type Outcome, type Student } from "@/lib/api"
 import { plural } from "@/lib/format"
@@ -19,9 +19,9 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
-import { Confirm, PasswordsDialog, errorText, outcomeSummary } from "@/features/accounts/shared"
+import { Confirm, PasswordsDialog, errorText, outcomeSummary, useLeaverFate } from "@/features/accounts/shared"
 
-type Action = "reset" | "move" | "disable" | "enable" | "allow-general" | "deny-general"
+type Action = "reset" | "move" | "disable" | "enable" | "allow-general" | "deny-general" | "keep-files" | "drop-files" | "remove"
 
 interface BulkOutcome extends Outcome {
   failed: { username: string; error: string }[]
@@ -44,11 +44,14 @@ export function BulkActions({
 }) {
   const { mutate } = useSWRConfig()
   const [asking, setAsking] = useState<Action | null>(null)
+  const fate = useLeaverFate(asking === "disable")
   // The students an open dialog acts on, fixed when it opens: the selection may change under it.
   const [target, setTarget] = useState<Student[]>([])
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const active = selected.filter((s) => s.status === "active")
   const left = selected.filter((s) => s.status !== "active")
+  const unkept = selected.filter((s) => !s.keepFiles)
+  const kept = selected.filter((s) => s.keepFiles)
   const denied = active.filter((s) => !s.generalPcs)
   const allowed = active.filter((s) => s.generalPcs)
   const ask = (action: Action, students: Student[]) => {
@@ -63,6 +66,7 @@ export function BulkActions({
         action,
         usernames: students.map((s) => s.username),
         ...(klass ? { class: klass } : {}),
+        ...(action === "remove" ? { confirm: students.length } : {}),
       })
     } catch (e) {
       toast.error("Yapılamadı", { description: errorText(e) })
@@ -82,6 +86,9 @@ export function BulkActions({
     if (action === "allow-general" || action === "deny-general") {
       if (out.generalPcs.length)
         toast.success(`${plural(out.generalPcs.length, "öğrenci")}: genel bilgisayar izni ${action === "allow-general" ? "verildi" : "kaldırıldı"}`)
+    } else if (action === "keep-files" || action === "drop-files") {
+      if (out.kept.length)
+        toast.success(`${plural(out.kept.length, "öğrencinin")} dosyaları ${action === "keep-files" ? "saklanacak" : "saklanmayacak"}`)
     } else if (action === "reset") {
       if (out.passwords.length) setOutcome(out)
     } else {
@@ -123,6 +130,21 @@ export function BulkActions({
               <UserCheckIcon /> Yeniden etkinleştir
             </Button>
           )}
+          {unkept.length > 0 && (
+            <Button size="sm" variant="outline" onClick={() => void run("keep-files", unkept).catch(() => {})}>
+              <ArchiveIcon /> Dosyaları saklansın
+            </Button>
+          )}
+          {kept.length > 0 && (
+            <Button size="sm" variant="outline" onClick={() => void run("drop-files", kept).catch(() => {})}>
+              <ArchiveXIcon /> Saklamayı kaldır
+            </Button>
+          )}
+          {unkept.length > 0 && (
+            <Button size="sm" variant="outline" onClick={() => ask("remove", unkept)}>
+              <Trash2Icon /> Sil
+            </Button>
+          )}
           <Button size="sm" variant="ghost" className="ml-auto" onClick={onClear}>
             <XIcon /> Seçimi kaldır
           </Button>
@@ -141,10 +163,20 @@ export function BulkActions({
         open={asking === "disable"}
         onOpenChange={(open) => !open && setAsking(null)}
         title={`${plural(target.length, "öğrenci")} devre dışı bırakılsın mı?`}
-        description="Giriş yapamazlar. Dosyaları saklanır."
+        description={`Giriş yapamazlar. ${fate}`}
         action="Devre dışı bırak"
         destructive
         onConfirm={() => run("disable", target)}
+      />
+      <Confirm
+        open={asking === "remove"}
+        onOpenChange={(open) => !open && setAsking(null)}
+        title={`${plural(target.length, "öğrencinin")} hesabı silinsin mi?`}
+        description="Dosyaları ve kayıtları da silinir. Geri alınamaz."
+        action="Sil"
+        destructive
+        typed={target.length}
+        onConfirm={() => run("remove", target)}
       />
       <ClassDialog
         open={asking === "move"}

@@ -5,6 +5,7 @@ import dataclasses
 import pytest
 
 from mlab_registry.config import Config
+from mlab_registry.homes import HomesError
 
 
 class FakeDirectory:
@@ -50,6 +51,20 @@ class FakeDirectory:
     def reset_password(self, username, password):
         self.users[username].update(password=password, must_change=True)
 
+    def rename_student(self, username, new, number):
+        if username != new:
+            self.users[new] = self.users.pop(username)
+            for members in self.groups.values():  # AD keeps links to a renamed account
+                if self.user_dn(username) in members:
+                    members.discard(self.user_dn(username))
+                    members.add(self.user_dn(new))
+        self.users[new]["number"] = number
+
+    def delete_student(self, username):
+        self.users.pop(username, None)
+        for members in self.groups.values():
+            members.discard(self.user_dn(username))
+
     # Staff (ADR 0010)
     def account_dn(self, username):
         return f"CN={username},OU={'Staff' if '.' in username else 'Students'}"
@@ -72,6 +87,29 @@ class FakeDirectory:
         for group in managed:
             members = self.groups.setdefault(self.group_dn(group), set())
             (members.add if group in wanted else members.discard)(self.account_dn(username))
+
+
+class FakeFiles:
+    """The file server: which folders exist, and what was asked of it."""
+
+    def __init__(self):
+        self.done: list[tuple] = []
+        self.broken = False
+
+    def _do(self, what, names):
+        if self.broken:
+            raise HomesError("disk away")
+        self.done += [(what, *n) if isinstance(n, tuple) else (what, n) for n in names]
+        return names
+
+    def remove(self, jobs):
+        return self._do("remove", [j.username for j in jobs])
+
+    def clear(self, jobs):
+        return self._do("clear", [j.username for j in jobs])
+
+    def move(self, username, job):
+        self._do("move", [(username, job.username)])
 
 
 def in_group(directory, group, username):

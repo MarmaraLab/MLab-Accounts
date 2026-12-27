@@ -267,7 +267,7 @@ Off until an admin turns parts on: in the dashboard (Activity > On / off), or wi
 approval first (ADR 0008). `MLAB_PCS_ACTIVITY_ALLOWED=none` locks it off for good. To read it:
 
 ```sh
-mlab-pcs activity --user 25-1409 --since 2h        # one student's last two hours, in local time
+mlab-pcs activity --user 1409 --since 2h           # one student's last two hours, in local time
 mlab-pcs activity --pc LAB1-PC07 --since 2026-12-15 --kind web
 mlab-pcs activity --lookups                         # who looked at the log, and for what
 ```

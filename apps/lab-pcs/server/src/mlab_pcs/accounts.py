@@ -11,13 +11,15 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import datetime
 
 import httpx2 as httpx
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import Response
 
 from mlab_pcs.config import Settings
-from mlab_pcs.db import WebSession
+from mlab_pcs.db import Database, WebSession
 
 log = logging.getLogger(__name__)
 # httpx2 logs each request's URL at INFO: searches would put student names in the log.
@@ -36,10 +38,44 @@ def rights(session: WebSession) -> list[str]:
     return [*can, "master"] if session.master else can
 
 
+class Changes:
+    """Students' accounts the registry deleted or renamed (ADR 0030): carried out in this server's own records,
+    then confirmed, so the registry forgets them."""
+
+    def __init__(self, settings: Settings, db: Database, transport: httpx.AsyncBaseTransport | None = None):
+        self.settings = settings
+        self.db = db
+        self.transport = transport
+
+    async def fetch(self) -> int:
+        """Returns how many there were. Never raises: what's missed comes again."""
+        if not self.settings.accounts_on:
+            return 0
+        url = f"{self.settings.registry_url}/api/system/account-changes"
+        headers = {"Authorization": f"Bearer {self.settings.registry_token}"}
+        try:
+            async with httpx.AsyncClient(transport=self.transport, timeout=30.0) as client:
+                answer = await client.get(url, headers=headers)
+                answer.raise_for_status()
+                changes = answer.json()["changes"]
+                for c in changes:  # oldest first
+                    await run_in_threadpool(self.db.change_account, c["id"], datetime.fromisoformat(c["at"]),
+                                            c["username"], c["newUsername"])
+                if changes:
+                    (await client.post(url, headers=headers, json={"done": [c["id"] for c in changes]})).raise_for_status()
+                    log.info("Carried out %d deleted or renamed accounts", len(changes))
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
+            log.warning("Asking the registry about deleted and renamed accounts: %s: %s", type(e).__name__, e)
+            return 0
+        return len(changes)
+
+
 class Proxy:
-    def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
+    def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None,
+                 changes: Changes | None = None):
         self.settings = settings
         self.transport = transport
+        self.changes = changes
 
     async def __call__(self, request: Request, session: WebSession) -> Response:
         from mlab_pcs.manage import error
@@ -76,5 +112,7 @@ class Proxy:
             log.error("The registry service refused this server: MLAB_PCS_REGISTRY_TOKEN and "
                       "MLAB_REGISTRY_TOKEN differ")
             return error("kayıt servisi bu sunucuyu reddetti (anahtar yanlış)", 502)
+        if self.changes is not None and request.method != "GET":
+            await self.changes.fetch()  # before the page asks for flags or the log again
         return Response(answer.content, status_code=answer.status_code,
                         headers={k: v for k, v in answer.headers.items() if k.lower() in _PASSED_BACK})

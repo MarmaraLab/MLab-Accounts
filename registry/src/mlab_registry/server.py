@@ -18,9 +18,10 @@ import secrets
 import shutil
 import tempfile
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -30,14 +31,14 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from mlab_registry import homes, slips
-from mlab_registry.apply import BULK_ACTIONS, Outcome, Registry
+from mlab_registry.apply import BULK_ACTIONS, FilesAPI, Outcome, Registry
 from mlab_registry.classes import class_order, normalize_class
 from mlab_registry.config import Config, ConfigError
 from mlab_registry.db import Database, HistoryItem, Person, StaffMember
 from mlab_registry.homes import HomesError
-from mlab_registry.names import ascii_fold, sort_key, tr_lower
+from mlab_registry.names import ascii_fold, name_key, sort_key, tr_lower
 from mlab_registry.plan import Plan, make_plan
-from mlab_registry.sources import read_students
+from mlab_registry.sources import read_numbers, read_students
 from mlab_registry.years import current_school_year
 
 log = logging.getLogger("mlab_registry.server")
@@ -48,6 +49,9 @@ PREVIEW_LIFETIME = 30 * 60      # seconds an import preview can be applied
 MAX_UPLOAD = 10 * 1024 * 1024   # an e-Okul export is far smaller
 TEACHER_RESULTS = 20            # ADR 0010: a short search, not the student list
 FULL_RESULTS = 5000
+FILES_BATCH = 50                # home folders emptied per request, like HOMES_BATCH
+LEAVER_DAYS_MOST = 3650
+LEAVERS_EVERY = 3600.0          # seconds between looking for leavers to delete (ADR 0030)
 # Students per bulk action. A reset sets each password in AD one by one, and the PC server waits
 # at most 10 minutes for an answer.
 BULK_LIMIT = 1000
@@ -66,15 +70,15 @@ class Preview:
     owner: str
     created: float
     marker: tuple[int, int]
-    usernames: dict[str, str]  # number -> username the new student would get
 
 
 class Worker:
     """Runs registry work on its own thread, with that thread's database connection."""
 
     def __init__(self, cfg: Config, open_directory: Callable[[], Any],
-                 ensure_homes: Callable | None = None, db_path: Path | None = None):
+                 ensure_homes: Callable | None = None, db_path: Path | None = None, files: FilesAPI | None = None):
         self.cfg = cfg
+        self.files = files
         self.open_directory = open_directory
         self.ensure_homes = ensure_homes
         self.db_path = db_path or cfg.db_path
@@ -110,7 +114,8 @@ class Worker:
     def registry(self, db: Database) -> tuple[Registry, Callable[[], None]]:
         """A registry bound to AD for one operation, and what closes the connection."""
         directory = self.open_directory()
-        return (Registry(self.cfg, db, directory, ensure_homes=self.ensure_homes, write_slips=False),
+        return (Registry(self.cfg, db, directory, ensure_homes=self.ensure_homes, write_slips=False,
+                         files=self.files),
                 getattr(directory, "close", lambda: None))
 
     def close(self) -> None:
@@ -131,7 +136,7 @@ def _student_json(p: Person, full: bool) -> dict[str, Any]:
     out = {"username": p.username, "name": p.full_name, "class": p.klass}
     if full:
         out.update(number=p.number, given=p.given, surname=p.surname, status=p.status, leftOn=p.left_on,
-                   createdYear=p.created_year, generalPcs=p.general_pcs)
+                   createdYear=p.created_year, generalPcs=p.general_pcs, keepFiles=p.keep_files)
     return out
 
 
@@ -146,14 +151,19 @@ def _history_json(h: HistoryItem) -> dict[str, Any]:
 
 
 def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: Callable | None = None,
-               db_path: Path | None = None, now: Callable[[], float] = time.monotonic) -> Starlette:
-    worker = Worker(cfg, open_directory, ensure_homes, db_path)
+               db_path: Path | None = None, now: Callable[[], float] = time.monotonic,
+               files: FilesAPI | None = None, leavers_every: float | None = None) -> Starlette:
+    """leavers_every: seconds between looking for leavers whose waiting period is over; None: never."""
+    worker = Worker(cfg, open_directory, ensure_homes, db_path, files)
     previews: dict[str, Preview] = {}
     token = f"Bearer {cfg.token}".encode()
 
-    def caller_of(request: Request) -> Caller:
+    def check_token(request: Request) -> None:
         if not cfg.token or not hmac.compare_digest(request.headers.get("authorization", "").encode(), token):
             raise ApiError("not from the PC server", 401)
+
+    def caller_of(request: Request) -> Caller:
+        check_token(request)
         account = request.headers.get("x-mlab-user", "")
         if not _ACCOUNT.fullmatch(account):
             raise ApiError("no user named", 400)
@@ -204,6 +214,8 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
         result: dict[str, Any] = {
             "created": out.created, "moved": out.moved, "reactivated": out.reactivated,
             "disabled": out.disabled, "reset": out.reset, "generalPcs": out.general_pcs, "homesDone": out.homes_done, "reviews": out.reviews,
+            "removed": out.removed, "kept": out.kept,
+            "renumbered": [{"from": old, "to": new} for old, new in out.renumbered],
             # Shown once in the browser, never stored (ADR 0010).
             "passwords": [{"username": s.username, "name": f"{s.given} {s.surname}", "class": s.klass,
                            "password": s.password} for s in out.issued],
@@ -293,9 +305,20 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
                 registry.move(username, klass, year)
             if isinstance(data.get("generalPcs"), bool):
                 registry.set_general_pcs(username, data["generalPcs"], out)
+            if isinstance(data.get("keepFiles"), bool):
+                registry.set_keep_files(username, data["keepFiles"], out)
+            if "number" in data:  # last: the username changes with it
+                registry.renumber(username, str(data["number"]), out)
             return outcome_json(out)
 
         return await with_registry(caller, edit)
+
+    @endpoint(ACCOUNTS)
+    async def remove_student(request: Request, caller: Caller) -> dict[str, Any]:
+        username = request.path_params["username"]
+        out = await with_registry(caller, lambda registry, db: registry.remove(username))
+        log.info("Deleted %s by %s", username, caller.account)
+        return outcome_json(out)
 
     @endpoint(RESET)
     async def reset_student(request: Request, caller: Caller) -> dict[str, Any]:
@@ -309,12 +332,14 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
         data, year = await body(request), year_of(request)
         action, usernames, klass = data.get("action"), data.get("usernames"), data.get("class")
         if action not in BULK_ACTIONS:
-            raise ApiError("işlem: reset, move, disable, enable, allow-general veya deny-general")
+            raise ApiError("işlem: " + ", ".join(BULK_ACTIONS))
         if not isinstance(usernames, list) or not 0 < len(usernames) <= BULK_LIMIT \
                 or not all(isinstance(u, str) and 0 < len(u) <= 64 for u in usernames):
             raise ApiError(f"1-{BULK_LIMIT} öğrenci seçin")
         if klass is not None and not isinstance(klass, str):
             raise ApiError("sınıf adı girin, ör. 9-A")
+        if action == "remove" and data.get("confirm") != len(set(usernames)):
+            raise ApiError(f"{len(set(usernames))} hesap silinecek: bu sayıyı yazarak onaylayın")
         out, failed = await with_registry(caller, lambda registry, db: registry.bulk(action, usernames, year, klass),
                                           students=action not in ("reset", "allow-general", "deny-general"))
         log.info("Bulk %s: %d students by %s, %d failed", action, len(usernames), caller.account, len(failed))
@@ -329,15 +354,9 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
 
     # --- Import ---------------------------------------------------------------------------
 
-    @endpoint(ACCOUNTS)
-    async def preview_import(request: Request, caller: Caller) -> dict[str, Any] | Response:
-        name = request.query_params.get("name", "")
-        suffix = Path(name).suffix.lower()
-        if suffix not in (".xlsx", ".xls", ".csv"):
+    async def uploaded(request: Request) -> bytes:
+        if Path(request.query_params.get("name", "")).suffix.lower() not in (".xlsx", ".xls", ".csv"):
             raise ApiError(".xlsx, .xls veya .csv dosyası gönderin")
-        year = year_of(request)
-        partial = request.query_params.get("partial") in ("1", "true")
-        default_class = request.query_params.get("class") or None
         data = bytearray()
         async for chunk in request.stream():
             data += chunk
@@ -345,28 +364,27 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
                 raise ApiError("dosya 10 MB'tan büyük", 413)
         if not data:
             raise ApiError("dosya boş")
+        return bytes(data)
+
+    @endpoint(ACCOUNTS)
+    async def preview_import(request: Request, caller: Caller) -> dict[str, Any] | Response:
+        name = request.query_params.get("name", "")
+        year = year_of(request)
+        partial = request.query_params.get("partial") in ("1", "true")
+        default_class = request.query_params.get("class") or None
+        data = await uploaded(request)
 
         def read(db: Database) -> dict[str, Any]:
-            # Read from a private folder and deleted at once: the file holds minors' names.
-            folder = Path(tempfile.mkdtemp(prefix="mlab-import-"))
-            try:
-                # Its own name, cleaned, so errors name the file the user sent.
-                path = folder / (re.sub(r"[^\w.-]", "_", Path(name).stem)[:80] + suffix)
-                path.write_bytes(bytes(data))
+            with as_file(name, data) as path:
                 result = read_students(path, default_class=default_class)
-            finally:
-                shutil.rmtree(folder, ignore_errors=True)
             if result.errors or not result.rows:
                 return {"errors": result.errors or ["dosyada öğrenci bulunamadı"]}
             plan = make_plan(result.rows, db.people(year), year, partial=partial)
-            usernames: dict[str, str] = {}
-            for row in plan.create:
-                usernames[row.number] = db.next_username(year, row.number)
             for pid in [k for k, p in previews.items() if now() - p.created > PREVIEW_LIFETIME]:
                 previews.pop(pid, None)
             pid = secrets.token_urlsafe(16)
-            previews[pid] = Preview(plan, caller.account, now(), worker.marker(), usernames)
-            return {"id": pid, "read": len(result.rows), "skipped": result.skipped, **_plan_json(plan, usernames)}
+            previews[pid] = Preview(plan, caller.account, now(), worker.marker())
+            return {"id": pid, "read": len(result.rows), "skipped": result.skipped, **_plan_json(plan)}
 
         result = await worker.run(caller, read)
         if "errors" in result:
@@ -384,12 +402,123 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
                 raise ApiError("önizlemenin süresi doldu: dosyayı yeniden yükleyin", 404)
             if preview.marker != worker.marker():
                 raise ApiError("önizlemeden sonra hesaplar değişti: dosyayı yeniden yükleyin", 409)
-            if preview.plan.disable and data.get("confirm") != len(preview.plan.disable):
-                raise ApiError(f"{len(preview.plan.disable)} öğrenci devre dışı kalacak: bu sayıyı yazarak onaylayın")
+            if preview.plan.confirm and data.get("confirm") != preview.plan.confirm:
+                raise ApiError(f"{preview.plan.confirm} hesap kapanacak veya silinecek: bu sayıyı yazarak onaylayın")
             previews.pop(request.path_params["id"], None)
-            return outcome_json(registry.apply(preview.plan))
+            return outcome_json(registry.apply(preview.plan, remove=data.get("remove") is True))
 
         return await with_registry(caller, apply)
+
+    # --- Leavers and files (ADR 0030) -----------------------------------------------------
+
+    @endpoint(ACCOUNTS)
+    async def term(request: Request, caller: Caller) -> dict[str, Any]:
+        def read(db: Database) -> dict[str, Any]:
+            people = db.people(current_school_year())
+            return {"leaverDays": db.leaver_days(),
+                    "leavers": [p.left_on for p in people if p.status == "left" and not p.keep_files],
+                    "kept": [_student_json(p, True) for p in people if p.keep_files],
+                    "clear": [p.username for p in people if not p.keep_files and p.ad_sid], "batch": FILES_BATCH}
+        return await worker.run(caller, read)
+
+    @endpoint(ACCOUNTS)
+    async def set_leaver_days(request: Request, caller: Caller) -> dict[str, Any]:
+        days = (await body(request)).get("leaverDays", 0)
+        if days is not None and (type(days) is not int or not 1 <= days <= LEAVER_DAYS_MOST):
+            raise ApiError(f"1-{LEAVER_DAYS_MOST} gün girin")
+        await worker.run(caller, lambda db: db.set_leaver_days(days))
+        return {"leaverDays": days}
+
+    @endpoint(ACCOUNTS)
+    async def read_kept(request: Request, caller: Caller) -> dict[str, Any] | Response:
+        """Whose files a spreadsheet says to keep. Changes nothing."""
+        data = await uploaded(request)
+
+        def read(db: Database) -> dict[str, Any]:
+            with as_file(request.query_params["name"], data) as path:
+                numbers, errors = read_numbers(path)
+            if errors or not numbers:
+                return {"errors": errors or ["dosyada numara bulunamadı"]}
+            people = {}
+            for p in db.people(current_school_year()):  # an active student before a former one
+                if p.number not in people or p.status == "active":
+                    people[p.number] = p
+            found, unknown, other = [], [], []
+            for number, name in numbers.items():
+                if (p := people.get(number)) is None:
+                    unknown.append({"number": number, "name": name})
+                elif name and name_key(name, "") != name_key(p.given, p.surname):
+                    other.append({"number": number, "name": name, "account": p.full_name})
+                else:
+                    found.append(_student_json(p, True))
+            return {"found": found, "unknown": unknown, "other": other}
+
+        result = await worker.run(caller, read)
+        if "errors" in result:
+            return JSONResponse({"error": "dosya okunamadı", "errors": result["errors"]}, status_code=422)
+        return result
+
+    @endpoint(ACCOUNTS)
+    async def set_kept(request: Request, caller: Caller) -> dict[str, Any]:
+        """Marks the named students; with `only`, takes the mark off everyone else."""
+        data = await body(request)
+        usernames = named(data, FULL_RESULTS)
+
+        def mark(registry: Registry, db: Database) -> dict[str, Any]:
+            out, wanted = Outcome(), set(usernames)
+            for username in usernames:
+                registry.set_keep_files(username, True, out)
+            if data.get("only") is True:
+                for p in db.people():
+                    if p.keep_files and p.username not in wanted:
+                        registry.set_keep_files(p.username, False, out)
+            return outcome_json(out)
+
+        return await with_registry(caller, mark)
+
+    @endpoint(ACCOUNTS)
+    async def clear_files(request: Request, caller: Caller) -> dict[str, Any]:
+        usernames = named(await body(request), FILES_BATCH)
+        done = await with_registry(caller, lambda registry, db: registry.clear_files(usernames), students=False)
+        log.info("Emptied %d home folders by %s", done, caller.account)
+        return {"done": done}
+
+    def named(data: dict[str, Any], most: int) -> list[str]:
+        usernames = data.get("usernames")
+        if not isinstance(usernames, list) or len(usernames) > most \
+                or not all(isinstance(u, str) and 0 < len(u) <= 64 for u in usernames):
+            raise ApiError(f"en çok {most} öğrenci")
+        return usernames
+
+    # For the PC server itself, not a user: its proxy only reaches /api/accounts/ (ADR 0030).
+
+    async def account_changes(request: Request) -> Response:
+        system = Caller("mlab-pcs", frozenset())
+        try:
+            check_token(request)
+            if request.method == "POST":
+                ids = (await body(request)).get("done")
+                if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+                    raise ApiError("done: a list of ids")
+                await worker.run(system, lambda db: db.account_changes_done(ids))
+                return JSONResponse({"ok": True})
+            changes = await worker.run(system, lambda db: db.account_changes())
+        except ApiError as e:
+            return JSONResponse({"error": str(e)}, status_code=e.status)
+        return JSONResponse({"changes": [{"id": c.id, "at": c.at, "username": c.username, "newUsername": c.new_username}
+                                         for c in changes]})
+
+    async def delete_leavers() -> None:
+        while True:
+            try:
+                due = await worker.run(Caller("bekleme süresi", frozenset()),
+                                       lambda db: bool(db.leavers_due(date.today())))
+                if due:
+                    done = await with_registry(Caller("bekleme süresi", frozenset()), lambda registry, db: registry.remove_due())
+                    log.info("Deleted %d leavers whose waiting period is over", len(done))
+            except Exception as e:  # AD or the disk away for a while: the next round tries again
+                log.warning("Deleting leavers: %s: %s", type(e).__name__, e)
+            await asyncio.sleep(leavers_every)
 
     # --- Decisions ------------------------------------------------------------------------
 
@@ -400,7 +529,7 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
             for r in db.open_reviews():
                 existing = db.person(id=r.person_id) if r.person_id else None
                 out.append({"id": r.id, "year": r.year, "number": r.number, "name": f"{r.given} {r.surname}",
-                            "class": r.klass, "reason": r.reason,
+                            "class": r.klass, "reason": r.reason, "kind": r.kind,
                             "existing": {"username": existing.username, "name": existing.full_name,
                                          "status": existing.status} if existing else None})
             return out
@@ -485,8 +614,13 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
 
     @contextlib.asynccontextmanager
     async def lifespan(app: Starlette):
-        yield
-        worker.close()
+        task = asyncio.create_task(delete_leavers()) if leavers_every else None
+        try:
+            yield
+        finally:
+            if task:
+                task.cancel()
+            worker.close()
 
     base = "/api/accounts"
     app = Starlette(lifespan=lifespan, routes=[
@@ -494,6 +628,13 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
         Route(f"{base}/students/bulk", bulk_students, methods=["POST"]),
         Route(f"{base}/students/{{username}}", student),
         Route(f"{base}/students/{{username}}", edit_student, methods=["PATCH"]),
+        Route(f"{base}/students/{{username}}", remove_student, methods=["DELETE"]),
+        Route(f"{base}/term", term),
+        Route(f"{base}/term", set_leaver_days, methods=["PATCH"]),
+        Route(f"{base}/term/kept/read", read_kept, methods=["POST"]),
+        Route(f"{base}/term/kept", set_kept, methods=["POST"]),
+        Route(f"{base}/term/clear", clear_files, methods=["POST"]),
+        Route("/api/system/account-changes", account_changes, methods=["GET", "POST"]),
         Route(f"{base}/students/{{username}}/reset", reset_student, methods=["POST"]),
         Route(f"{base}/classes", classes),
         Route(f"{base}/import/preview", preview_import, methods=["POST"]),
@@ -512,14 +653,29 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
     return app
 
 
-def _plan_json(plan: Plan, usernames: dict[str, str]) -> dict[str, Any]:
+@contextlib.contextmanager
+def as_file(name: str, data: bytes) -> Iterator[Path]:
+    """In a private folder, deleted at once: the file holds minors' names."""
+    folder = Path(tempfile.mkdtemp(prefix="mlab-import-"))
+    try:
+        # Its own name, cleaned, so errors name the file the user sent.
+        path = folder / (re.sub(r"[^\w.-]", "_", Path(name).stem)[:80] + Path(name).suffix.lower())
+        path.write_bytes(data)
+        yield path
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def _plan_json(plan: Plan) -> dict[str, Any]:
     return {
         "year": plan.year, "partial": plan.partial, "duplicates": plan.duplicates, "unchanged": len(plan.keep),
-        "create": [{"username": usernames.get(r.number), "number": r.number, "name": r.full_name, "class": r.klass}
+        "create": [{"username": r.number, "number": r.number, "name": r.full_name, "class": r.klass}
                    for r in plan.create],
         "move": [{"username": p.username, "name": p.full_name, "from": p.klass, "to": r.klass} for p, r in plan.move],
         "reactivate": [{"username": p.username, "name": p.full_name, "class": r.klass} for p, r in plan.reactivate],
         "disable": [{"username": p.username, "name": p.full_name, "class": p.klass} for p in plan.disable],
+        "replace": [{"username": p.username, "name": p.full_name, "leftOn": p.left_on, "new": r.full_name}
+                    for p, r in plan.replace],
         "review": [{"number": i.row.number, "name": i.row.full_name, "class": i.row.klass, "reason": i.reason}
                    for i in plan.review],
     }

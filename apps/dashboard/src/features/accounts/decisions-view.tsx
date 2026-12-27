@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
-import { PasswordsDialog, errorText, outcomeSummary, schoolYear } from "@/features/accounts/shared"
+import { Confirm, PasswordsDialog, errorText, outcomeSummary, schoolYear } from "@/features/accounts/shared"
 
 type Decision = "same" | "new" | "dismiss"
 
@@ -20,6 +20,7 @@ export function Decisions() {
   const { data, error, isLoading } = useSWR<{ reviews: Review[] }>(`${ACCOUNTS}/reviews`)
   const [busy, setBusy] = useState<number | null>(null)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
+  const [replacing, setReplacing] = useState<Review | null>(null)
 
   async function decide(review: Review, decision: Decision) {
     setBusy(review.id)
@@ -65,7 +66,7 @@ export function Decisions() {
               <CardContent className="grid gap-3 text-sm">
                 {r.existing && (
                   <div className="bg-muted/50 rounded-md border p-2">
-                    <span className="text-muted-foreground">Bu numaradaki hesap: </span>
+                    <span className="text-muted-foreground">{r.kind === "number" ? "Bu addaki hesap: " : "Bu numaradaki hesap: "}</span>
                     <span className="font-medium">{r.existing.name}</span>{" "}
                     <span className="font-mono">{r.existing.username}</span>
                     {r.existing.status !== "active" && <span className="text-muted-foreground"> (devre dışı)</span>}
@@ -77,7 +78,7 @@ export function Decisions() {
                       Aynı öğrenci
                     </Button>
                   )}
-                  <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void decide(r, "new")}>
+                  <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => (r.existing && r.kind === "name" ? setReplacing(r) : void decide(r, "new"))}>
                     Yeni öğrenci
                   </Button>
                   <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void decide(r, "dismiss")}>
@@ -87,8 +88,9 @@ export function Decisions() {
                 <p className="text-muted-foreground text-xs">
                   {r.existing ? (
                     <>
-                      Aynı öğrenci: hesabın adı ve sınıfı güncellenir. Yeni öğrenci: yeni hesap açılır
-                      {r.existing.status === "active" ? `, ${r.existing.username} devre dışı kalır` : ""}.
+                      {r.kind === "number"
+                        ? `Aynı öğrenci: ${r.existing.username} hesabı ${r.number} olur, dosyaları kalır. Yeni öğrenci: ayrı hesap açılır.`
+                        : `Aynı öğrenci: hesabın adı ve sınıfı güncellenir. Yeni öğrenci: ${r.existing.name} hesabı ve dosyaları silinir, yeni hesap açılır.`}
                     </>
                   ) : (
                     <>Yeni öğrenci: bu satır için hesap açılır.</>
@@ -99,6 +101,15 @@ export function Decisions() {
           ))}
         </div>
       )}
+      <Confirm
+        open={replacing !== null}
+        onOpenChange={(open) => !open && setReplacing(null)}
+        title={`${replacing?.existing?.name ?? ""} hesabı silinsin mi?`}
+        description={`${replacing?.number ?? ""} numarası ${replacing?.name ?? ""} için açılır. Eski hesabın dosyaları ve kayıtları geri alınamaz.`}
+        action="Sil ve yeni hesap aç"
+        destructive
+        onConfirm={() => decide(replacing!, "new")}
+      />
       <PasswordsDialog outcome={outcome} title="Yeni hesap" onClose={() => setOutcome(null)} />
     </>
   )

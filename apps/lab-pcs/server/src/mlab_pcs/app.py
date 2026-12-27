@@ -31,6 +31,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mlab_pcs import actions, agentconfig, catalog, connected, manage, veyonkeys, winupdates
+from mlab_pcs.accounts import Changes
 from mlab_pcs.auth import Authenticator, computer_name
 from mlab_pcs.config import Settings, activity_kinds
 from mlab_pcs.files import Shelf
@@ -314,6 +315,15 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
         except DirectoryError as e:
             log.warning("Checking whose flags to keep: %s", e)
 
+    def finish_changes() -> None:
+        """The log of whoever was still signed in when their account was deleted or renamed (ADR 0030)."""
+        try:
+            for username in db.changed_accounts():
+                if directory.lookup(username) is None and (moved := db.finish_change(username)):
+                    log.info("Cleared or renamed %d log entries of a changed account", moved)
+        except DirectoryError as e:
+            log.warning("Checking the log of changed accounts: %s", e)
+
     @contextlib.asynccontextmanager
     async def lifespan(app: Starlette):
         async def prune() -> None:
@@ -340,9 +350,11 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
                             log.info("Removed %d shared files: past their time, or never finished", removed)
                     except OSError as e:
                         log.error("Clearing old shared files: %s", e)
+                await account_changes.fetch()  # before the flags: a renamed student keeps theirs
                 if directory is not None:
                     await run_in_threadpool(forget_photos)
                     await run_in_threadpool(forget_flags)
+                    await run_in_threadpool(finish_changes)
                 await asyncio.sleep(3600)
 
         task = asyncio.create_task(prune())
@@ -366,6 +378,7 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
     if settings.veyon_config:
         ensure_room_keys(db)
     shelf = Shelf(Path(settings.files_dir), settings.files_max_gb * 1024**3, db) if settings.files_dir else None
+    account_changes = Changes(settings, db, registry_transport)
     dashboard_routes, jobs = manage.routes(settings, db, authenticator, directory, now, registry_transport, oidc,
                                            screens, public_oidc, passwords, shelf, second_factor)
     routes = [Route("/api/agent/checkin", checkin, methods=["POST"]),

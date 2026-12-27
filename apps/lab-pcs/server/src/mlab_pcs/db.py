@@ -13,12 +13,12 @@ import sqlite3
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -270,6 +270,14 @@ ALTER TABLE pc RENAME COLUMN role TO old_role;
 ALTER TABLE pc ADD COLUMN role TEXT NOT NULL DEFAULT 'lab' CHECK (role IN ('lab', 'teacher', 'general'));
 UPDATE pc SET role = old_role;
 ALTER TABLE pc DROP COLUMN old_role
+""",
+    17: """
+CREATE TABLE account_change (                 -- students' accounts deleted or renamed (ADR 0030), as the registry listed them
+    id           TEXT PRIMARY KEY,
+    at           TEXT NOT NULL,
+    username     TEXT NOT NULL COLLATE NOCASE,
+    new_username TEXT                         -- NULL: deleted
+)
 """,
 }
 
@@ -611,7 +619,8 @@ class Database:
             conn.executemany(
                 "INSERT OR IGNORE INTO activity (id, pc, account, at, kind, name, detail, received_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                [(a.id, pc, a.account, a.at, a.kind, a.name, a.detail, t) for a in activity or []])
+                [(a.id, pc, a.account, a.at, a.kind, a.name, a.detail, t)
+                 for a in self._after_changes(conn, activity or [])])
             if installed is not None:
                 conn.execute("DELETE FROM pc_app WHERE pc = ?", (pc,))
                 conn.executemany(
@@ -692,6 +701,67 @@ class Database:
                                (entry_id,)).fetchone()
         return Activity(*row) if row else None
 
+    # Deleted and renamed accounts (ADR 0030) ------------------------------------------------
+
+    def change_account(self, change_id: str, at: datetime, username: str, new_username: str | None) -> bool:
+        """Deletes or renames what's kept under the username, up to `at`: later entries are the next holder's.
+        False if it was done before."""
+        with self.connect() as conn:
+            if not conn.execute("INSERT OR IGNORE INTO account_change VALUES (?, ?, ?, ?)",
+                                (change_id, iso(at), username, new_username)).rowcount:
+                return False
+            mine = "(lower(account) = lower(?) OR lower(account) LIKE '%\\' || lower(?)) AND at <= ?"
+            if new_username is None:
+                conn.execute(f"DELETE FROM activity WHERE {mine}", (username, username, iso(at)))
+                conn.execute("DELETE FROM student_flag WHERE account = ? AND at <= ?", (username, iso(at)))
+            else:
+                conn.execute("UPDATE activity SET account = substr(account, 1, length(account) - length(?)) || ? "
+                             f"WHERE {mine}", (username, new_username, username, username, iso(at)))
+                conn.execute("UPDATE student_flag SET account = ? WHERE account = ? AND at <= ?",
+                             (new_username, username, iso(at)))
+        return True
+
+    def changed_accounts(self) -> list[str]:
+        """Usernames deleted or renamed that still have log entries, in the order it happened: whoever was signed
+        in then keeps being reported under the old name."""
+        with self.connect() as conn:
+            names = [name for name, in conn.execute(
+                "SELECT username FROM account_change GROUP BY username ORDER BY max(at), max(rowid)")]
+            logged = {account.rpartition("\\")[2].lower() for account, in conn.execute("SELECT DISTINCT account FROM activity")}
+        # A rename can bring entries under a later name, so those are looked at too.
+        return names if logged & {name.lower() for name in names} else []
+
+    def finish_change(self, username: str) -> int:
+        """Applies the username's last change to what came after it. Only for a name no account has now."""
+        with self.connect() as conn:
+            row = conn.execute("SELECT new_username FROM account_change WHERE username = ? ORDER BY at DESC, rowid DESC",
+                               (username,)).fetchone()
+            if row is None:
+                return 0
+            mine = "lower(account) = lower(?) OR lower(account) LIKE '%\\' || lower(?)"
+            if row[0] is None:
+                return conn.execute(f"DELETE FROM activity WHERE {mine}", (username, username)).rowcount
+            return conn.execute("UPDATE activity SET account = substr(account, 1, length(account) - length(?)) || ? "
+                                f"WHERE {mine}", (username, row[0], username, username)).rowcount
+
+    @staticmethod
+    def _after_changes(conn: sqlite3.Connection, entries: list[Activity]) -> list[Activity]:
+        """What a PC sent late, from before an account was deleted or renamed: dropped, or under the new name."""
+        changes = conn.execute("SELECT at, username, new_username FROM account_change ORDER BY at, rowid").fetchall()
+        if not changes:
+            return entries
+        kept = []
+        for entry in entries:
+            domain, slash, name = entry.account.rpartition("\\")
+            for at, username, new_username in changes:
+                if name.casefold() == username.casefold() and entry.at <= at:
+                    name = new_username
+                    if name is None:
+                        break
+            if name is not None:
+                kept.append(replace(entry, account=domain + slash + name))
+        return kept
+
     # Flags on students (ADR 0027) ---------------------------------------------------------
 
     def flags(self) -> list[Flag]:
@@ -735,6 +805,7 @@ class Database:
         with self.connect() as conn:
             removed = conn.execute(f"DELETE FROM activity WHERE received_at < ? OR kind NOT IN ({kept})",
                                    (iso(before), *sorted(kinds))).rowcount
+            conn.execute("DELETE FROM account_change WHERE at < ?", (iso(before),))
             conn.execute("DELETE FROM activity_lookup WHERE at < ?", (iso(now - timedelta(days=LOOKUP_DAYS)),))
             conn.execute("DELETE FROM change WHERE at < ?", (iso(now - timedelta(days=LOOKUP_DAYS)),))
             conn.execute("DELETE FROM web_session WHERE expires_at < ?", (iso(now),))

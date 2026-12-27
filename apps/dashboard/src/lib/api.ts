@@ -373,6 +373,8 @@ export interface Student extends StudentRow {
   createdYear: number
   /** May sign in to general PCs (ADR 0029). */
   generalPcs: boolean
+  /** Neither the files nor the account are deleted (ADR 0030). */
+  keepFiles: boolean
 }
 
 export interface HistoryItem {
@@ -416,6 +418,10 @@ export interface Outcome {
   disabled: string[]
   /** Allowed on general PCs, or no longer (ADR 0029). */
   generalPcs: string[]
+  /** Accounts and files deleted, marks changed, and numbers changed (ADR 0030). */
+  removed: string[]
+  kept: string[]
+  renumbered: { from: string; to: string }[]
   reset: string[]
   homesDone: number
   reviews: number
@@ -444,6 +450,8 @@ export interface ImportPreview {
   move: { username: string; name: string; from: string | null; to: string }[]
   reactivate: PlanRow[]
   disable: PlanRow[]
+  /** Former students whose number is now someone else's: deleted first. */
+  replace: { username: string; name: string; leftOn: string | null; new: string }[]
   review: { number: string; name: string; class: string; reason: string }[]
 }
 
@@ -454,7 +462,28 @@ export interface Review {
   name: string
   class: string
   reason: string
+  /** "number": the name is known under another number. */
+  kind: "name" | "number"
   existing: { username: string; name: string; status: AccountStatus } | null
+}
+
+/** Leavers and home folders (ADR 0030). */
+export interface Term {
+  /** Days until a disabled account is deleted; null: never by itself. */
+  leaverDays: number | null
+  /** The day each leaver was disabled, without those whose files are kept. */
+  leavers: (string | null)[]
+  kept: Student[]
+  /** Whose files clearing deletes, `batch` at a time. */
+  clear: string[]
+  batch: number
+}
+
+/** What a spreadsheet of students to keep says. */
+export interface KeptFile {
+  found: Student[]
+  unknown: { number: string; name: string }[]
+  other: { number: string; name: string; account: string }[]
 }
 
 /** A disk in the server. A dead one may have only a name. */

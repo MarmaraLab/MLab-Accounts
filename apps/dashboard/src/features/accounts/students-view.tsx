@@ -152,6 +152,7 @@ function FindStudent() {
 
 const ALL = "__all"
 const GENERAL = "general" // active students allowed on general PCs
+const KEPT = "kept" // whose files stay (ADR 0030), former students too
 
 /** Account admins: every student, by class and status, with a sheet to edit each. */
 function AllStudents() {
@@ -163,14 +164,16 @@ function AllStudents() {
   const flags = useFlags()
   const { reset, dialogs } = useReset()
 
-  const params = new URLSearchParams({ status: status === GENERAL ? "active" : status })
+  const params = new URLSearchParams({ status: status === GENERAL ? "active" : status === KEPT ? "all" : status })
   if (klass !== ALL) params.set("class", klass)
   const { data, error, isLoading } = useSWR<StudentList>(`${ACCOUNTS}/students?${params}`)
   const { data: classes } = useSWR<{ year: number; classes: ClassInfo[] }>(`${ACCOUNTS}/classes`)
 
   const shown = useMemo(() => {
     const q = fold(text.trim())
-    const students = (data?.students ?? []).filter((s) => status !== GENERAL || s.generalPcs)
+    const students = (data?.students ?? []).filter(
+      (s) => (status !== GENERAL || s.generalPcs) && (status !== KEPT || s.keepFiles),
+    )
     if (!q) return students
     return students.filter(
       (s) => fold(s.name).includes(q) || s.username.includes(q) || s.number.includes(q),
@@ -217,6 +220,7 @@ function AllStudents() {
             { value: "active", label: "Aktif" },
             { value: "left", label: "Devre dışı" },
             { value: GENERAL, label: "Genel bilgisayar izinli" },
+            { value: KEPT, label: "Dosyaları saklanan" },
             { value: "all", label: "Tümü" },
           ]}
           className="w-56"
@@ -288,6 +292,7 @@ function AllStudents() {
                         <Badge variant="outline">devre dışı</Badge>
                       )}
                       {s.generalPcs && <Badge variant="outline">genel bilgisayar</Badge>}
+                      {s.keepFiles && <Badge variant="outline">dosyaları saklanıyor</Badge>}
                     </span>
                   </TableCell>
                   <TableCell>
@@ -311,7 +316,7 @@ function AllStudents() {
         </div>
       )}
       {data?.more && <p className="text-muted-foreground text-sm">Liste kısaltıldı: bir sınıf seçin.</p>}
-      <StudentSheet username={open} classes={classes?.classes ?? []} onClose={() => setOpen(null)} onReset={reset} />
+      <StudentSheet username={open} classes={classes?.classes ?? []} onClose={() => setOpen(null)} onReset={reset} onRenamed={setOpen} />
       {dialogs}
     </>
   )

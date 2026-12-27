@@ -20,8 +20,10 @@ Resimlerdeki bütün adlar ve hesaplar uydurmadır.
 
 - **Okulun listesinden açılır.** `.xlsx`, `.xls` ya da `.csv` dosyasını yükleyin, nelerin değişeceğini
   görün, sonra uygulayın. Yeni gelen, sınıfı değişen, ayrılan ve geri dönen öğrencilerin hepsi işlenir.
-- **Kullanıcı adları bir daha kullanılmaz** (`26-611`). Okul aynı numarayı sonradan başka bir öğrenciye
-  verse bile bu değişmez.
+- **Kullanıcı adı okul numarasıdır** (`611`). Okul bir numarayı başka bir öğrenciye verirse önce eski hesap
+  ve dosyaları silinir; bir öğrenciden diğerine hiçbir şey geçmez.
+- **Her yıla temiz başlangıç.** Seçtikleriniz dışındaki öğrencilerin klasörleri boşaltılır; seçim elle ya da Excel
+  dosyasıyla yapılır. Ayrılanların hesabı belirlediğiniz süre sonunda ya da hemen silinir.
 - **Şifre fişleri** yazdırılıp dağıtılır. Öğrenci ilk oturumda kendi şifresini belirler.
 - **Kişisel dosyalar** her laboratuvar bilgisayarında `H:` sürücüsü olarak açılır. Her öğrencinin bir
   alan sınırı vardır.

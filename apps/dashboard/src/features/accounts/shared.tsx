@@ -1,10 +1,11 @@
 "use client"
 
 import { useState, type ReactNode } from "react"
+import useSWR from "swr"
 import { toast } from "sonner"
 import { CopyIcon, PrinterIcon, TriangleAlertIcon } from "lucide-react"
 
-import type { Issued, Outcome } from "@/lib/api"
+import { ACCOUNTS, type Issued, type Outcome, type Term } from "@/lib/api"
 import { plural } from "@/lib/format"
 import { Alert, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -16,6 +17,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -53,6 +56,8 @@ export function outcomeSummary(out: Outcome): string[] {
   if (out.created.length) lines.push(`${plural(out.created.length, "hesap")} açıldı`)
   if (out.moved.length) lines.push(`${plural(out.moved.length, "öğrencinin")} sınıfı veya adı değişti`)
   if (out.reactivated.length) lines.push(`${plural(out.reactivated.length, "hesap")} yeniden etkin`)
+  if (out.renumbered.length) lines.push(`${plural(out.renumbered.length, "öğrencinin")} numarası değişti`)
+  if (out.removed.length) lines.push(`${plural(out.removed.length, "hesap")} silindi`)
   if (out.disabled.length) lines.push(`${plural(out.disabled.length, "hesap")} devre dışı`)
   if (out.reset.length) lines.push(`${plural(out.reset.length, "şifre")} sıfırlandı`)
   if (out.reviews) lines.push(`${plural(out.reviews, "satır")} karar bekliyor`)
@@ -152,6 +157,9 @@ const emptyOutcome: Outcome = {
   disabled: [],
   reset: [],
   generalPcs: [],
+  removed: [],
+  kept: [],
+  renumbered: [],
   homesDone: 0,
   reviews: 0,
   passwords: [],
@@ -186,6 +194,13 @@ export function errorText(e: unknown): string | undefined {
   return e instanceof Error ? e.message : undefined
 }
 
+/** What happens to a disabled student's files (ADR 0030). Asked for only while `open`. */
+export function useLeaverFate(open: boolean): string {
+  const { data } = useSWR<Term>(open ? `${ACCOUNTS}/term` : null)
+  if (!data) return ""
+  return data.leaverDays === null ? "Dosyaları saklanır." : `${data.leaverDays} gün sonra hesabı ve dosyaları silinir.`
+}
+
 /** Asks before a change; the action runs while the dialog shows it's busy. */
 export function Confirm(props: {
   open: boolean
@@ -194,30 +209,52 @@ export function Confirm(props: {
   description: ReactNode
   action: string
   destructive?: boolean
+  /** Must be typed first, for what can't be undone. */
+  typed?: number
   onConfirm: () => Promise<void>
 }) {
   const [busy, setBusy] = useState(false)
+  const [text, setText] = useState("")
+  const ready = props.typed === undefined || text.trim() === String(props.typed)
+
+  function change(open: boolean) {
+    if (!open) setText("")
+    props.onOpenChange(open)
+  }
   async function run() {
     setBusy(true)
     try {
       await props.onConfirm()
-      props.onOpenChange(false)
+      change(false)
     } finally {
       setBusy(false)
     }
   }
   return (
-    <Dialog open={props.open} onOpenChange={(open) => !busy && props.onOpenChange(open)}>
+    <Dialog open={props.open} onOpenChange={(open) => !busy && change(open)}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{props.title}</DialogTitle>
           <DialogDescription>{props.description}</DialogDescription>
         </DialogHeader>
+        {props.typed !== undefined && (
+          <div className="grid gap-1.5">
+            <Label htmlFor="confirm-number">Onaylamak için {props.typed} yazın</Label>
+            <Input
+              id="confirm-number"
+              className="max-w-32"
+              inputMode="numeric"
+              autoComplete="off"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+            />
+          </div>
+        )}
         <DialogFooter>
-          <Button variant="outline" disabled={busy} onClick={() => props.onOpenChange(false)}>
+          <Button variant="outline" disabled={busy} onClick={() => change(false)}>
             Vazgeç
           </Button>
-          <Button variant={props.destructive ? "destructive" : "default"} disabled={busy} onClick={() => void run()}>
+          <Button variant={props.destructive ? "destructive" : "default"} disabled={busy || !ready} onClick={() => void run()}>
             {busy && <Spinner />} {props.action}
           </Button>
         </DialogFooter>

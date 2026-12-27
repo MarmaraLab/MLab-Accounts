@@ -113,6 +113,7 @@ def test_schema_7_rooms_get_keys(settings: Settings, keyed: Settings, auth) -> N
         conn.execute("ALTER TABLE room DROP COLUMN veyon_key")
         conn.execute("DROP TABLE program")   # and what schema 9 added (ADR 0016)
         conn.execute("DROP TABLE message")
+        conn.execute("DROP TABLE account_change")   # schema 18 (ADR 0030)
         conn.execute("ALTER TABLE change DROP COLUMN message")
         before_updates(conn)
         conn.execute("ALTER TABLE web_session DROP COLUMN limited")   # schema 14 (ADR 0026)

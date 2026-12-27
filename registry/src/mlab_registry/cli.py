@@ -21,13 +21,14 @@ def _print_plan(plan: Plan, db: Database, verbose: bool) -> None:
     kind = "partial import: nobody is disabled" if plan.partial else "full import"
     print(f"School year {plan.year}-{(plan.year + 1) % 100:02d} ({kind})")
     sections = [
-        ("create", [f"{db.next_username(plan.year, r.number):<10} {r.full_name}  {r.klass}"
+        ("create", [f"{r.number:<10} {r.full_name}  {r.klass}"
                     for r in plan.create]),
         ("class change", [f"{p.username:<10} {p.full_name}  {p.klass or '-'} -> {r.klass}"
                           for p, r in plan.move]),
         ("unchanged", [f"{p.username:<10} {p.full_name}  {r.klass}" for p, r in plan.keep]),
         ("reactivate", [f"{p.username:<10} {p.full_name}  {r.klass}" for p, r in plan.reactivate]),
         ("disable", [f"{p.username:<10} {p.full_name}  {p.klass or ''}" for p in plan.disable]),
+        ("delete", [f"{p.username:<10} {p.full_name}  (the number is now {r.full_name}'s)" for p, r in plan.replace]),
         ("review", [f"{i.row.number:<10} {i.row.full_name}  {i.row.klass}: {i.reason}" for i in plan.review]),
     ]
     for title, lines in sections:
@@ -48,6 +49,7 @@ def _print_plan(plan: Plan, db: Database, verbose: bool) -> None:
 def _print_outcome(out) -> None:
     for label, items in (("created", out.created), ("class changed", out.moved),
                          ("reactivated", out.reactivated), ("disabled", out.disabled),
+                         ("deleted", out.removed), ("new number", out.renumbered),
                          ("password reset", out.reset)):
         if items:
             print(f"{label}: {len(items)}")
@@ -85,12 +87,12 @@ def cmd_import(args, cfg: Config, db: Database) -> int:
         return 0
     if plan.changes == 0 and not plan.review:
         print("\nNothing to change.")
-    if plan.disable and not args.yes:
-        n = len(plan.disable)
+    if plan.confirm and not args.yes:
+        n = plan.confirm
         if not sys.stdin.isatty():
-            print(f"error: {n} accounts would be disabled; confirm with --yes", file=sys.stderr)
+            print(f"error: {n} accounts would be disabled or deleted; confirm with --yes", file=sys.stderr)
             return 1
-        answer = input(f"\n{n} active students are not in the file and will be disabled. "
+        answer = input(f"\n{n} accounts will be disabled or deleted (above). "
                        f"Type {n} to continue: ")
         if answer.strip() != str(n):
             print("Cancelled: nothing was changed.")
@@ -152,6 +154,57 @@ def cmd_list(args, cfg: Config, db: Database) -> int:
     return 0
 
 
+def cmd_remove(args, cfg: Config, db: Database) -> int:
+    """Accounts, files and records, for good (ADR 0030)."""
+    cfg.require_directory()
+    people = [db.person(username=u) for u in dict.fromkeys(args.usernames)]
+    if None in people:
+        raise ValueError("no such student: " + ", ".join(u for u in args.usernames if not db.person(username=u)))
+    for p in people:
+        print(f"  {p.username:<10} {p.full_name}  ({'active' if p.status == 'active' else f'left {p.left_on}'})")
+    if not args.apply:
+        print("\nDry run: nothing was deleted. Add --apply to delete these accounts and their files for good.")
+        return 0
+    registry = _registry(cfg, db)
+    try:
+        for p in people:
+            _print_outcome(registry.remove(p.username))
+    finally:
+        registry.dir.close()
+    return 0
+
+
+def cmd_plain_usernames(args, cfg: Config, db: Database) -> int:
+    """Accounts named {yy}-{number} (ADR 0001) get their number as their username (ADR 0030)."""
+    from mlab_registry.apply import Outcome
+
+    old, taken = [p for p in db.people() if p.username != p.number], set()
+    old.sort(key=lambda p: (p.status != "active", p.username))
+    for p in old[:]:
+        holder = db.number_holder(p.number)
+        if holder.id != p.id or p.number in taken:
+            print(f"  {p.username:<10} stays: {p.number} is another account's")
+            old.remove(p)
+        else:
+            taken.add(p.number)
+            print(f"  {p.username:<10} -> {p.number}")
+    if not old:
+        print("Nothing to rename.")
+        return 0
+    if not args.apply:
+        print(f"\nDry run: nothing was changed. Add --apply to rename {len(old)} accounts, while nobody is signed in.")
+        return 0
+    cfg.require_directory()
+    registry, out = _registry(cfg, db), Outcome()
+    try:
+        for p in old:
+            registry.renumber(p.username, p.number, out)
+    finally:
+        registry.dir.close()
+        print(f"renamed: {len(out.renumbered)} of {len(old)}")
+    return 0
+
+
 HOMES_BATCH = 100  # folders per script run in `homes`, so a long run shows its progress
 
 
@@ -206,13 +259,13 @@ def cmd_serve(args, cfg: Config, db: Database) -> int:
     import uvicorn
 
     from mlab_registry.ad import Directory
-    from mlab_registry.server import create_app
+    from mlab_registry.server import LEAVERS_EVERY, create_app
 
     cfg.require_server()
     db.close()  # the service opens its own connection, on its worker thread
     print(f"Registry service on {cfg.listen}, for the PC server only (ADR 0010)")
     # No access log: request lines can carry student names (searches).
-    uvicorn.run(create_app(cfg, lambda: Directory(cfg)), host=cfg.listen_host, port=cfg.listen_port,
+    uvicorn.run(create_app(cfg, lambda: Directory(cfg), leavers_every=LEAVERS_EVERY), host=cfg.listen_host, port=cfg.listen_port,
                 access_log=False, log_level="info")
     return 0
 
@@ -260,6 +313,15 @@ def build_parser() -> argparse.ArgumentParser:
     hm.add_argument("--apply", action="store_true", help="make the changes")
     hm.add_argument("-v", "--verbose", action="store_true", help="list every account")
     hm.set_defaults(func=cmd_homes)
+
+    rm = sub.add_parser("remove", help="delete students' accounts and files for good (dry run unless --apply)")
+    rm.add_argument("usernames", nargs="+")
+    rm.add_argument("--apply", action="store_true", help="delete them")
+    rm.set_defaults(func=cmd_remove)
+
+    plain = sub.add_parser("plain-usernames", help="rename accounts like 26-1409 to 1409 (dry run unless --apply)")
+    plain.add_argument("--apply", action="store_true", help="make the changes")
+    plain.set_defaults(func=cmd_plain_usernames)
 
     sub.add_parser("serve", help="run the web service for the dashboard's Accounts section").set_defaults(
         func=cmd_serve)

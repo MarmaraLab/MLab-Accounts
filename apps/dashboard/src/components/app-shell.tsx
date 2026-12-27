@@ -8,6 +8,7 @@ import { useTheme } from "next-themes"
 import useSWR from "swr"
 import {
   AppWindowIcon,
+  CalendarSyncIcon,
   ChevronsUpDownIcon,
   CircleUserRoundIcon,
   DoorOpenIcon,
@@ -106,6 +107,7 @@ const NAV: { label: string; items: NavItem[] }[] = [
     items: [
       { href: "/accounts/", label: "Öğrenciler", icon: GraduationCapIcon, show: accounts },
       { href: "/accounts/import/", label: "İçe aktar", icon: FileUpIcon, show: accountAdmin },
+      { href: "/accounts/term/", label: "Dönem sonu", icon: CalendarSyncIcon, show: accountAdmin },
       { href: "/accounts/staff/", label: "Personel", icon: UsersIcon, show: accountAdmin },
       { href: "/accounts/history/", label: "Geçmiş", icon: HistoryIcon, show: accountAdmin },
     ],

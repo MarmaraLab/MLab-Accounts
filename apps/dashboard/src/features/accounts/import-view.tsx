@@ -175,15 +175,19 @@ function Preview({
   const { mutate } = useSWRConfig()
   const [confirm, setConfirm] = useState("")
   const [busy, setBusy] = useState(false)
+  const [remove, setRemove] = useState(false)
   const disabling = preview.disable.length
+  const replaced = preview.replace.length
+  const closing = disabling + replaced // what the server wants typed
   const changes = preview.create.length + preview.move.length + preview.reactivate.length + disabling
-  const confirmed = disabling === 0 || confirm.trim() === String(disabling)
+  const confirmed = closing === 0 || confirm.trim() === String(closing)
 
   async function apply() {
     setBusy(true)
     try {
       const out = await send<Outcome>("POST", `${ACCOUNTS}/import/${preview.id}/apply`, {
-        confirm: disabling ? Number(confirm.trim()) : undefined,
+        confirm: closing ? Number(confirm.trim()) : undefined,
+        remove,
       })
       await mutate((key) => typeof key === "string" && key.startsWith(ACCOUNTS))
       onApplied(out)
@@ -234,6 +238,17 @@ function Preview({
       ),
     },
     {
+      value: "replace",
+      label: "Numarası yeni öğrenciye geçen",
+      count: replaced,
+      body: (
+        <Rows
+          head={["Kullanıcı adı", "Silinecek", "Ayrıldığı gün", "Yeni öğrenci"]}
+          rows={preview.replace.map((r) => [r.username, r.name, r.leftOn ?? "—", r.new])}
+        />
+      ),
+    },
+    {
       value: "review",
       label: "Karar bekleyen",
       count: preview.review.length,
@@ -274,18 +289,40 @@ function Preview({
           Karar bekleyen satırlar Kararlar sekmesine düşer.
         </p>
       )}
-      {disabling > 0 && (
+      {closing > 0 && (
         <Alert variant="destructive">
           <TriangleAlertIcon />
-          <AlertTitle>{plural(disabling, "öğrenci")} devre dışı bırakılacak</AlertTitle>
+          <AlertTitle>
+            {[
+              disabling ? `${plural(disabling, "öğrenci")} listede yok` : "",
+              replaced ? `${plural(replaced, "eski hesap")} silinecek` : "",
+            ]
+              .filter(Boolean)
+              .join(", ")}
+          </AlertTitle>
           <AlertDescription className="grid gap-2">
-            <span>Listede yoklar. Onaylamak için {disabling} yazın.</span>
+            {disabling > 0 && (
+              <SimpleSelect
+                value={remove ? "remove" : "disable"}
+                onChange={(v) => setRemove(v === "remove")}
+                options={[
+                  { value: "disable", label: "Listede olmayanları devre dışı bırak" },
+                  { value: "remove", label: "Listede olmayanları hemen sil" },
+                ]}
+                className="w-80 max-w-full"
+                label="Listede olmayanlar"
+              />
+            )}
+            <span>
+              {(remove || replaced > 0) && "Silinen hesapların dosyaları da silinir, geri alınamaz. "}
+              Onaylamak için {closing} yazın.
+            </span>
             <Input
               className="max-w-32"
               inputMode="numeric"
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
-              aria-label={`Onaylamak için ${disabling} yazın`}
+              aria-label={`Onaylamak için ${closing} yazın`}
             />
           </AlertDescription>
         </Alert>

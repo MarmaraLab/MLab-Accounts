@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import ssl
 import struct
 import uuid
@@ -126,6 +127,20 @@ class Directory:
             self.reset_password(username, password)
             self.set_enabled(username, True)
         return self._ids(dn)
+
+    def rename_student(self, username: str, new: str, number: str) -> None:
+        """The same account (SID, groups, password) under another name. Also finishes an interrupted run."""
+        try:
+            self.conn.modify_dn(self.user_dn(username), f"CN={escape_rdn(new)}")
+        except LDAPNoSuchObjectResult:
+            if not self._exists(self.user_dn(new)):
+                raise
+        self._replace(self.user_dn(new), sAMAccountName=new, userPrincipalName=f"{new}@{self.cfg.realm}",
+                      employeeID=number, homeDirectory=f"{self.cfg.home_share}\\{new}")
+
+    def delete_student(self, username: str) -> None:
+        with contextlib.suppress(LDAPNoSuchObjectResult):  # an interrupted run got this far
+            self.conn.delete(self.user_dn(username))
 
     # Staff (ADR 0010) -------------------------------------------------------------------
 

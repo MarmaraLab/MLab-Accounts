@@ -19,10 +19,10 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0022 and 0024–0029 are accepted, 0023 is proposed.
+ADRs 0001–0022 and 0024–0029 are accepted, 0023 and 0030 are proposed.
 
-1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
-   class as yearly group membership, no email, word-based slips that must be changed).
+1. **Student identity model**: ADR 0001, with ADR 0030 (proposed): the username is the school number (item 30);
+   class as yearly group membership, no email, word-based slips that must be changed.
 2. **Auth backend**: Samba AD (Windows domain + SMB home drives) plus Authelia
    (web OIDC) plus our own school registry (ADR 0002). Validated end to end with a Windows 11 Pro
    laptop in `spikes/samba-ad-trial/`.
@@ -139,6 +139,11 @@ ADRs 0001–0022 and 0024–0029 are accepted, 0023 is proposed.
    (agent 0.14.0 sets Windows' "Allow log on locally" right), and profiles stay. Account admins authorize students in Öğrenciler.
    The classroom code opens only the shared offline account there. Making one a lab PC deletes the profiles on it. Tested with VMs (2026-12-27).
 
+30. **School numbers as usernames**: ADR 0030 (proposed). `1409` instead of `26-1409`; a number change renames the account. Accounts can be
+   deleted (AD, `H:`, registry, activity log, flags), and leavers are after a waiting period set in "Dönem sonu" (30 days, or off).
+   The same page empties everyone's `H:` except students marked "Dosyaları saklansın", also from a spreadsheet. The PC server fetches
+   deletions and renames from the registry (`/api/system/account-changes`). Old accounts: `mlab registry plain-usernames --apply`.
+
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 
 ## Repository layout
@@ -202,8 +207,10 @@ Design around these:
 - **Class changes every school year.** Store it as an enrollment (student, class, year), not
   as part of the identity. Never put it in a username or key.
 - **School numbers are (most probably) reused**, and most accounts churn yearly. Usernames are
-  therefore `{yy}-{number}` and never reissued (ADR 0001): Authelia keys OIDC `sub` by username.
-  The plain number lives in `employeeID`. Nothing keys on the number or the name.
+  the number itself, held by one account at a time (ADR 0030): a number goes to someone else only after the
+  old account, its files and everything kept under its name are deleted. Whatever new feature stores something by
+  username must also delete and rename it with the account (`Database.change_account` in the PC server). Authelia keys
+  OIDC `sub` by username, so an app for students needs another ID.
 - **Turkish names.** They contain `ç ğ ı İ ö ş ü`, can change, and can collide. Case
   conversions must be locale-aware (`tr`): plain `toLowerCase()`/`upper()` gets `I/ı` and
   `İ/i` wrong. Where ASCII is required, transliterate explicitly:
@@ -238,7 +245,7 @@ Known facts:
 - License: **AGPL-3.0** (`LICENSE`).
 - The production server will be on-site at the school.
 - Personal files are opened directly from the PCs as a drive.
-- School numbers are most probably reused; usernames are `{yy}-{number}` (ADR 0001, format
+- School numbers are most probably reused; usernames are the plain number (ADR 0030, the user's wish,
   confirmed).
 - Wi-Fi (802.1X) is a later phase: the user doesn't administer the school network yet.
 - The user owns a domain with DNS on Cloudflare (name in `CLAUDE.local.md`). The plan is to make

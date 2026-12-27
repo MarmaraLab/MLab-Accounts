@@ -35,7 +35,7 @@ from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Re
 from starlette.routing import Route
 
 from mlab_pcs import actions, admission, agentconfig, catalog, codes, connected, files, photos, raid, secondfactor, veyonkeys, winget, winupdates
-from mlab_pcs.accounts import Proxy
+from mlab_pcs.accounts import Changes, Proxy
 from mlab_pcs.auth import Authenticator
 from mlab_pcs.config import ACTIVITY_KINDS, ROLE_NAMES, UPDATE_MODES, Settings, activity_kinds, activity_text, valid_room
 from mlab_pcs.db import MESSAGE_DAYS, Database, Message, Pc, Room, SharedFile, WebSession, iso
@@ -1360,7 +1360,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             return Response("Dosya yok ya da süresi dolmuş.\n", 404, {**files.HEADERS}, "text/plain; charset=utf-8")
         return await send_file(request, f)
 
-    proxy = Proxy(settings, registry_transport)
+    proxy = Proxy(settings, registry_transport, Changes(settings, db, registry_transport))
 
     p = "/api/manage"
     return [
