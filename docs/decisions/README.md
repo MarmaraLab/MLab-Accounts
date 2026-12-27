@@ -38,6 +38,7 @@ the old one `Superseded by NNNN`.
 | 0028 | Other apps behind our sign-in                                   | Accepted |
 | 0029 | General PCs for authorized students                             | Accepted |
 | 0030 | School numbers as usernames, and deleting accounts               | Accepted |
+| 0031 | The USB stick gives out the PCs' names and addresses             | Proposed |
 
 ## Template
 

@@ -2,5 +2,8 @@
 # semicolon works too. The serial number is on the PC's label ("S/N"); hyphens don't matter.
 # Third, optional: the Wi-Fi address the network's owner has entered for the PC (ADR 0023). "MLab - Connect" checks
 # it. With MLAB_USB_SET_MAC=true it's the address the PC is given. make-usb.sh --collect makes such a list.
+# A * in place of the serial number: the stick gives that name to the next PC it hasn't seen (ADR 0031). One stick
+# per list. make-usb.sh --pairs pcs.csv LAB1-PC 1-10 makes such lines, with addresses for MLAB_USB_SET_MAC=true.
 PF-0AAAAA,LAB1-PC01
 PF-0BBBBB,LAB1-PC02,02-00-00-00-01-02
+*,LAB1-PC03

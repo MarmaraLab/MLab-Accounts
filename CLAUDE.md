@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0022 and 0024–0030 are accepted, 0023 is proposed.
+ADRs 0001–0022 and 0024–0030 are accepted, 0023 and 0031 are proposed.
 
 1. **Student identity model**: ADR 0001, with ADR 0030: the username is the school number (item 30);
    class as yearly group membership, no email, word-based slips that must be changed.
@@ -143,6 +143,8 @@ ADRs 0001–0022 and 0024–0030 are accepted, 0023 is proposed.
    deleted (AD, `H:`, registry, activity log, flags), and leavers are after a waiting period set in "Dönem sonu" (30 days, or off).
    The same page empties everyone's `H:` except students marked "Dosyaları saklansın", also from a spreadsheet. The PC server fetches
    deletions and renames from the registry (`/api/system/account-changes`). Old accounts: `mlab registry plain-usernames --apply`.
+31. **Names from the stick**: ADR 0031 (proposed). With `*` lines in `pcs.csv` (`make-usb.sh --pairs`) the stick gives each new PC the
+   next name and made-up Wi-Fi address and remembers it by serial number. One list and image per stick.
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 

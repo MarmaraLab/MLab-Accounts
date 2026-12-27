@@ -52,10 +52,14 @@ Keep a copy of `deploy/.env` away from the server: it holds the backup password.
 2. Copy `pc/usb/usb.env.example` to `pc/usb/usb.env` and fill it in. Get `mlab-agent.exe` from
    `/var/lib/mlab/usb/files/` on the server, or build it.
 3. Optional, for a whole room (ADR 0020):
-   - Names: list the PCs' serial numbers and names in `pc/usb/pcs.csv` (see `pcs.csv.example`).
+   - Names, given out by the stick (ADR 0031): `pc/make-usb.sh --pairs pc/usb/pcs.csv LAB1-PC 1-10` makes a list
+     of names with made-up Wi-Fi addresses, and `MLAB_USB_SET_MAC=true` puts them on. The first PC gets the first
+     name, and a PC installed again with the same stick keeps its own. **Every stick needs its own list and image**
+     (`11-20` for the next). Without the addresses' column the PCs keep their own.
+   - Names by serial number (ADR 0020), when it matters which PC gets which: see `pcs.csv.example`.
    - No disk page: set `MLAB_USB_ERASE_MODEL` in `usb.env` to the PCs' exact model. **A PC of that
      model started from the stick is then erased after 60 seconds**, unless someone presses Enter or
-     Esc. With a list, only the PCs on it go ahead by themselves, so use both.
+     Esc. With a list, only the PCs already on it go ahead by themselves, so use both.
 4. `pc/make-usb.sh --iso Win11.iso --agent mlab-agent.exe --out usb.img`
 5. `pc/make-usb.sh --write usb.img /dev/sdX`, for each stick (16 GB or more). It writes only to USB
    disks and asks first. Then delete `usb.img`: it holds passwords.
@@ -63,7 +67,7 @@ Keep a copy of `deploy/.env` away from the server: it holds the backup password.
 On each PC:
 
 1. Start it from the stick (F12 on a ThinkPad), with nothing else plugged in: no network cable either, or the
-   PC is on the network under a temporary name. If the disk page comes
+   PC is on the network under a temporary name. If the stick shows a name, label the PC with it and press OK. If the disk page comes
    up, delete every partition of the internal disk, choose the empty space that's left and press
    Next. **Everything on that disk is lost, and Setup deletes without asking again.** Leave the
    stick's own line, `MLAB-USB`, alone.

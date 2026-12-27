@@ -1,5 +1,5 @@
 @echo off
-rem Runs before Windows Setup on a stick that may erase the disk by itself (ADR 0020).
+rem Runs before Windows Setup on a stick that erases the disk by itself (ADR 0020) or gives out names (ADR 0031).
 rem Whatever goes wrong in start.js, Setup starts as usual and asks for the disk.
 title MLab
 rem Without this Setup waits almost 3 minutes for removable disks to be ready.

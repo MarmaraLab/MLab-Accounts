@@ -3,9 +3,11 @@
 #
 #   deploy/pc/make-usb.sh --iso Win11.iso [--env usb.env] [--pcs pcs.csv] [--agent mlab-agent.exe] [--out usb.img]
 #   deploy/pc/make-usb.sh --write usb.img /dev/sdX
+#   deploy/pc/make-usb.sh --pairs pcs.csv LAB1-PC 1-10
 #   deploy/pc/make-usb.sh --collect list.csv FOLDER...
 #
-# The first makes an image file and needs no root. The second writes it to a stick, erasing it. The third puts
+# The first makes an image file and needs no root. The second writes it to a stick, erasing it. The third makes
+# a list of names with made-up network addresses, which the stick gives out by itself (ADR 0031). The fourth puts
 # what the PCs saved on USB drives (their names and network addresses) into one list, and checks it (ADR 0023).
 # Runs on any Linux with 7z, wimlib, mtools and dosfstools; needs about 20 GB of free disk.
 set -euo pipefail
@@ -17,7 +19,7 @@ LABEL=MLAB-USB
 step() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
 die() { printf '\033[31merror: %s\033[0m\n' "$*" >&2; exit 1; }
-usage() { sed -n '2,10s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit "${1:-0}"; }
+usage() { sed -n '2,12s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit "${1:-0}"; }
 
 # --- Writing a stick -----------------------------------------------------------------------------
 
@@ -30,6 +32,12 @@ write_stick() {
   # Never an internal disk, whatever was typed.
   [ "$(lsblk -dno TRAN "$real" | tr -d ' ')" = usb ] || die "$real isn't a USB disk"
   lsblk -nro MOUNTPOINTS "$real" | grep -q . && die "$real is in use: unmount it first"
+  # Two sticks with the same names to give out would give two PCs the same one.
+  local once=''
+  if MTOOLS_SKIP_CHECK=1 mtype -i "$image@@1M" ::/mlab-names.txt > /dev/null 2>&1; then
+    once=$image.written
+    [ ! -e "$once" ] || die "this image is on a stick already, and its names are for one stick only. For another stick build an image from another list. If that stick was never used, delete $once and run this again"
+  fi
   [ "$(lsblk -bdno SIZE "$real" | tr -d ' ')" -ge "$(stat -c %s "$image")" ] || die "$real is smaller than the image"
   info=$(lsblk -dno NAME,SIZE,VENDOR,MODEL "$real")
   step "Everything on this stick will be erased:"
@@ -40,6 +48,7 @@ write_stick() {
   sudo dd if="$image" of="$real" bs=4M conv=fsync oflag=direct status=progress
   step "Checking what was written"
   sudo cmp -n "$(stat -c %s "$image")" "$image" "$real" || die "the stick doesn't match the image: try another one"
+  [ -z "$once" ] || : > "$once"
   note "The stick is ready."
 }
 
@@ -93,7 +102,8 @@ XML
 }
 
 # The PC list as "SERIAL NAME [MAC]" lines: serials in capitals without hyphens, MACs as 00-00-00-00-00-00.
-# More columns are ignored (what a PC saves has five). $2: a MAC is needed and must be made up ("set").
+# More columns are ignored (what a PC saves has five). "*" for a serial: the stick gives that name to a PC it
+# hasn't seen (ADR 0031). $2: a MAC is needed and must be made up ("set").
 pc_list() {
   local file=$1 set=${2:-} line serial name mac n=0 LC_ALL=C   # or A-Z takes Turkish letters too
   local -A serials=() names=() macs=()
@@ -101,13 +111,13 @@ pc_list() {
     n=$((n + 1))
     line=${line#$'\xef\xbb\xbf'}; line=${line//[$' \t\r"']/}; line=${line//;/,}
     [[ -z ${line//,/} || $line == '#'* ]] && continue
-    [[ $line =~ ^([A-Za-z0-9-]+),([A-Za-z0-9-]+)(,([^,]*))?(,.*)?$ ]] || die "$file, line $n: expected a serial number and a name, such as PF-0AAAAA,LAB1-PC01"
+    [[ $line =~ ^([A-Za-z0-9-]+|\*),([A-Za-z0-9-]+)(,([^,]*))?(,.*)?$ ]] || die "$file, line $n: expected a serial number and a name, such as PF-0AAAAA,LAB1-PC01"
     serial=${BASH_REMATCH[1]//-/} name=${BASH_REMATCH[2]} mac=${BASH_REMATCH[4]}
     serial=${serial^^} name=${name^^} mac=${mac//[-:.]/}; mac=${mac^^}
     # NetBIOS: 15 characters, and not digits alone.
     [[ $name =~ ^[A-Z0-9]([A-Z0-9-]{0,13}[A-Z0-9])?$ && ! $name =~ ^[0-9]+$ ]] || die "$file, line $n: $name can't be a PC's name (up to 15 letters, digits and hyphens)"
-    [ ${#serial} -ge 6 ] || die "$file, line $n: $serial is too short for a serial number"
-    [ -z "${serials[$serial]:-}" ] || die "$file, line $n: serial number $serial is there twice"
+    [ "$serial" = '*' ] || [ ${#serial} -ge 6 ] || die "$file, line $n: $serial is too short for a serial number"
+    [ "$serial" = '*' ] || [ -z "${serials[$serial]:-}" ] || die "$file, line $n: serial number $serial is there twice"
     [ -z "${names[$name]:-}" ] || die "$file, line $n: the name $name is there twice (also ${names[$name]})"
     if [ -n "$mac" ]; then
       [[ $mac =~ ^[0-9A-F]{12}$ && $mac != 000000000000 && $mac != FFFFFFFFFFFF ]] || die "$file, line $n: that isn't a network address: ${BASH_REMATCH[0]:-$mac}"
@@ -122,6 +132,24 @@ pc_list() {
     serials[$serial]=1 names[$name]=$serial
     printf '%s %s%s\n' "$serial" "$name" "$mac"
   done < "$file"
+}
+
+# A list of names for the stick to give out, each with a made-up address (ADR 0031).
+pairs() {
+  local out=$1 prefix=${2^^} first last width n b list
+  [ ! -e "$out" ] || die "$out exists already"
+  [[ $3 =~ ^([0-9]{1,4})-([0-9]{1,4})$ ]] || die "$3: expected numbers such as 1-10"
+  first=$((10#${BASH_REMATCH[1]})) last=$((10#${BASH_REMATCH[2]})) width=${#BASH_REMATCH[2]}
+  [ "$first" -le "$last" ] || die "$3: the first number is the bigger one"
+  [ "$width" -ge 2 ] || width=2
+  list=$(echo '# *,Name,Wi-Fi address: the stick gives each PC the next one. Every stick needs its own list.'
+    for ((n = first; n <= last; n++)); do
+      b=$(od -An -N5 -tx1 /dev/urandom)
+      printf '*,%s%0*d,02%s\n' "$prefix" "$width" "$n" "$(tr ' a-f' '-A-F' <<<"$b")"
+    done)
+  pc_list <(printf '%s\n' "$list") set > /dev/null
+  printf '%s\n' "$list" > "$out"
+  note "$out: $((last - first + 1)) names. Give this list to the network's owner before any of them is used."
 }
 
 # One list from what each PC saved on USB drives (usb/network.ps1): FOLDER is a drive, or its MLab-PCs folder.
@@ -154,16 +182,15 @@ collect() {
   note "$out: ${#from[@]} PCs, no name or address twice."
 }
 
-# Puts usb/boot/ in Setup's boot image, to run before Setup (ADR 0020).
-add_erase() {
+# Puts usb/boot/ in Setup's boot image, to run before Setup (ADRs 0020, 0031).
+add_start() {
   local files=$1 boot=$WORK/boot file index
   mkdir "$boot"
   sed 's/$/\r/' "$HERE/usb/boot/start.cmd" > "$boot/start.cmd"
   # UTF-16 with its mark: cscript would read anything else in the Windows language's own encoding.
   { printf '\xff\xfe'; sed 's/$/\r/' "$HERE/usb/boot/start.js" | iconv -f UTF-8 -t UTF-16LE; } > "$boot/start.js"
   sed 's/$/\r/' "$HERE/usb/boot/winpeshl.ini" > "$WORK/winpeshl.ini"
-  printf '%s\n' "$MLAB_USB_ERASE_MODEL" > "$boot/model.txt"
-  [ ! -f "$WORK/pcs.txt" ] || cp "$WORK/pcs.txt" "$boot/"
+  [ -z "$MLAB_USB_ERASE_MODEL" ] || printf '%s\n' "$MLAB_USB_ERASE_MODEL" > "$boot/model.txt"
   answers '<ImageInstall><OSImage><InstallTo><DiskID>@DISK@</DiskID><PartitionID>3</PartitionID></InstallTo></OSImage></ImageInstall>' > "$boot/answers-disk.xml"
   index=$(wimlib-imagex info "$files/sources/boot.wim" | sed -n 's/^Boot Index: *//p')
   chmod u+w "$files/sources/boot.wim"
@@ -202,9 +229,13 @@ build() {
   trap 'rm -rf "$WORK"' EXIT
   if [ -n "$pcs" ]; then
     [ -f "$pcs" ] || die "no such PC list: $pcs"
-    pc_list "$pcs" "$([ "$MLAB_USB_SET_MAC" = false ] || echo set)" > "$WORK/pcs.txt"
-    [ -s "$WORK/pcs.txt" ] || die "$pcs has no PCs in it"
-    note "$(wc -l < "$WORK/pcs.txt") PCs on the list"
+    pc_list "$pcs" "$([ "$MLAB_USB_SET_MAC" = false ] || echo set)" > "$WORK/list.txt"
+    [ -s "$WORK/list.txt" ] || die "$pcs has no PCs in it"
+    sed -n 's/^\* //p' "$WORK/list.txt" > "$WORK/names.txt"
+    grep -v '^\*' "$WORK/list.txt" > "$WORK/pcs.txt" || true
+    # Whose address would it be? Only made-up ones can be on the list before the PC is known.
+    [ "$MLAB_USB_SET_MAC" = true ] || ! grep -q ' ' "$WORK/names.txt" || die "$pcs has addresses for PCs without a serial number: that needs MLAB_USB_SET_MAC=true"
+    note "$(wc -l < "$WORK/pcs.txt") PCs on the list, $(wc -l < "$WORK/names.txt") names to give out"
   fi
   local files=$WORK/files source index kit
   step "Unpacking the ISO"
@@ -238,8 +269,12 @@ build() {
   printf '{"domain": "%s", "server": "%s", "setMac": %s}\n' "$MLAB_USB_DOMAIN" "$MLAB_USB_SERVER" "$MLAB_USB_SET_MAC" > "$kit/kit.json"
   [ -z "$MLAB_USB_WIFI_SSID" ] || wifi_profile > "$kit/wifi.xml"
   [ -z "$pcs" ] || cp "$WORK/pcs.txt" "$kit/"
+  if [ -s "$WORK/names.txt" ]; then
+    cp "$WORK/names.txt" "$files/mlab-names.txt"
+    note "This image is for one stick: another one would give out the same names."
+  fi
+  if [ -n "$MLAB_USB_ERASE_MODEL" ] || [ -s "$WORK/names.txt" ]; then add_start "$files"; fi
   if [ -n "$MLAB_USB_ERASE_MODEL" ]; then
-    add_erase "$files"
     note "A \"$MLAB_USB_ERASE_MODEL\" started from this stick is erased without the disk page."
   fi
 
@@ -261,6 +296,7 @@ iso='' settings=$HERE/usb/usb.env agent=$HERE/../../apps/lab-pcs/agent/dist/mlab
 while [ $# -gt 0 ]; do
   case $1 in
     --write) [ $# -eq 3 ] || usage 1; write_stick "$2" "$3"; exit ;;
+    --pairs) [ $# -eq 4 ] || usage 1; pairs "$2" "$3" "$4"; exit ;;
     --collect) [ $# -ge 3 ] || usage 1; collect "${@:2}"; exit ;;
     --iso|--env|--pcs|--agent|--out)
       [ $# -ge 2 ] || usage 1
