@@ -1,14 +1,14 @@
-# The desktop shortcut "MLab - Connect" on a PC installed from the MLab USB stick (ADR 0023). Saves this
+﻿# The desktop shortcut "MLab - Wi-Fi" on a PC installed from the MLab USB stick (ADR 0023). Saves this
 # PC's name and network addresses to a USB drive, checks them against the list the network's owner has
 # entered, and only then turns the school Wi-Fi on. The shortcut starts it as an administrator.
 $ErrorActionPreference = 'Stop'
-trap { Write-Host "error: $_" -ForegroundColor Red; Read-Host 'Press Enter to close' | Out-Null; exit 1 }
+trap { Write-Host "Hata: $_" -ForegroundColor Red; Read-Host 'Kapatmak için Enter tuşuna basın' | Out-Null; exit 1 }
 $kit = $PSScriptRoot
 function Step([string] $text) { Write-Host "==> $text" -ForegroundColor Cyan }
 function Note([string] $text) { Write-Host "    $text" }
 function Stop-Here([string] $why) {
-    Write-Host "Not connected: $why" -ForegroundColor Red
-    Read-Host 'Press Enter to close' | Out-Null
+    Write-Host "Bağlanmadı: $why" -ForegroundColor Red
+    Read-Host 'Kapatmak için Enter tuşuna basın' | Out-Null
     exit 1
 }
 . (Join-Path $kit 'network.ps1')
@@ -18,30 +18,30 @@ $settings = Get-Content (Join-Path $kit 'kit.json') -Raw | ConvertFrom-Json
 $approved = Find-Pc (@(Get-UsbFolders | ForEach-Object { "$_\pcs.csv" }) + (Join-Path $kit 'pc.txt'))
 $wifi = Get-WifiAdapter
 if ($settings.setMac -and $wifi -and $approved.Mac -and (Format-Mac $wifi.MacAddress) -ne $approved.Mac) {
-    Step 'Network address from the list'
+    Step 'Listedeki ağ adresi veriliyor'
     Set-AdapterMac $wifi $approved.Mac
     $wifi = Get-WifiAdapter
 }
 
-Step 'This PC'
+Step 'Bu bilgisayar'
 Save-Pc $env:COMPUTERNAME
-if (-not $wifi) { Stop-Here 'Windows has no Wi-Fi adapter here. Its driver may be missing.' }
+if (-not $wifi) { Stop-Here 'Windows burada Wi-Fi bağdaştırıcısı bulamadı. Sürücüsü eksik olabilir.' }
 
-Step 'The list'
+Step 'Liste'
 if ($approved -and $approved.Name -ne $env:COMPUTERNAME) {
-    Stop-Here "this PC is called $env:COMPUTERNAME, but it's $($approved.Name) in $($approved.File)"
+    Stop-Here "bu bilgisayarın adı $env:COMPUTERNAME, ama $($approved.File) içinde $($approved.Name)"
 }
 if ($approved.Mac) {
     if ($approved.Mac -ne (Format-Mac $wifi.MacAddress)) {
-        Stop-Here "the list has the address $($approved.Mac) for this PC, not $(Format-Mac $wifi.MacAddress)"
+        Stop-Here "listede bu bilgisayarın adresi $($approved.Mac), kendisininki $(Format-Mac $wifi.MacAddress)"
     }
-    Note "Name and address are as in $($approved.File)"
+    Note "Ad ve adres $($approved.File) ile aynı"
 } else {
-    Note 'There is no address for this PC in a list. Connect only if the network''s owner has entered'
-    Note 'exactly the name and address above.'
-    $typed = Read-Host "    Type this PC's name to connect, or press Enter to leave it off"
+    Note 'Hiçbir listede bu bilgisayarın adresi yok. Yalnızca ağ yöneticisi yukarıdaki adı ve adresi'
+    Note 'aynen kaydettiyse bağlanın.'
+    $typed = Read-Host '    Bağlanmak için bu bilgisayarın adını yazın, vazgeçmek için Enter tuşuna basın'
     if ("$typed".Trim() -ne $env:COMPUTERNAME) {
-        Stop-Here 'nothing was changed'
+        Stop-Here 'hiçbir şey değişmedi'
     }
 }
 
@@ -50,10 +50,10 @@ $file = Join-Path $kit 'wifi.xml'
 if (Test-Path $file) {
     Start-Service WlanSvc
     & netsh.exe wlan add profile "filename=$file" user=all
-    if ($LASTEXITCODE -ne 0) { Stop-Here 'Windows did not take the Wi-Fi settings' }
+    if ($LASTEXITCODE -ne 0) { Stop-Here 'Windows, Wi-Fi ayarlarını kabul etmedi' }
     Remove-Item $file   # it has the password in it; Windows keeps its own copy, encrypted
-    Write-Host 'It connects by itself now.' -ForegroundColor Green
+    Write-Host 'Artık kendiliğinden bağlanır.' -ForegroundColor Green
 } else {
-    Write-Host 'The stick had no Wi-Fi password: choose the network by hand, or it is set up already.' -ForegroundColor Green
+    Write-Host 'USB bellekte Wi-Fi şifresi yoktu: ağı elle seçin. Zaten kurulduysa bir şey yapmanız gerekmez.' -ForegroundColor Green
 }
-Read-Host 'Press Enter to close' | Out-Null
+Read-Host 'Kapatmak için Enter tuşuna basın' | Out-Null

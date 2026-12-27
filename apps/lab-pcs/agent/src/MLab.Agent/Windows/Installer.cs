@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.ServiceProcess;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Win32;
@@ -18,12 +19,13 @@ internal static class Installer
 
     public static int Install(string[] args)
     {
+        Console.OutputEncoding = Encoding.UTF8; // the messages are Turkish, whatever Windows' language is
         string? server = null;
         for (var i = 0; i < args.Length; i++)
             if (args[i] == "--server" && i + 1 < args.Length) server = args[++i];
         if (server is not null && !(Uri.TryCreate(server, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps))
         {
-            Console.Error.WriteLine("--server must be an https:// URL");
+            Console.Error.WriteLine("--server bir https:// adresi olmalı");
             return 2;
         }
 
@@ -36,7 +38,7 @@ internal static class Installer
             Stop(service);
             Directory.CreateDirectory(Paths.InstallDir);
             CopyWhenFree(source, Target);
-            Console.WriteLine($"Installed {AgentWorker.Version} to {Target}");
+            Console.WriteLine($"Ajan {AgentWorker.Version} kuruldu: {Target}");
         }
         if (server is not null)
         {
@@ -57,7 +59,7 @@ internal static class Installer
         using var installed = Find()!;
         if (changed || server is not null) Stop(installed);
         Start(installed);
-        Console.WriteLine("MLabAgent is running.");
+        Console.WriteLine("Ajan çalışıyor.");
         return 0;
     }
 
@@ -65,6 +67,7 @@ internal static class Installer
     /// and the closed folders.</summary>
     public static int Uninstall()
     {
+        Console.OutputEncoding = Encoding.UTF8;
         WinSelfUpdate.Cancel();
         using var service = Find();
         Stop(service);
@@ -75,13 +78,13 @@ internal static class Installer
         if (state.SignInBefore is { } couldSignIn)
         {
             try { new WinSignInRights().Write(couldSignIn); }
-            catch (Exception e) { Console.Error.WriteLine($"Couldn't let everyone sign in again (secpol.msc, Allow log on locally): {e.Message}"); }
+            catch (Exception e) { Console.Error.WriteLine($"Giriş yeniden herkese açılamadı (secpol.msc, Yerel olarak oturum açmaya izin ver): {e.Message}"); }
         }
         if (state.UpdatesManaged) new WinUpdates().SetManaged(false);
         if (state.RecoveryOff)
         {
             try { new WinRecovery().Set(true); }
-            catch (Exception e) { Console.Error.WriteLine($"Couldn't turn Windows' recovery environment back on (reagentc /enable): {e.Message}"); }
+            catch (Exception e) { Console.Error.WriteLine($"Windows kurtarma ortamı yeniden açılamadı (reagentc /enable): {e.Message}"); }
         }
         if (state.WebLogOn) new WinActivity().SetWebLog(false); // stops and clears the DNS log
         var shared = new WinSharedFolders();
@@ -95,21 +98,21 @@ internal static class Installer
             catch (Exception e)
             {
                 notReopened++;
-                Console.Error.WriteLine($"Couldn't put back the permissions of {folder}: {e.Message}");
+                Console.Error.WriteLine($"{folder} klasörünün izinleri geri konamadı: {e.Message}");
             }
         }
         if (service is not null) Sc($"delete {ServiceName}");
         if (notReopened > 0)
         {
             // The state holds the original permissions: keep it so that a second run can retry.
-            Console.Error.WriteLine($"MLabAgent removed, but {Paths.StateDir} is kept until the folders above are reopened: run uninstall again.");
+            Console.Error.WriteLine($"Ajan kaldırıldı, ama yukarıdaki klasörler açılana kadar {Paths.StateDir} duruyor: kaldırmayı tekrar çalıştırın.");
             return 1;
         }
         if (Directory.Exists(Paths.StateDir)) Directory.Delete(Paths.StateDir, recursive: true);
         if (Directory.Exists(WinWallpaper.Dir)) Directory.Delete(WinWallpaper.Dir, recursive: true);
         WinSelfUpdate.Remove();
         if (Directory.Exists(WinApps.Dir)) Directory.Delete(WinApps.Dir, recursive: true); // apps it installed stay
-        Console.WriteLine("MLabAgent removed. The Wi-Fi filter is lifted, the offline account disabled, closed folders reopened, and any DNS log cleared.");
+        Console.WriteLine("Ajan kaldırıldı. Yaptığı kısıtlamalar da geri alındı.");
         if (!string.Equals(Environment.ProcessPath, Target, StringComparison.OrdinalIgnoreCase) && File.Exists(Target))
             File.Delete(Target);
         return 0;

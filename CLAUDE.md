@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0022 and 0024–0028 are accepted, 0023 and 0029 are proposed.
+ADRs 0001–0022 and 0024–0029 are accepted, 0023 is proposed.
 
 1. **Student identity model**: ADR 0001 (never-reused `{yy}-{number}` usernames,
    class as yearly group membership, no email, word-based slips that must be changed).
@@ -100,7 +100,7 @@ ADRs 0001–0022 and 0024–0028 are accepted, 0023 and 0029 are proposed.
    automatic updates off and installs only released ones: test PCs at once, the others 21 days later or
    when an admin approves, by a setting in the dashboard (Güncellemeler). Held if a test PC fails.
 19. **Installing Windows**: ADR 0019. `deploy/pc/make-usb.sh` makes a USB stick from Microsoft's
-   normal ISO: Education without activation, the school Wi-Fi, a local admin and a "MLab - Join" shortcut.
+   normal ISO: Education without activation, the school Wi-Fi, a local admin and a "MLab - Kurulum" shortcut.
 20. **Installing without anyone at the PC**: ADR 0020. The stick is needed only until the first
    restart, names come from a serial number list (`pcs.csv`), and with `MLAB_USB_ERASE_MODEL` a PC of
    exactly that model is erased after a 60-second countdown instead of Setup's disk page.
@@ -113,7 +113,7 @@ ADRs 0001–0022 and 0024–0028 are accepted, 0023 and 0029 are proposed.
    writes nginx's site file (`deploy/nginx/mlab.conf`). Password sign-in, staff only, no agents' API.
    Tested in a VM (2026-12-24), not through Cloudflare.
 23. **Network identity**: ADR 0023 (proposed). The school's network ties each PC's address to its name, so the USB stick leaves the
-   Wi-Fi off until "MLab - Connect" finds both in `pcs.csv`; `make-usb.sh --collect` builds that list from USB drives, and
+   Wi-Fi off until "MLab - Wi-Fi" finds both in `pcs.csv`; `make-usb.sh --collect` builds that list from USB drives, and
    `MLAB_USB_SET_MAC` (off) gives PCs the list's addresses. Agent 0.13.1 turns Windows' recovery environment ("Reset this PC") off on lab PCs.
 24. **Sign-in page**: ADR 0024. Our own page (`apps/dashboard`, `/giris/`) at Authelia's address, through a small nginx
    (`deploy/web/`, service `signin`); Authelia moved to the loopback and still checks passwords and codes. Its own page
@@ -135,7 +135,7 @@ ADRs 0001–0022 and 0024–0028 are accepted, 0023 and 0029 are proposed.
    the nginx in front of Authelia asks the PC server (`mlab_pcs/connected.py`, `/_mlab/`) before every request and passes on
    `X-MLab-User`. Teachers and lab admins only. Who may come in, second factor included, is decided in `mlab_pcs/admission.py`,
    for the dashboard too. Tested in a VM (2026-12-25).
-29. **General PCs**: ADR 0029 (proposed). A third PC role, `general`: only staff and students in "MLab General PC Users" sign in
+29. **General PCs**: ADR 0029. A third PC role, `general`: only staff and students in "MLab General PC Users" sign in
    (agent 0.14.0 sets Windows' "Allow log on locally" right), and profiles stay. Account admins authorize students in Öğrenciler.
    The classroom code opens only the shared offline account there. Making one a lab PC deletes the profiles on it. Tested with VMs (2026-12-27).
 

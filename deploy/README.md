@@ -72,12 +72,12 @@ On each PC:
    the PC on.
 3. After 15 to 20 minutes it signs in by itself. If it isn't on the list it asks for its name (press
    Esc if the Start menu covers the window). Then it restarts.
-4. If the network has a list of PCs (ADR 0023): plug any USB drive in and run "MLab - Connect" on the desktop. It
+4. If the network has a list of PCs (ADR 0023): plug any USB drive in and run "MLab - Wi-Fi" on the desktop. It
    saves the PC's name and Wi-Fi address there. Leave the question empty for now. After the last PC,
    `pc/make-usb.sh --collect list.csv /run/media/you/DRIVE...` makes one list for the network's owner.
-5. Once they've entered it, copy the list as `pcs.csv` into the drive's `MLab-PCs` folder and run "MLab - Connect" on
+5. Once they've entered it, copy the list as `pcs.csv` into the drive's `MLab-PCs` folder and run "MLab - Wi-Fi" on
    each PC again, with the drive in: it checks the PC against the list and turns the Wi-Fi on.
-6. Let Windows Update finish. Then run "MLab - Join" on the desktop: it does what
+6. Let Windows Update finish. Then run "MLab - Kurulum" on the desktop: it does what
    the next section describes.
 
 Once the school has its Education key, on each PC as an administrator: `slmgr /ipk <key>`, then
@@ -86,7 +86,7 @@ Once the school has its Education key, on each PC as an administrator: `slmgr /i
 ## Putting a PC on the domain
 
 Copy `/var/lib/mlab/usb/` from the server to a USB stick: `bootstrap.sh` puts the agent (built from this
-checkout), the scripts and this server's address there. On each PC, **double-click `join.cmd`**. It asks:
+checkout), the scripts and this server's address there. On each PC, **double-click `join.cmd`**. It asks, in Turkish:
 
 - for administrator rights;
 - whether it's a lab, general (ADR 0029) or teacher PC, and whether it's one of this name reinstalled (the domain has its account already);

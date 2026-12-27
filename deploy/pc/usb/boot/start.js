@@ -2,6 +2,7 @@
 // partitions the disk and leaves answers.xml, the answer file with that disk in it, for start.cmd.
 // If not, or if anything is unexpected, it leaves nothing: Setup then asks for the disk.
 // Exit code 10: turn the PC off.
+// make-usb.sh turns this file into UTF-16, so cscript reads the Turkish letters in any Windows.
 var fso = new ActiveXObject('Scripting.FileSystemObject');
 var shell = new ActiveXObject('WScript.Shell');
 var wmi = GetObject('winmgmts:\\\\.\\root\\cimv2');
@@ -32,7 +33,7 @@ function diskpart(lines) {
 // Runs once the disk page can't be skipped, saying why.
 function askInstead(why) {
   WScript.Echo(why);
-  WScript.Echo('Setup will ask which disk to install on.');
+  WScript.Echo('Kurulum, hangi diske kurulacağını soracak.');
   WScript.Sleep(5000);
   WScript.Quit(0);
 }
@@ -87,35 +88,35 @@ function main() {
   var wanted = trim(read(HERE + 'model.txt')).toUpperCase();
   var models = [trim(product.Version), trim(system.SystemFamily), trim(system.Model)], model = '';
   for (var i = 0; i < models.length; i++) if (models[i].toUpperCase() === wanted) model = models[i];
-  if (!model) askInstead('This PC is a "' + models.join('" / "') + '", not the model this stick erases by itself.');
+  if (!model) askInstead('Bu bilgisayar "' + models.join('" / "') + '": USB belleğin kendiliğinden sildiği model değil.');
 
   var stick = stickDisk();
-  if (stick < 0) askInstead('The stick could not be told apart from the other disks.');
+  if (stick < 0) askInstead('USB bellek diğer disklerden ayırt edilemedi.');
   var disk = onlyDisk(stick);
-  if (!disk) askInstead('This PC does not have exactly one internal disk, or something else is plugged in.');
+  if (!disk) askInstead('Bu bilgisayarda tek bir dahili disk yok ya da başka bir aygıt takılı.');
 
   var hasList = fso.FileExists(HERE + 'pcs.txt'), name = nameFor(serial);
-  var about = 'PC:  ' + model + ', serial number ' + (serial || 'unknown') +
-    '\nName:  ' + (name || (hasList ? 'NOT ON THE LIST' : 'asked later')) +
+  var about = 'Bilgisayar:  ' + model + ', seri no ' + (serial || 'bilinmiyor') +
+    '\nAd:  ' + (name || (hasList ? 'LİSTEDE YOK' : 'sonra sorulacak')) +
     '\nDisk:  ' + trim(disk.Model) + ', ' + gb(disk) + '\n\n';
 
   // Also what stops a PC that starts from the stick again, halfway through, from being erased in a loop.
   if (alreadyInstalled(disk.Index)) {
-    var again = shell.Popup(about + 'Windows was already put on this PC from this stick.\n\n' +
-      'To keep it: take the stick out, then press Cancel. The PC turns off.\n' +
-      'To ERASE it and install again: press OK.', 0, 'MLab', OK_CANCEL + WARNING + SECOND_BUTTON + ON_TOP);
+    var again = shell.Popup(about + 'Bu bilgisayara bu USB bellekten Windows zaten kuruldu.\n\n' +
+      'Kalsın: USB belleği çıkarın, sonra İptal (Cancel) deyin. Bilgisayar kapanır.\n' +
+      'SİLİP yeniden kurmak için: Tamam (OK) deyin.', 0, 'MLab', OK_CANCEL + WARNING + SECOND_BUTTON + ON_TOP);
     if (again !== 1) WScript.Quit(10);
   } else {
     // With a list, only the PCs on it start by themselves.
     var wait = hasList && !name ? 0 : SECONDS;
-    var answer = shell.Popup(about + 'EVERYTHING ON THIS DISK WILL BE ERASED, and Windows installed.\n\n' +
-      (wait ? 'This starts by itself in ' + wait + ' seconds.\n' : 'This PC is not on the list, so it waits for you.\n') +
-      'OK:  erase and install now.\nCancel:  do not erase, let me choose the disk.',
+    var answer = shell.Popup(about + 'BU DİSKTEKİ HER ŞEY SİLİNECEK ve Windows kurulacak.\n\n' +
+      (wait ? wait + ' saniye sonra kendiliğinden başlar.\n' : 'Bu bilgisayar listede olmadığı için sizi bekliyor.\n') +
+      'Tamam (OK):  şimdi sil ve kur.\nİptal (Cancel):  silme, diski ben seçeyim.',
       wait, 'MLab', OK_CANCEL + WARNING + SECOND_BUTTON + ON_TOP);
-    if (answer !== 1 && !(wait && answer === -1)) askInstead('Nothing was erased.');
+    if (answer !== 1 && !(wait && answer === -1)) askInstead('Hiçbir şey silinmedi.');
   }
 
-  WScript.Echo('Erasing disk ' + disk.Index + ' (' + trim(disk.Model) + ')...');
+  WScript.Echo('Disk ' + disk.Index + ' siliniyor (' + trim(disk.Model) + ')...');
   // Microsoft's own layout for UEFI PCs, the recovery partition last.
   if (!diskpart(['select disk ' + disk.Index, 'clean', 'convert gpt',
       'create partition efi size=300', 'format quick fs=fat32 label=System', 'assign letter=S',
@@ -124,7 +125,7 @@ function main() {
       'create partition primary', 'format quick fs=ntfs label=Recovery',
       'set id=de94bba4-06d1-4d40-a16a-bfd50179d6ac', 'gpt attributes=0x8000000000000001'])) {
     WScript.Echo(read(HERE + 'diskpart.log'));
-    askInstead('The disk could not be prepared.');
+    askInstead('Disk hazırlanamadı.');
   }
   write('S:\\mlab-usb.txt', 'Windows was installed here from the MLab USB stick (ADR 0020).\r\n');
   diskpart(['select disk ' + disk.Index, 'select partition 1', 'remove letter=S']);

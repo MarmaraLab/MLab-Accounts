@@ -13,11 +13,11 @@
 
 ## Decision
 
-- **The Wi-Fi stays off after the install.** A desktop shortcut, "MLab - Connect", turns it on once this PC's name and
+- **The Wi-Fi stays off after the install.** A desktop shortcut, "MLab - Wi-Fi", turns it on once this PC's name and
   Wi-Fi address match the approved list: `pcs.csv`, on the stick or, newer, in `MLab-PCs` on any USB drive. If they
   don't match, it says why and stays off. Without an address in a list, someone has to type the PC's name to confirm.
 - **Each PC saves its line** (serial number, name, addresses) on every USB drive that's in, at the end of the install and
-  at each "MLab - Connect". `make-usb.sh --collect` makes one list of them, for the network's owner, and refuses one in
+  at each "MLab - Wi-Fi". `make-usb.sh --collect` makes one list of them, for the network's owner, and refuses one in
   which a name or an address is there twice. One stick is enough: any other drive can collect.
 - **Random hardware addresses are off** in the stick's Wi-Fi settings, as in the agent's.
 - **Adapters on USB are left out:** their address moves with them from PC to PC.
@@ -33,7 +33,7 @@
 ## Consequences
 
 - One more step on each PC, and nobody has to be fast: a PC that isn't registered yet stays off the network.
-- "MLab - Connect" can't stop someone with the administrator's password from joining the Wi-Fi by hand.
+- "MLab - Wi-Fi" can't stop someone with the administrator's password from joining the Wi-Fi by hand.
 - **A made-up address lives in Windows only.** Installing Windows again, a reset, another system started from USB or
   sometimes a new driver brings the PC's own address back. So with `MLAB_USB_SET_MAC` the PCs' own addresses should come off
   the list, and the names must stay as they are.
@@ -47,7 +47,7 @@
 ## Tested
 
 - In a Windows 11 VM with no network: a full install without anyone at it (name from the list, both shortcuts, its line on a USB
-  drive); changing an adapter's address and back; every outcome of "MLab - Connect", with a stand-in for the Wi-Fi adapter.
+  drive); changing an adapter's address and back; every outcome of "MLab - Wi-Fi", with a stand-in for the Wi-Fi adapter.
 - On a joined Windows 11 VM: the agent updated itself, turned the recovery environment off, and Shift + Restart no longer offered
   the reset.
 - **Not yet:** a real Wi-Fi adapter, neither connecting nor taking a made-up address.

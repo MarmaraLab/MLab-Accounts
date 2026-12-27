@@ -1,6 +1,6 @@
 # 0029: General PCs for authorized students
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-27
 
 ## Context

@@ -1,4 +1,4 @@
-# What first-logon.ps1 and connect.ps1 share (ADR 0023): this PC as the network sees it, its line in the
+﻿# What first-logon.ps1 and connect.ps1 share (ADR 0023): this PC as the network sees it, its line in the
 # list of PCs, and the copy of both on a USB drive.
 
 function Format-Mac([string] $mac) {
@@ -44,7 +44,7 @@ function Set-AdapterMac($adapter, [string] $mac) {
     $class = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
     $key = Get-ChildItem $class -ErrorAction SilentlyContinue |
         Where-Object { $_.GetValue('NetCfgInstanceId') -eq $adapter.InterfaceGuid } | Select-Object -First 1
-    if (-not $key) { throw "no settings found for $($adapter.InterfaceDescription)" }
+    if (-not $key) { throw "$($adapter.InterfaceDescription) için ayar bulunamadı" }
     Set-ItemProperty $key.PSPath -Name NetworkAddress -Value ($mac -replace '-') -Type String
     Restart-NetAdapter -Name $adapter.Name -Confirm:$false
     foreach ($try in 1..15) {
@@ -52,7 +52,7 @@ function Set-AdapterMac($adapter, [string] $mac) {
         $now = Get-NetAdapter -Name $adapter.Name -ErrorAction SilentlyContinue
         if ($now -and (Format-Mac $now.MacAddress) -eq $mac) { return }
     }
-    throw "$($adapter.InterfaceDescription) did not take the address $mac"
+    throw "$($adapter.InterfaceDescription) $mac adresini almadı"
 }
 
 # This PC's line, for pcs.csv: serial number, name, Wi-Fi address, then for information the Wi-Fi
@@ -67,17 +67,17 @@ function Get-PcLine([string] $name) {
 function Save-Pc([string] $name) {
     $line = Get-PcLine $name
     $part = $line -split ','
-    Note "Name:           $($part[1])"
-    Note "Serial number:  $($part[0])"
-    Note "Wi-Fi address:  $(if ($part[2]) { $part[2] } else { 'no Wi-Fi adapter found' })"
-    if ($part[2] -ne $part[3]) { Note "  (its own:      $($part[3]))" }
-    if ($part[4]) { Note "Wired address:  $($part[4])" }
-    if (-not $part[0]) { Note 'Not saved: this PC gives no serial number. Write the lines above down.'; return }
+    Note "Ad:             $($part[1])"
+    Note "Seri numarası:  $($part[0])"
+    Note "Wi-Fi adresi:   $(if ($part[2]) { $part[2] } else { 'Wi-Fi bağdaştırıcısı yok' })"
+    if ($part[2] -ne $part[3]) { Note "  (kendi adresi: $($part[3]))" }
+    if ($part[4]) { Note "Kablolu adresi: $($part[4])" }
+    if (-not $part[0]) { Note 'Kaydedilmedi: bu bilgisayar seri numarası vermiyor. Yukarıdaki satırları not alın.'; return }
     foreach ($folder in Get-UsbFolders) {
         try {
             New-Item -ItemType Directory -Force $folder -ErrorAction Stop | Out-Null
             [IO.File]::WriteAllText("$folder\$($part[0]).csv", "$line`r`n")
-            Write-Host "    Saved to $folder" -ForegroundColor Green
-        } catch { Note "Could not write to ${folder}: $($_.Exception.Message)" }
+            Write-Host "    Kaydedildi: $folder" -ForegroundColor Green
+        } catch { Note "${folder} klasörüne yazılamadı: $($_.Exception.Message)" }
     }
 }

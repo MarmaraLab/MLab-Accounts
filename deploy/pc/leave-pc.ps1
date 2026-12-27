@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Undoes join-pc.ps1: takes a PC off the MLab domain, as an administrator (or double-click leave.cmd).
 
@@ -18,13 +18,13 @@ $ErrorActionPreference = 'Stop'
 
 function Step([string] $text) { Write-Host "==> $text" -ForegroundColor Cyan }
 # Started by leave.cmd, the window closes when the script ends.
-function Finish([int] $code) { if (-not $Restart) { Read-Host 'Press Enter to close' | Out-Null }; exit $code }
-function Fail([string] $text) { Write-Host "error: $text" -ForegroundColor Red; Finish 1 }
+function Finish([int] $code) { if (-not $Restart) { Read-Host 'Kapatmak için Enter tuşuna basın' | Out-Null }; exit $code }
+function Fail([string] $text) { Write-Host "Hata: $text" -ForegroundColor Red; Finish 1 }
 trap { Fail "$_" }
 
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Fail 'run this from an administrator PowerShell'
+    Fail 'bunu yönetici olarak açılmış PowerShell ile çalıştırın'
 }
 $computer = Get-CimInstance Win32_ComputerSystem
 
@@ -35,39 +35,39 @@ if ($computer.PartOfDomain) {
     $members = @(([ADSI] "WinNT://$env:COMPUTERNAME/$group,group").Invoke('Members')) |
         ForEach-Object { $_.GetType().InvokeMember('ADsPath', 'GetProperty', $null, $_, $null) }
     $admins = @(Get-LocalUser | Where-Object Enabled | Where-Object { $members -like "*/$env:COMPUTERNAME/$($_.Name)" })
-    if (-not $admins) { Fail 'no local administrator account is enabled: nobody could sign in afterwards. Make one first.' }
-    Write-Host "This PC, $env:COMPUTERNAME, leaves $($computer.Domain). After that, only local accounts can sign in."
-    Write-Host "Local administrators: $($admins.Name -join ', ')" -ForegroundColor Yellow
-    if (-not $Restart -and (Read-Host "Do you know one's password? (y/N)") -notmatch '^[yYeE]') { Fail 'stopped, nothing changed' }
+    if (-not $admins) { Fail 'etkin bir yerel yönetici hesabı yok: sonrasında kimse oturum açamaz. Önce bir tane oluşturun.' }
+    Write-Host "$env:COMPUTERNAME, $($computer.Domain) etki alanından çıkacak. Sonrasında yalnızca yerel hesaplar oturum açabilir."
+    Write-Host "Yerel yöneticiler: $($admins.Name -join ', ')" -ForegroundColor Yellow
+    if (-not $Restart -and (Read-Host 'Birinin şifresini biliyor musunuz? (e/H)') -notmatch '^[eEyY]') { Fail 'durduruldu, hiçbir şey değişmedi' }
 }
 
 $agent = Join-Path $env:ProgramFiles 'MLab\Agent\mlab-agent.exe'
 if (Test-Path $agent) {
-    Step 'Removing the agent'
+    Step 'Ajan kaldırılıyor'
     & $agent uninstall
-    if ($LASTEXITCODE -ne 0) { Fail "mlab-agent uninstall failed ($LASTEXITCODE): run this again" }
+    if ($LASTEXITCODE -ne 0) { Fail "ajan kaldırılamadı ($LASTEXITCODE): bunu tekrar çalıştırın" }
     Remove-Item (Split-Path $agent) -Recurse -Force
     Remove-Item 'HKLM:\SOFTWARE\MLab\Agent' -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 if ($computer.PartOfDomain) {
-    Step "Leaving $($computer.Domain)"
+    Step "$($computer.Domain) etki alanından çıkılıyor"
     # Not Remove-Computer: it wants a domain account, to disable the PC's account there.
     $r = Invoke-CimMethod $computer -MethodName UnjoinDomainOrWorkgroup -Arguments @{ FUnjoinOptions = [uint32] 0 }
-    if ($r.ReturnValue -ne 0) { Fail "Windows couldn't leave the domain (error $($r.ReturnValue))" }
+    if ($r.ReturnValue -ne 0) { Fail "Windows etki alanından çıkamadı (hata $($r.ReturnValue))" }
 }
 
-Step 'Removing the DNS rule'
+Step 'DNS kuralı kaldırılıyor'
 Get-DnsClientNrptRule | Where-Object Comment -eq 'MLab' | Remove-DnsClientNrptRule -Force
 Clear-DnsClientCache
 
 # As in join-pc.ps1: a restart that cuts an update off can leave the PC unable to boot.
 if (Get-Process TiWorker -ErrorAction SilentlyContinue) {
-    Write-Host 'Done, but Windows is installing updates: let them finish, then restart from the Start menu.' -ForegroundColor Yellow
+    Write-Host 'Bitti, ama Windows güncelleme kuruyor: bitmesini bekleyin, sonra Başlat menüsünden yeniden başlatın.' -ForegroundColor Yellow
 } elseif ($Restart) {
-    Step 'Restarting'
+    Step 'Yeniden başlatılıyor'
     Restart-Computer -Force
 } else {
-    Write-Host 'Done. Restart the PC to finish.' -ForegroundColor Green
+    Write-Host 'Bitti. Tamamlamak için bilgisayarı yeniden başlatın.' -ForegroundColor Green
 }
 Finish 0

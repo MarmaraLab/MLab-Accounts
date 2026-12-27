@@ -36,7 +36,7 @@ try
 }
 catch (UnauthorizedAccessException)
 {
-    Console.Error.WriteLine("Run this from an administrator prompt.");
+    Console.Error.WriteLine("Bunu yönetici olarak açılmış bir komut satırından çalıştırın.");
     return 5;
 }
 

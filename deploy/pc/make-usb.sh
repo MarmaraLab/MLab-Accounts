@@ -158,7 +158,9 @@ collect() {
 add_erase() {
   local files=$1 boot=$WORK/boot file index
   mkdir "$boot"
-  for file in start.cmd start.js; do sed 's/$/\r/' "$HERE/usb/boot/$file" > "$boot/$file"; done
+  sed 's/$/\r/' "$HERE/usb/boot/start.cmd" > "$boot/start.cmd"
+  # UTF-16 with its mark: cscript would read anything else in the Windows language's own encoding.
+  { printf '\xff\xfe'; sed 's/$/\r/' "$HERE/usb/boot/start.js" | iconv -f UTF-8 -t UTF-16LE; } > "$boot/start.js"
   sed 's/$/\r/' "$HERE/usb/boot/winpeshl.ini" > "$WORK/winpeshl.ini"
   printf '%s\n' "$MLAB_USB_ERASE_MODEL" > "$boot/model.txt"
   [ ! -f "$WORK/pcs.txt" ] || cp "$WORK/pcs.txt" "$boot/"
