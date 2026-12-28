@@ -94,7 +94,9 @@ checkout), the scripts and this server's address there. On each PC, **double-cli
 
 - for administrator rights;
 - whether it's a lab, general (ADR 0029) or teacher PC, and whether it's one of this name reinstalled (the domain has its account already);
-- for `MLAB\Administrator`, whose password is in `/var/lib/mlab/secrets/admin.pw`.
+- for a domain account that may add PCs: `MLAB\kurulum`, whose password is `MLAB_JOIN_PASSWORD` in `deploy/.env` (ADR 0033). It
+  can only add PCs under new names. A reinstalled PC under its old name, or a server without that setting, needs
+  `MLAB\Administrator`, whose password is in `/var/lib/mlab/secrets/admin.pw`.
 
 Then restart the PC. The GPOs and the internal CA arrive, and the agent checks in.
 

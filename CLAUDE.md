@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0022 and 0024–0030 and 0032 are accepted, 0023 and 0031 are proposed.
+ADRs 0001–0022 and 0024–0030 and 0032 are accepted, 0023, 0031 and 0033 are proposed.
 
 1. **Student identity model**: ADR 0001, with ADR 0030: the username is the school number (item 30);
    class as yearly group membership, no email, word-based slips that must be changed.
@@ -149,6 +149,8 @@ ADRs 0001–0022 and 0024–0030 and 0032 are accepted, 0023 and 0031 are propos
    own logs, and keeps plugged-in PCs awake. With `MLAB_REMOTE=true` (off by default), lab admins whose session used a second
    factor run PowerShell on a PC as SYSTEM and open SSH to it for a while (Bilgisayarlar > a PC > Uzaktan, or `mlab pcs run|ssh`);
    SSH is reachable only from the server, and the agent closes it by itself (`mlab_pcs/remote.py`, `AgentLoop.Remote.cs`).
+33. **Join account**: ADR 0033 (proposed). `MLAB_JOIN_PASSWORD` makes `MLAB\kurulum`, which can only put PCs with new names on the domain; `mlab-domain seal`
+   takes each PC out of its hands about 10 minutes later. Reinstalling under an old name still needs `MLAB\Administrator`.
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 

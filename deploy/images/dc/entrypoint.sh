@@ -70,4 +70,6 @@ chronyd -x -f /etc/chrony/mlab-dc.conf
 cp /var/lib/samba/private/krb5.conf /etc/krb5.conf
 # The DC resolves through its own DNS, which forwards the rest; samba-tool gpo needs that.
 printf 'search %s\nnameserver 127.0.0.1\n' "$realm" > /etc/resolv.conf
+# PCs added with the join account are taken out of its hands once they've joined (ADR 0033).
+(while sleep 300; do /usr/local/sbin/mlab-domain seal || true; done) &
 exec samba --foreground --no-process-group --debug-stdout

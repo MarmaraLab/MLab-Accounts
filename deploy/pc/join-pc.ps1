@@ -10,8 +10,8 @@ administrator, from a folder that also holds mlab-agent.exe.
 2. Checks that the domain controller answers.
 3. Installs the agent (mlab-agent install). It waits, doing nothing, until it can reach the server.
 4. Joins the domain, into OU=LabPCs, OU=GeneralPCs or OU=TeacherPCs under OU=MLab. Asks for a domain account that
-   may join PCs (MLAB\Administrator; its password is in /var/lib/mlab/secrets/admin.pw on the server).
-   If the domain already has a PC of this name, it stops, unless -Rejoin says this is that PC
+   may join PCs: MLAB\kurulum (ADR 0033; its password is MLAB_JOIN_PASSWORD in deploy/.env), or for -Rejoin
+   MLAB\Administrator (its password is in /var/lib/mlab/secrets/admin.pw on the server). If the domain already has a PC of this name, it stops, unless -Rejoin says this is that PC
    reinstalled.
 5. Restarts, if -Restart is given, unless Windows Update is installing: cutting that off can leave
    the PC unable to boot. The join, the GPOs and the internal CA (by GPO) take effect at the
@@ -35,6 +35,7 @@ param(
     [Parameter(Mandatory)] [string] $Server,   # the server's IPv4 address (MLAB_SERVER_IP)
     [ValidateSet('lab', 'general', 'teacher')] [string] $Role = 'lab',
     [string] $Agent = (Join-Path $PSScriptRoot 'mlab-agent.exe'),
+    [string] $Account = 'Administrator',   # what the question for the domain account starts with
     [pscredential] $Credential,
     [switch] $Rejoin,   # reuse the domain's existing account for this PC's name (a reinstalled PC)
     [switch] $Restart
@@ -92,7 +93,7 @@ if ($computer.PartOfDomain) {
     $dn = "OU=$ou,OU=MLab," + (($Domain.Split('.') | ForEach-Object { "DC=$_" }) -join ',')
     Step "$Domain etki alanına katılıyor: $dn"
     if (-not $Credential) {
-        $Credential = Get-Credential -Message "Bilgisayar ekleme yetkisi olan etki alanı hesabı (ör. MLAB\Administrator)" -UserName "MLAB\Administrator"
+        $Credential = Get-Credential -Message "Bilgisayar ekleme yetkisi olan etki alanı hesabı (MLAB\$Account)" -UserName "MLAB\$Account"
     }
     # Samba refuses LDAP binds that aren't signed and sealed.
     function Ldap([string] $path) {

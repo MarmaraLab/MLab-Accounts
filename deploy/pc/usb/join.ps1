@@ -9,5 +9,7 @@ $domain = if ($kit.domain) { $kit.domain } else { Read-Host 'Etki alanı (ad.exa
 $server = if ($kit.server) { $kit.server } else { Read-Host 'Sunucunun IP adresi' }
 $role = switch -Regex (Read-Host 'Lab, genel veya öğretmen bilgisayarı? (L/g/ö)') { '^[öÖoOtT]' { 'teacher' } '^[gG]' { 'general' } default { 'lab' } }
 $rejoin = (Read-Host 'Bu adda bir bilgisayar daha önce etki alanındaydı ve bu, onun yeniden kurulmuş hali mi? (e/H)') -match '^[eEyY]'
-& (Join-Path $PSScriptRoot 'join-pc.ps1') -Domain $domain -Server $server -Role $role -Rejoin:$rejoin
+# Taking over an account that's already there is for administrators only (ADR 0033).
+$account = if ($kit.account -and -not $rejoin) { $kit.account } else { 'Administrator' }
+& (Join-Path $PSScriptRoot 'join-pc.ps1') -Domain $domain -Server $server -Role $role -Rejoin:$rejoin -Account $account
 Read-Host 'Kapatmak için Enter tuşuna basın' | Out-Null

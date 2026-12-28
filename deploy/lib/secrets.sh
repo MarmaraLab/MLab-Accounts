@@ -54,6 +54,12 @@ make_secrets() {
   once registry-svc.pw new_password
   once pcs-svc.pw new_password
   once authelia-svc.pw new_password
+  # The join account's password is typed on every PC, so it's chosen in .env (ADR 0033).
+  if [ -n "${MLAB_JOIN_PASSWORD:-}" ]; then
+    (umask 077; printf '%s\n' "$MLAB_JOIN_PASSWORD" > "$SECRETS/join.pw")
+  else
+    rm -f "$SECRETS/join.pw"
+  fi
   once registry.token openssl rand -hex 32
   once authelia-jwt openssl rand -hex 32
   once authelia-session openssl rand -hex 32

@@ -4,6 +4,7 @@
     mlab-domain ensure    OUs, password rules, groups, service accounts, SPNs, DNS records, the H:
                           share's root ACL and the GPOs in /opt/mlab/gpo
     mlab-domain keytab    the PC server's keytab, written to stdout
+    mlab-domain seal      takes the PCs the join account added out of its hands (every 5 minutes, by the entrypoint)
 
 Every step checks what's there and does only what's missing, so it runs at every bootstrap.
 Settings come from the environment (MLAB_REALM, MLAB_DOMAIN, MLAB_SERVER_IP), passwords from
@@ -21,12 +22,13 @@ import struct
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import ldb
 from samba.auth import system_session
 from samba.dcerpc import security
-from samba.ndr import ndr_unpack
+from samba.ndr import ndr_pack, ndr_unpack
 from samba.param import LoadParm
 from samba.samdb import SamDB
 
@@ -45,6 +47,7 @@ OUS = ["OU=MLab", "OU=Students,OU=MLab", "OU=Staff,OU=MLab", "OU=Classes,OU=MLab
        "OU=LabPCs,OU=MLab", "OU=GeneralPCs,OU=MLab", "OU=TeacherPCs,OU=MLab"]
 GROUPS = ["MLab Teachers", "MLab PC Admins", "MLab Account Admins", "MLab General PC Users"]
 LAB_PCS, GENERAL_PCS, MLAB_OU = "OU=LabPCs,OU=MLab", "OU=GeneralPCs,OU=MLab", "OU=MLab"
+PC_OUS = (LAB_PCS, GENERAL_PCS, "OU=TeacherPCs,OU=MLab")
 
 # (display name, file, linked to (relative to the domain), deny admins)
 GPOS = [
@@ -190,6 +193,56 @@ def ensure_registry_rights(db: SamDB) -> None:
     if sid not in acl_of(db, dn):
         add_ace(dn, f"(A;CI;GA;;;{sid})")
         log("gave mlab-registry-svc full control of OU=MLab")
+
+
+# The account that puts PCs on the domain (ADR 0033): typed on every PC, so it may do little.
+JOIN_ACCOUNT, JOIN_PASSWORD = "kurulum", "join.pw"
+COMPUTER_CLASS = "bf967a86-0de6-11d0-a285-00aa003049e2"
+JOIN_TIME = timedelta(minutes=10)   # a join is done long before
+
+
+def ensure_join_account(db: SamDB) -> None:
+    """With MLAB_JOIN_PASSWORD: an account that may make computer accounts in the PCs' OUs, and nothing more. Without
+    it the account, if there is one, is disabled."""
+    match = f"(sAMAccountName={JOIN_ACCOUNT})"
+    dn = account_dn(db, JOIN_ACCOUNT)
+    if not (SECRETS / JOIN_PASSWORD).is_file():
+        if dn and not int(db.search(base=dn, scope=ldb.SCOPE_BASE, attrs=["userAccountControl"])[0]
+                          ["userAccountControl"][0]) & 2:
+            db.disable_account(match)
+            log(f"disabled {JOIN_ACCOUNT}")
+        return
+    ensure_service_account(db, JOIN_ACCOUNT, JOIN_PASSWORD, "Puts PCs on the domain (ADR 0033)")
+    db.enable_account(match)
+    sid = sid_of(db, JOIN_ACCOUNT)
+    for ou in PC_OUS:
+        if sid not in acl_of(db, f"{ou},{BASE}"):
+            add_ace(f"{ou},{BASE}", f"(OA;;CC;{COMPUTER_CLASS};;{sid})")
+            log(f"{JOIN_ACCOUNT} may add PCs to {ou}")
+
+
+def seal() -> None:
+    """Whoever makes a computer account owns it, and could reset its password later: with the join account's password,
+    anyone could take a PC's place. So once a join is over, the PC goes to Domain Admins and the join account's
+    rights on it go."""
+    db = samdb()
+    if account_dn(db, JOIN_ACCOUNT) is None:
+        return
+    joiner = security.dom_sid(sid_of(db, JOIN_ACCOUNT))
+    admins = security.dom_sid(f"{db.get_domain_sid()}-{security.DOMAIN_RID_ADMINS}")
+    before = (datetime.now(timezone.utc) - JOIN_TIME).strftime("%Y%m%d%H%M%S.0Z")
+    for ou in PC_OUS:
+        for pc in db.search(base=f"{ou},{BASE}", expression=f"(&(objectClass=computer)(whenCreated<={before}))",
+                            attrs=["nTSecurityDescriptor", "sAMAccountName"]):
+            sd = ndr_unpack(security.descriptor, pc["nTSecurityDescriptor"][0])
+            if sd.owner_sid != joiner and not any(ace.trustee == joiner for ace in sd.dacl.aces):
+                continue
+            sd.owner_sid = admins
+            sd.dacl_del(joiner)
+            message = ldb.Message(pc.dn)
+            message["nTSecurityDescriptor"] = ldb.MessageElement(ndr_pack(sd), ldb.FLAG_MOD_REPLACE, "nTSecurityDescriptor")
+            db.modify(message)
+            log(f"{str(pc['sAMAccountName'][0]).rstrip('$')}: no longer {JOIN_ACCOUNT}'s")
 
 
 # AES128 and AES256 only. Without this the DC encrypts the PC server's tickets with RC4, which the
@@ -378,6 +431,7 @@ def ensure() -> None:
     ensure_service_account(db, "mlab-pcs-svc", "pcs-svc.pw", "MLab PC server (ADR 0006)")
     ensure_spns(db)
     ensure_service_account(db, "authelia-svc", "authelia-svc.pw", "Authelia LDAP bind (ADR 0012)")
+    ensure_join_account(db)
     ensure_dns()
     ensure_homes_root()
     ensure_gpos(db)
@@ -438,7 +492,7 @@ def unmark() -> None:
 def main() -> None:
     if not (REALM and DOMAIN and SERVER_IP):
         sys.exit("MLAB_REALM, MLAB_DOMAIN and MLAB_SERVER_IP must be set")
-    commands = {"ensure": ensure, "keytab": keytab, "unmark": unmark}
+    commands = {"ensure": ensure, "keytab": keytab, "unmark": unmark, "seal": seal}
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         sys.exit(f"usage: mlab-domain {'|'.join(commands)}")
     commands[sys.argv[1]]()

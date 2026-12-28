@@ -39,7 +39,7 @@ build_programs() {
   rm -f "$USB"/{mlab-agent.exe,join-pc.ps1,join.ps1,leave-pc.ps1,kit.json}   # where they were before
   install -m 644 "$DEPLOY"/pc/{join,leave}.cmd "$USB/"
   install -m 644 "$out/mlab-agent.exe" "$DEPLOY"/pc/{join-pc.ps1,leave-pc.ps1,usb/join.ps1} "$USB/files/"
-  printf '{"domain": "%s", "server": "%s"}\n' "$(realm)" "$MLAB_SERVER_IP" > "$USB/files/kit.json"
+  printf '{"domain": "%s", "server": "%s", "account": "%s"}\n' "$(realm)" "$MLAB_SERVER_IP" "${MLAB_JOIN_PASSWORD:+kurulum}" > "$USB/files/kit.json"
   chmod 644 "$USB/files/kit.json"
   install -d -m 750 -o "$PCS_UID" -g "$PCS_UID" "$PROGRAMS"
   version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$DEPLOY/../apps/lab-pcs/agent/Directory.Build.props")
