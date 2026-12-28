@@ -160,7 +160,7 @@ ADRs 0001–0022, 0024–0030 and 0032–0034 are accepted, 0023, 0031 and 0035�
    address, where school PCs sign staff in by themselves. Works only inside the school, and not for connected apps.
 37. **Start page**: ADR 0037 (proposed). `MLAB_HOME` (off by default): `<domain>` itself lists the apps an account may open, with pinned ones as
    squares on top (`mlab_pcs/launcher.py`, `pin` table); inside the school it's `/ana/` at the dashboard's address. The list uses `admission.py`'s
-   rules, so students get in only once those change. Its nginx site is a separate file (`deploy/nginx/home.conf`). Not tested on a server yet.
+   rules, so students get in only once those change. Its nginx site is a separate file (`deploy/nginx/home.conf`). Tested in a VM (2026-12-28), not through Cloudflare.
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 
