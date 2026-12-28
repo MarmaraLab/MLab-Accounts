@@ -40,8 +40,8 @@ the old one `Superseded by NNNN`.
 | 0030 | School numbers as usernames, and deleting accounts               | Accepted |
 | 0031 | The USB stick gives out the PCs' names and addresses             | Proposed |
 | 0032 | Looking into PCs from afar: drops, commands, temporary SSH      | Accepted |
-| 0033 | An account that can only add PCs                                 | Proposed |
-| 0034 | Windows administrators of selected PCs, staff-only teacher PCs   | Proposed |
+| 0033 | An account that can only add PCs                                 | Accepted |
+| 0034 | Windows administrators of selected PCs, staff-only teacher PCs   | Accepted |
 
 ## Template
 

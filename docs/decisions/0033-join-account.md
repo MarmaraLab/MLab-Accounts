@@ -1,6 +1,6 @@
 # 0033: An account that can only add PCs
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-28
 - Adds to ADR 0011 (service accounts) and ADR 0015 (joining PCs).
 

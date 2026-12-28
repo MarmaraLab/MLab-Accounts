@@ -1,6 +1,6 @@
 # 0034: Windows administrators of selected PCs, and staff-only teacher PCs
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-28
 - Adds to ADR 0006 (the agent), ADR 0009 (roles) and ADR 0029 (who may sign in).
 
