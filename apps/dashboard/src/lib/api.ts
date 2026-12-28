@@ -565,6 +565,8 @@ export class ApiError extends Error {
     readonly password = false,
     /** Where the server is with an upload, when a piece didn't fit there. */
     readonly received: number | null = null,
+    /** From outside: the dashboard's address inside the school, where Windows signs people in (ADR 0036). */
+    readonly school: string | null = null,
   ) {
     super(message)
   }
@@ -597,6 +599,12 @@ export function passwordSignIn(): void {
   // A server route, not a page of this app: the browser must really load it to go on to Authelia.
   // eslint-disable-next-line @next/next/no-location-assign-relative-destination
   window.location.assign(`${BASE}/oidc/start?${new URLSearchParams({ next })}`)
+}
+
+/** The same page at the dashboard's address inside the school, which signs in with Windows (ADR 0036). */
+export function windowsSignIn(school: string): void {
+  // The address is the server's and always ends before the path, so the path can't lead to another site.
+  window.location.assign(school + window.location.pathname + window.location.search)
 }
 
 /**
@@ -716,7 +724,7 @@ async function parse<T>(res: Response): Promise<T> {
     // A file that can't be read comes back with each problem listed.
     const details = Array.isArray(body.errors) ? `: ${body.errors.slice(0, 5).join("; ")}` : ""
     throw new ApiError(res.status, (body.error ?? `${res.status} ${res.statusText}`) + details, body.password === true,
-      typeof body.received === "number" ? body.received : null)
+      typeof body.received === "number" ? body.received : null, typeof body.school === "string" ? body.school : null)
   }
   return body as T
 }

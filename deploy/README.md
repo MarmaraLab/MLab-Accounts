@@ -185,7 +185,8 @@ ADR 0022. For a server where a tunnel (such as Cloudflare's) already hands `*.<d
    sudo nginx -t && sudo systemctl reload nginx
    ```
 
-The dashboard is then at `https://panel.<domain>`, with a password, so admins should have a second factor (below). To take it off the
+The dashboard is then at `https://panel.<domain>`, with a password, so admins should have a second factor (below). Its "Windows hesabımla gir"
+goes to the inside address, so it works only on school PCs (ADR 0036). To take it off the
 internet, remove the link and reload nginx. When an update changes the site, `bootstrap.sh` says so: repeat step 2.
 
 If a site was listening on port 80 of every address before, nginx needs a restart, not a reload.
