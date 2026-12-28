@@ -1,6 +1,6 @@
 # 0032: Looking into PCs from afar
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-28
 
 ## Context
