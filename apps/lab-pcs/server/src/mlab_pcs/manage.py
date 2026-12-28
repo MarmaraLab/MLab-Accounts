@@ -205,7 +205,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         if directory is None:
             return error("panel kurulmamış (MLAB_PCS_ADMINS, MLAB_PCS_TEACHERS veya MLAB_PCS_ACCOUNT_ADMINS)", 503)
         if settings.is_public(request.headers.get("host")):
-            return error("şifrenizle giriş yapın", 401, password=public_oidc is not None)
+            # The inside address, where a school PC's browser signs them in with Windows (ADR 0036).
+            return error("şifrenizle giriş yapın", 401, password=public_oidc is not None, school=settings.dashboard_url or None)
         auth = await run_in_threadpool(authenticator.authenticate, request.headers.get("authorization"))
         if auth.principal is None:
             return error("okul bilgisayarında okul hesabınızla Windows'a giriş yapın", 401,

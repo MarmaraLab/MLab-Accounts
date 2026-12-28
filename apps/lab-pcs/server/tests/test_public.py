@@ -92,6 +92,7 @@ def test_the_public_address_has_no_windows_sign_in_and_no_agents(panel: TestClie
     for host in ("panel.example.org", "PANEL.example.org", "panel.example.org:443"):
         login = panel.get("/api/manage/login", headers={"Host": host, "Authorization": "Negotiate ogretmen1@AD.MLAB.TEST"})
         assert login.status_code == 401 and login.json()["password"] is True
+        assert login.json()["school"] == "https://pcs.example.test:8443"   # from the settings, not the request (ADR 0036)
         assert "www-authenticate" not in login.headers and "set-cookie" not in login.headers
         for path in ("/api/agent/wallpaper", "/api/agent/apps/" + "0" * 64, "/healthz"):
             assert panel.get(path, headers={"Host": host}).status_code == 404
@@ -104,6 +105,8 @@ def test_the_inside_address_is_as_before(app, authelia: FakeAuthelia) -> None:  
     assert inside.post("/api/manage/logout").json()["signout"].startswith(f"{ISSUER}/logout?")
     assert inside.get("/api/manage/login", headers={"Authorization": "Negotiate ogretmen1@AD.MLAB.TEST"}).status_code == 200
     assert inside.post("/api/agent/checkin", json={}).status_code == 401  # asks for a ticket: it's there
+    inside.cookies.clear()
+    assert "school" not in inside.get("/api/manage/login").json()
 
 
 def test_a_sign_in_started_inside_cant_finish_outside(app, authelia: FakeAuthelia) -> None:  # noqa: F811
