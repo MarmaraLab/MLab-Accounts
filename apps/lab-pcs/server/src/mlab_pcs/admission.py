@@ -34,6 +34,16 @@ class Verdict:
     person: Person | None = None
 
 
+def may_use_panel(role: str | None, accounts: bool) -> bool:
+    """The dashboard: teachers, lab admins and account admins (Person.allowed)."""
+    return role is not None or accounts
+
+
+def may_use_apps(role: str | None) -> bool:
+    """Connected apps (ADR 0028): teachers and lab admins, not those who only manage accounts."""
+    return role is not None
+
+
 async def judge(who: SignedIn, side: Settings, db: Database, directory: Directory) -> Verdict:
     if not ACCOUNT.match(who.username):
         log.warning("Password sign-in refused: Authelia named an odd account %r", who.username[:80])

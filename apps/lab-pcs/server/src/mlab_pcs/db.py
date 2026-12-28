@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -322,6 +322,15 @@ CREATE TABLE wallpaper_use (                  -- who gets which
     target    TEXT NOT NULL,                  -- the role, the room's or the PC's name, empty for all
     wallpaper TEXT NOT NULL REFERENCES wallpaper (id) ON DELETE CASCADE,
     PRIMARY KEY (scope, target)
+)
+""",
+    21: """
+CREATE TABLE pin (                            -- apps people pinned on the start page (ADR 0037)
+    account  TEXT NOT NULL COLLATE NOCASE,
+    app      TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    at       TEXT NOT NULL,
+    PRIMARY KEY (account, app)
 )
 """,
 }
@@ -845,12 +854,15 @@ class Database:
                 conn.execute(f"DELETE FROM activity WHERE {mine}", (username, username, iso(at)))
                 conn.execute("DELETE FROM student_flag WHERE account = ? AND at <= ?", (username, iso(at)))
                 conn.execute("DELETE FROM pc_admin WHERE account = ? AND at <= ?", (username, iso(at)))
+                conn.execute("DELETE FROM pin WHERE account = ? AND at <= ?", (username, iso(at)))
             else:
                 conn.execute("UPDATE activity SET account = substr(account, 1, length(account) - length(?)) || ? "
                              f"WHERE {mine}", (username, new_username, username, username, iso(at)))
                 conn.execute("UPDATE student_flag SET account = ? WHERE account = ? AND at <= ?",
                              (new_username, username, iso(at)))
                 conn.execute("UPDATE OR REPLACE pc_admin SET account = ? WHERE account = ? AND at <= ?",
+                             (new_username, username, iso(at)))
+                conn.execute("UPDATE OR REPLACE pin SET account = ? WHERE account = ? AND at <= ?",
                              (new_username, username, iso(at)))
         return True
 
@@ -1136,7 +1148,7 @@ class Database:
     def add_web_session(self, id_hash: str, account: str, name: str, role: str | None, now: datetime,
                         expires: datetime, accounts: bool = False, password: bool = False, limited: bool = False,
                         app: str = "", strong: bool = False) -> None:
-        """app: the connected app it's for (ADR 0028); empty: the dashboard."""
+        """app: the connected app it's for (ADR 0028), or the start page (ADR 0037); empty: the dashboard."""
         with self.connect() as conn:
             conn.execute("INSERT INTO web_session (id_hash, account, name, role, accounts, password, limited, app, created_at, "
                          "expires_at, strong) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1154,7 +1166,7 @@ class Database:
             conn.execute("DELETE FROM web_session WHERE id_hash = ?", (id_hash,))
 
     def end_app_sessions(self, account: str) -> None:
-        """Those in connected apps (ADR 0028)."""
+        """Those in connected apps (ADR 0028) and on the start page (ADR 0037)."""
         with self.connect() as conn:
             conn.execute("DELETE FROM web_session WHERE account = ? COLLATE NOCASE AND app != ''", (account,))
 
@@ -1172,6 +1184,23 @@ class Database:
         with self.connect() as conn:
             return conn.execute("DELETE FROM web_session WHERE account = ? COLLATE NOCASE AND id_hash != ?",
                                 (account, keep_hash)).rowcount
+
+    # --- The start page's pins (ADR 0037) ------------------------------------------------------
+
+    def pins(self, account: str) -> list[str]:
+        with self.connect() as conn:
+            return [app for app, in conn.execute("SELECT app FROM pin WHERE account = ? ORDER BY position", (account,))]
+
+    def set_pins(self, account: str, apps: list[str], now: datetime) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM pin WHERE account = ?", (account,))
+            conn.executemany("INSERT INTO pin (account, app, position, at) VALUES (?, ?, ?, ?)",
+                             [(account, app, i, iso(now)) for i, app in enumerate(apps)])
+
+    def pinners(self) -> set[str]:
+        """Who has pins, in lower case."""
+        with self.connect() as conn:
+            return {account for account, in conn.execute("SELECT DISTINCT lower(account) FROM pin")}
 
     # --- What staff keep about themselves (ADR 0026) -------------------------------------------
 

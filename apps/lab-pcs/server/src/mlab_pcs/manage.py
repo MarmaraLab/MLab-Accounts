@@ -34,7 +34,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from mlab_pcs import actions, admission, agentconfig, catalog, codes, connected, files, photos, raid, remote, secondfactor, veyonkeys, wallpapers, winget, winupdates
+from mlab_pcs import actions, admission, agentconfig, catalog, codes, connected, files, launcher, photos, raid, remote, secondfactor, veyonkeys, wallpapers, winget, winupdates
 from mlab_pcs.accounts import Changes, Proxy
 from mlab_pcs.auth import Authenticator
 from mlab_pcs.config import ACTIVITY_KINDS, ROLE_NAMES, UPDATE_MODES, Settings, activity_kinds, activity_text, valid_room
@@ -129,23 +129,31 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
            public_oidc: Oidc | None = None, passwords: Passwords | None = None,
            shelf: files.Shelf | None = None,
            second_factor: secondfactor.SecondFactor | None = None,
-           gallery: wallpapers.Gallery | None = None) -> tuple[list[Route], Jobs]:
+           gallery: wallpapers.Gallery | None = None,
+           home_oidc: Oidc | None = None) -> tuple[list[Route], Jobs]:
     pictures = gallery or wallpapers.Gallery(db)
     jobs = Jobs(now)
     limiter = Limiter()
     room_actions = actions.RoomActions(screens) if screens is not None else None
 
     def password_side(request: Request) -> tuple[Settings, Oidc | None]:
-        """Password sign-in for the address the browser is at: inside the school, or public (ADR 0022)."""
+        """Password sign-in for the address the browser is at: inside the school, public (ADR 0022), or the start page's
+        (ADR 0037)."""
+        if at_home(request):
+            return settings.home_side(), home_oidc
         if settings.is_public(request.headers.get("host")):
             return settings.public_side(), public_oidc
         return settings, oidc
 
     # --- Sessions --------------------------------------------------------------------------
 
+    def at_home(request: Request) -> bool:
+        return settings.is_home(request.headers.get("host"))
+
     def session_of(request: Request) -> WebSession | None:
+        # The start page's sessions are its own: a cookie from there doesn't open the dashboard, nor the other way round.
         token = request.cookies.get(COOKIE)
-        return db.web_session(_hash(token), now()) if token else None
+        return db.web_session(_hash(token), now(), launcher.SESSION if at_home(request) else "") if token else None
 
     def guard(handler: Handler, admin: bool = False, write: bool = False,
               lab: bool = True, master: bool = False,
@@ -186,7 +194,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
                 "teacherApp": bool(settings.teacher_app),
                 "updates": settings.updates, "files": shelf is not None,
                 # ADR 0028: other apps behind the same sign-in, for those with a lab PC role.
-                "apps": [{"id": a.id, "title": a.title} for a in settings.connected if session.role],
+                "apps": [{"id": a.id, "title": a.title} for a in settings.connected if admission.may_use_apps(session.role)],
                 # When it was set, so that a page can tell a new one from the old; None: no photo.
                 "photo": db.photos().get(session.account.lower()),
                 "master": session.master and second_factor is not None, "mustAddSecondFactor": session.limited,
@@ -207,7 +215,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         if directory is None:
             return error("panel kurulmamış (MLAB_PCS_ADMINS, MLAB_PCS_TEACHERS veya MLAB_PCS_ACCOUNT_ADMINS)", 503)
         if settings.is_public(request.headers.get("host")):
-            return error("şifrenizle giriş yapın", 401, password=public_oidc is not None)
+            # The inside address, where a school PC's browser signs them in with Windows (ADR 0036).
+            return error("şifrenizle giriş yapın", 401, password=password_side(request)[1] is not None, school=settings.dashboard_url or None)
         auth = await run_in_threadpool(authenticator.authenticate, request.headers.get("authorization"))
         if auth.principal is None:
             return error("okul bilgisayarında okul hesabınızla Windows'a giriş yapın", 401,
@@ -238,7 +247,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         token = secrets.token_urlsafe(32)
         start = now()
         await run_in_threadpool(db.add_web_session, _hash(token), person.account, person.name, person.role, start,
-                                start + SESSION_LIFETIME, person.accounts, password, limited, strong=strong)
+                                start + SESSION_LIFETIME, person.accounts, password, limited, launcher.SESSION if at_home(request) else "", strong)
         log.info("Dashboard sign-in: %s (%s), %s", person.account,
                  ", ".join(filter(None, (person.role, "account admin" if person.accounts else None))), how)
         return token, WebSession(person.account, person.name, person.role, iso(start + SESSION_LIFETIME),
@@ -260,6 +269,10 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
 
     def authelia_signout(side: Settings, path: str) -> str:
         # Authelia has no OIDC logout: its own page ends its session, then goes to rd.
+        if side.home_url and side.dashboard_url == side.home_url:
+            # It returns only to addresses with a session cookie of their own in its settings, and the domain itself can't
+            # have one next to auth.<domain>'s. So: through the dashboard's address.
+            side, path = settings.public_side(), f"{launcher.RETURN}?{urlsplit(path).query or 'out'}"
         return f"{side.oidc_issuer}/logout?" + urlencode({"rd": side.dashboard_url + path})
 
     def refuse(side: Settings, problem: str) -> Response:
@@ -275,6 +288,18 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         response = back("/")
         response.headers["location"] = f"{side.oidc_issuer}/?" + urlencode({"kod": "1", "next": path})
         return response
+
+    async def return_home(request: Request) -> Response:
+        """From the dashboard's public address to the start page (ADR 0037): after Authelia's sign-out page, or after the
+        sign-in page asked for a code."""
+        if not settings.home_url or at_home(request):
+            return error("böyle bir sayfa yok", 404)
+        q = request.query_params
+        if "giris" in q:
+            path = "/?" + urlencode({"giris": q["giris"] if q["giris"] in ("denied", "mfa") else "failed"})
+        else:
+            path = "/" if "out" in q else "/api/manage/oidc/start?next=/"
+        return RedirectResponse(settings.home_url + path, 303, headers={"Cache-Control": "no-store"})
 
     async def oidc_start(request: Request) -> Response:
         _, oidc = password_side(request)
@@ -314,7 +339,11 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         if verdict.answer == admission.DENIED or person is None:
             return refuse(side, "denied")
         if verdict.answer == admission.CODE:
-            return ask_code(side, safe_next(next_path))
+            return ask_code(side, launcher.RETURN if at_home(request) else safe_next(next_path))
+        if limited and at_home(request):    # turned on in the dashboard
+            response = back("/")
+            response.headers["location"] = launcher.at_panel(settings, "/account/")
+            return response
         if limited and second_factor is None:
             log.warning("Password sign-in refused for %s: no second factor", person.account)
             return refuse(side, "mfa")
@@ -334,7 +363,9 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             if session and session.password and oidc is not None:
                 # Without this, the next person on a borrowed laptop would get straight back in.
                 result["signout"] = authelia_signout(side, "/")
-            if session:
+            if session and at_home(request):    # on a borrowed computer, the dashboard may be open in the next tab
+                await run_in_threadpool(db.end_other_web_sessions, session.account)
+            elif session:
                 await run_in_threadpool(db.end_app_sessions, session.account)
         response = JSONResponse(result)
         response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="strict")
@@ -349,6 +380,35 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             return error("böyle bir uygulama yok", 404)
         return RedirectResponse(connected.open_address(settings, app, public, request.query_params.get("next") or "/"), 303,
                                 headers={"Cache-Control": "no-store"})
+
+    # --- The start page (ADR 0037) ---------------------------------------------------------
+
+    def start_page(request: Request, session: WebSession) -> dict[str, Any]:
+        host = request.headers.get("host")
+        apps = launcher.apps(settings, session.role, session.accounts, settings.is_public(host), at_home(request), shelf is not None)
+        found = {a.id for a in apps}
+        return {"apps": [a.json() for a in apps], "pins": [p for p in db.pins(session.account) if p in found],
+                "account": launcher.at_panel(settings, "/account/") if at_home(request) else "/account/"}
+
+    async def read_start_page(request: Request, session: WebSession) -> Response:
+        if not settings.home_url:
+            return error("başlangıç sayfası kapalı", 404)
+        return JSONResponse(await run_in_threadpool(start_page, request, session))
+
+    async def set_pins(request: Request, session: WebSession) -> Response:
+        """All of them, in their order."""
+        if not settings.home_url:
+            return error("başlangıç sayfası kapalı", 404)
+        pins = (await _body(request) or {}).get("pins")
+        if not isinstance(pins, list) or not all(isinstance(p, str) for p in pins) or len(set(pins)) != len(pins):
+            return error("sabitlenen uygulamalar gerekli", 400)
+
+        def store() -> Response:
+            if not set(pins) <= {a["id"] for a in start_page(request, session)["apps"]}:
+                return error("böyle bir uygulama yok", 400)
+            db.set_pins(session.account, pins, now())
+            return JSONResponse(start_page(request, session))
+        return await run_in_threadpool(store)
 
     async def app_info(request: Request) -> Response:
         """For the teacher program (ADR 0014), without a session: the other sites the dashboard
@@ -1531,6 +1591,9 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/me", guard(whoami, lab=False, limited=True), methods=["GET"]),
         Route(f"{p}/connected/{{id}}", open_app, methods=["GET"]),
         Route(f"{p}/app", app_info, methods=["GET"]),
+        Route(launcher.RETURN, return_home, methods=["GET"]),
+        Route(f"{p}/start-page", guard(read_start_page, lab=False), methods=["GET"]),
+        Route(f"{p}/start-page/pins", guard(set_pins, lab=False, write=True), methods=["PUT"]),
         Route(f"{p}/server", guard(server_state, admin=True), methods=["GET"]),
         Route(f"{p}/password", guard(own_password, write=True, lab=False, limited=True), methods=["POST"]),
         Route(f"{p}/account", guard(own_account, lab=False, limited=True), methods=["GET"]),

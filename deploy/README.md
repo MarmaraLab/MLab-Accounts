@@ -185,10 +185,31 @@ ADR 0022. For a server where a tunnel (such as Cloudflare's) already hands `*.<d
    sudo nginx -t && sudo systemctl reload nginx
    ```
 
-The dashboard is then at `https://panel.<domain>`, with a password, so admins should have a second factor (below). To take it off the
+The dashboard is then at `https://panel.<domain>`, with a password, so admins should have a second factor (below). Its "Windows hesabımla gir"
+goes to the inside address, so it works only on school PCs (ADR 0036). To take it off the
 internet, remove the link and reload nginx. When an update changes the site, `bootstrap.sh` says so: repeat step 2.
 
 If a site was listening on port 80 of every address before, nginx needs a restart, not a reload.
+
+## The start page
+
+ADR 0037. `https://<domain>` itself: whoever signs in sees the apps they may open, and pins some on top. On school PCs it's
+also at `https://pcs.ad.<domain>:8443/ana/`, where the Windows sign-in works.
+
+1. The dashboard's public side has to be up (above). Set `MLAB_HOME=true` in `deploy/.env` and run `bootstrap.sh`.
+2. Look for a site that already answers for the domain: `sudo nginx -T | grep -n server_name`. If there is one, whoever runs
+   it takes `<domain>` out of its `server_name` first. With two sites for one name, nginx only warns ("conflicting
+   server name") and uses the one it read first.
+3. Put the site in place, and reload:
+
+   ```sh
+   sudo cp /var/lib/mlab/config/nginx-mlab-home.conf /etc/nginx/sites-available/mlab-home
+   sudo ln -s ../sites-available/mlab-home /etc/nginx/sites-enabled/mlab-home
+   sudo nginx -t && sudo systemctl reload nginx
+   ```
+
+The tunnel must hand `<domain>` to nginx; a `*.<domain>` entry doesn't cover it. To take the page down, remove the link,
+give the name back to the other site and reload nginx.
 
 ## Shared files
 
@@ -205,8 +226,8 @@ link can be passed on, and Cloudflare sees what goes through it.
 ADR 0028. For an app without accounts of its own, running on this server in its own containers. It listens on `127.0.0.1:<port>`
 only, and takes the signed-in person from the header `X-MLab-User`.
 
-1. In `deploy/.env`: `MLAB_APPS="print|3D Print|3100|/api/hook/"` (name, title in the menu, port, paths that need no sign-in;
-   `;` between apps). Then run `bootstrap.sh`.
+1. In `deploy/.env`: `MLAB_APPS="print|3D Print|3100|/api/hook/|printer"` (name, title in the menu, port, paths that need no
+   sign-in, icon on the start page; `;` between apps). Then run `bootstrap.sh`.
 2. With the public side on, put the new nginx site in place (above, step 2). The tunnel must hand `<name>.<domain>` to nginx too.
 
 The app is at `https://<name>.ad.<domain>:8444` in the school and `https://<name>.<domain>` outside, for teachers and lab
@@ -270,5 +291,5 @@ until an admin runs `Test-ComputerSecureChannel -Repair -Credential MLAB\<admin>
 | `pc/join.cmd`, `pc/join-pc.ps1` | put a school PC on the domain (ADR 0015) |
 | `pc/leave.cmd`, `pc/leave-pc.ps1` | take it off again |
 | `web/` | the proxy at the sign-in address: our page in front of Authelia (ADR 0024) |
-| `nginx/` | the site for the dashboard from outside the school (`MLAB_PUBLIC_WEB`, ADR 0022) |
+| `nginx/` | the site for the dashboard from outside the school (`MLAB_PUBLIC_WEB`, ADR 0022), and the start page's (`MLAB_HOME`, ADR 0037) |
 | `authelia/` | Authelia's own page's text, and the logo of both sign-in pages (`MLAB_LOGO` puts the school's logo there instead) |

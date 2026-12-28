@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import useSWR, { useSWRConfig } from "swr"
 import { KeyRoundIcon, LockKeyholeIcon, LogInIcon, MonitorXIcon, RefreshCwIcon } from "lucide-react"
 
-import { ApiError, fetcher, passwordSignIn, signIn, signOut, type Me } from "@/lib/api"
+import { ApiError, fetcher, passwordSignIn, signIn, signOut, windowsSignIn, type Me } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Spinner } from "@/components/ui/spinner"
@@ -19,7 +19,7 @@ type State =
 /** What the server's ?giris=<code> means, after a password sign-in that didn't finish (ADR 0012). */
 const PROBLEMS: Record<string, { title: string; text: string }> = {
   mfa: { title: "Doğrulama kodu gerekli", text: "Şifreden sonra telefonunuzdaki kodu da girin." },
-  denied: { title: "Bu hesapla girilemez", text: "Panel öğretmen ve yöneticiler içindir." },
+  denied: { title: "Bu hesapla girilemez", text: "Yalnızca öğretmenler ve yöneticiler girebilir." },
   cancelled: { title: "Giriş yapılmadı", text: "Giriş iptal edildi." },
   unavailable: { title: "Şu an giriş yapılamıyor", text: "Biraz sonra tekrar deneyin." },
   failed: { title: "Giriş tamamlanamadı", text: "Tekrar deneyin." },
@@ -41,9 +41,11 @@ export function useSignOut() {
 /**
  * Signs in with the browser's Windows sign-in (Kerberos) before showing anything. School PCs'
  * browsers do it without asking, once the server is in their sign-in allow-list (ADR 0009).
- * Elsewhere, when the server offers it, a button goes to Authelia for a password (ADR 0012).
+ * Elsewhere, when the server offers it, a button goes to Authelia for a password (ADR 0012). At the
+ * public address, another goes to the inside one for the Windows sign-in (ADR 0036): to the same page, or to `inside`
+ * where that page has another path there.
  */
-export function SessionGate({ children }: { children: ReactNode }) {
+export function SessionGate({ children, inside }: { children: ReactNode; inside?: string }) {
   const [state, setState] = useState<State>({ status: "loading" })
   const { mutate } = useSWRConfig()
 
@@ -60,8 +62,9 @@ export function SessionGate({ children }: { children: ReactNode }) {
 
   const end = useCallback(async () => {
     await signOut()
-    await mutate(() => true, undefined, { revalidate: false })
+    // First, so that nothing that needs the user is still shown when they're forgotten.
     setState({ status: "signed-out" })
+    await mutate(() => true, undefined, { revalidate: false })
   }, [mutate])
 
   useEffect(() => {
@@ -99,15 +102,16 @@ export function SessionGate({ children }: { children: ReactNode }) {
           {(PROBLEMS[state.problem] ?? PROBLEMS.failed).text}
         </Gate>
       ) : (
-        <Failure error={state.error} retry={start} />
+        <Failure error={state.error} retry={start} inside={inside} />
       )}
     </div>
   )
 }
 
-function Failure({ error, retry }: { error: unknown; retry: () => void }) {
+function Failure({ error, retry, inside }: { error: unknown; retry: () => void; inside?: string }) {
   const status = error instanceof ApiError ? error.status : 0
   const password = error instanceof ApiError && error.password
+  const school = error instanceof ApiError ? error.school : null
   if (status === 401 && password)
     return (
       <Gate
@@ -115,9 +119,9 @@ function Failure({ error, retry }: { error: unknown; retry: () => void }) {
         title="Giriş yapın"
         action="Şifreyle giriş"
         onAction={passwordSignIn}
-        alt={{ label: "Tekrar dene", onClick: retry }}
+        alt={school ? { label: "Windows hesabımla gir", onClick: () => windowsSignIn(school, inside) } : { label: "Tekrar dene", onClick: retry }}
       >
-        Okul bilgisayarında giriş otomatiktir.
+        {school ? "Windows hesabıyla giriş yalnızca okul bilgisayarlarında çalışır." : "Okul bilgisayarında giriş otomatiktir."}
       </Gate>
     )
   if (status === 401)

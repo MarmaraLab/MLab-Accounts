@@ -19,6 +19,8 @@ check_settings() {
   [ -n "${MLAB_BACKUP_REPO:-}" ] || warn "MLAB_BACKUP_REPO is empty: no backups"
   case "${MLAB_SCREENS:-false}" in true|false) ;; *) die "MLAB_SCREENS must be true or false" ;; esac
   case "${MLAB_PUBLIC_WEB:-false}" in true|false) ;; *) die "MLAB_PUBLIC_WEB must be true or false" ;; esac
+  case "${MLAB_HOME:-false}" in true|false) ;; *) die "MLAB_HOME must be true or false" ;; esac
+  if [ "${MLAB_HOME:-false}" = true ] && [ "${MLAB_PUBLIC_WEB:-false}" != true ]; then die "MLAB_HOME=true needs MLAB_PUBLIC_WEB=true"; fi
   case "${MLAB_VEYON:-false}" in true|false) ;; *) die "MLAB_VEYON must be true or false" ;; esac
   case "${MLAB_REMOTE:-false}" in true|false) ;; *) die "MLAB_REMOTE must be true or false" ;; esac
   [ -z "${MLAB_JOIN_PASSWORD:-}" ] || [ ${#MLAB_JOIN_PASSWORD} -ge 7 ] || die "MLAB_JOIN_PASSWORD needs at least 7 characters"

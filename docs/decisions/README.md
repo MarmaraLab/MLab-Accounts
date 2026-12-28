@@ -43,6 +43,8 @@ the old one `Superseded by NNNN`.
 | 0033 | An account that can only add PCs                                 | Accepted |
 | 0034 | Windows administrators of selected PCs, staff-only teacher PCs   | Accepted |
 | 0035 | Wallpapers from the dashboard, for PCs, rooms and kinds of PC    | Proposed |
+| 0036 | Windows sign-in from the dashboard's public address              | Proposed |
+| 0037 | A start page with the apps an account may open                   | Proposed |
 
 ## Template
 

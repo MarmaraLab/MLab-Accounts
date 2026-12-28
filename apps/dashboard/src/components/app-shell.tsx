@@ -4,7 +4,6 @@ import { useEffect, useSyncExternalStore, type ComponentType, type ReactNode } f
 import Image from "next/image"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
-import { useTheme } from "next-themes"
 import useSWR from "swr"
 import {
   AppWindowIcon,
@@ -23,13 +22,10 @@ import {
   LaptopIcon,
   MonitorPlayIcon,
   LogOutIcon,
-  MonitorIcon,
-  MoonIcon,
   RefreshCwIcon,
   RocketIcon,
   ScrollTextIcon,
   ShieldIcon,
-  SunIcon,
   UsersIcon,
 } from "lucide-react"
 
@@ -39,14 +35,11 @@ import { useTeacherApp } from "@/lib/teacher-app"
 import { PersonAvatar } from "@/components/person-avatar"
 import { ServerAlerts } from "@/components/server-alerts"
 import { useMe, useSignOut } from "@/components/session"
+import { ThemeItems } from "@/components/theme-items"
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
@@ -237,7 +230,6 @@ function UserMenu() {
   const signOut = useSignOut()
   const windows = useWindows()
   const { inApp } = useTeacherApp()
-  const { theme, setTheme } = useTheme()
 
   return (
     <SidebarMenu>
@@ -254,20 +246,7 @@ function UserMenu() {
             <ChevronsUpDownIcon className="ml-auto size-4" />
           </DropdownMenuTrigger>
           <DropdownMenuContent side="top" align="start" className="min-w-56">
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>Tema</DropdownMenuLabel>
-              <DropdownMenuRadioGroup value={theme ?? "system"} onValueChange={(value) => setTheme(String(value))}>
-                <DropdownMenuRadioItem value="system">
-                  <MonitorIcon /> Sistem
-                </DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="light">
-                  <SunIcon /> Açık
-                </DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="dark">
-                  <MoonIcon /> Koyu
-                </DropdownMenuRadioItem>
-              </DropdownMenuRadioGroup>
-            </DropdownMenuGroup>
+            <ThemeItems />
             <DropdownMenuSeparator />
             {me.teacherApp && windows && !inApp && (
               <DropdownMenuItem onClick={() => window.location.assign(TEACHER_APP_DOWNLOAD)}>
