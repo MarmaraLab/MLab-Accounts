@@ -96,6 +96,12 @@ A GPO can set the server URL instead, at `HKLM\SOFTWARE\Policies\MLab\Agent\Serv
 kept in `C:\ProgramData\MLab\Agent`, readable only by SYSTEM and Administrators, and encrypted with
 machine-scope DPAPI. Logs go to the Windows Application event log under the source `MLabAgent`.
 
+## Windows administrators
+
+An admin signed in with a second factor can make staff Windows administrators of single PCs, rooms or all PCs (ADR 0034): in
+the dashboard, Personel > a person's menu > Bilgisayar yöneticiliği, or a PC's panel. The agent (0.16.0) adds their domain
+account to the PC's Administrators group, and takes out only those it added. `mlab-agent status` lists them.
+
 ## Teacher PCs
 
 On the server:
@@ -120,6 +126,8 @@ for again only after 10 seconds without any change. With these times it's asked 
 seconds. Tested 2026-12-22 on VMs: black in 18 of 24 tries before, in 1 of 26 after; with constant fast changes
 on the student's screen, in 1 of 5. A black window fills in after 15 seconds without changes, or opens
 fine the next time. Try without this section when Veyon is updated.
+
+Only staff may sign in to a teacher PC: teachers, PC admins, account admins and the PC's own administrators (ADR 0034).
 
 Each room has a Veyon key pair of its own, made by the server. The room's lab PCs trust its public
 half, and its teacher PC gets the private half (agent 0.9.0), so a teacher PC controls its own room

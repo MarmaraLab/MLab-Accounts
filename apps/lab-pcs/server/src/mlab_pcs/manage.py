@@ -839,6 +839,43 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             return error(f"böyle bir derslik yok: {name}", 404)
         return JSONResponse({"ok": True})
 
+    # --- Windows administrators of PCs (ADR 0034) ---------------------------------------------
+
+    async def list_pc_admins(request: Request, session: WebSession) -> Response:
+        found = await run_in_threadpool(db.pc_admins)
+        return JSONResponse({"admins": [{"account": account, **where} for account, where in found.items()]})
+
+    async def set_pc_admin(request: Request, session: WebSession) -> Response:
+        """Where someone is a Windows administrator, replacing what they had. Only staff can be given it, but whoever
+        has it can always lose it."""
+        account, body = request.path_params["account"], await _body(request)
+        everywhere, rooms, pcs = ((body or {}).get(k) for k in ("all", "rooms", "pcs"))
+        if not _ACCOUNT.match(account) or not isinstance(everywhere, bool) or \
+                not all(isinstance(names, list) and len(names) <= 1000 and all(isinstance(n, str) for n in names)
+                        for names in (rooms, pcs)):
+            return error("bad request", 400)
+        rooms, pcs = sorted(set(rooms)), sorted({name.upper() for name in pcs})
+        known_rooms, known_pcs = await run_in_threadpool(
+            lambda: ({r.name for r, _ in db.rooms()}, {pc.name for pc in db.pcs()}))
+        if unknown := [n for n in rooms if n not in known_rooms] + [n for n in pcs if n not in known_pcs]:
+            return error(f"bilinmeyen derslik veya bilgisayar: {', '.join(unknown[:5])}", 404)
+        if everywhere or rooms or pcs:
+            assert directory is not None
+            try:
+                staff = await run_in_threadpool(directory.staff)
+            except DirectoryError as e:
+                return error(str(e), 503)
+            if account.casefold() not in {p.account.casefold() for p in staff}:
+                return error("yalnızca öğretmen ve yöneticiler bilgisayar yöneticisi olabilir", 409)
+        where = ", ".join(["tüm bilgisayarlar"] if everywhere else [*rooms, *pcs]) or "hiçbiri"
+
+        def store() -> None:
+            # Everywhere covers the rest, which would only come as a surprise when it's taken back.
+            db.set_pc_admin(account, everywhere, [] if everywhere else rooms, [] if everywhere else pcs, now())
+            changed(session, "PC admin set", f"{account}: {where}")
+        await run_in_threadpool(store)
+        return JSONResponse({"ok": True})
+
     async def set_teachers(request: Request, session: WebSession) -> Response:
         room = request.path_params["room"]
         body = await _body(request)
@@ -1466,6 +1503,9 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/programs/found", guard(found_programs, admin=True), methods=["GET"]),
         Route(f"{p}/programs", guard(add_program, admin=True, write=True), methods=["POST"]),
         Route(f"{p}/programs/{{id:int}}", guard(remove_program, admin=True, write=True), methods=["DELETE"]),
+        Route(f"{p}/pc-admins", guard(list_pc_admins, admin=True), methods=["GET"]),
+        # As much as a command as SYSTEM (ADR 0032), so it takes the same sign-in.
+        Route(f"{p}/pc-admins/{{account}}", guard(set_pc_admin, admin=True, strong=True, write=True), methods=["PUT"]),
         Route(f"{p}/staff", guard(list_staff, admin=True), methods=["GET"]),
         Route(f"{p}/apps", guard(list_apps), methods=["GET"]),
         Route(f"{p}/apps", guard(add_app, admin=True, write=True), methods=["POST"]),
@@ -1565,6 +1605,7 @@ def _pc_json(pc: Pc, settings: Settings, now: datetime) -> dict[str, Any]:
         "wifi": [{"ssid": w.get("ssid"), "connected": bool(w.get("connected")), "radioOn": w.get("radioOn") is not False,
                   "hardwareRadioOn": w.get("hardwareRadioOn") is not False} for w in status.get("wifi", [])],
         "wifiLocked": bool(status.get("wifiLocked")), "signInLimited": bool(status.get("signInLimited")),
+        "admins": status.get("admins") or [],
         "offlineMode": bool(status.get("offlineMode")),
         "maintenanceUntil": status.get("maintenanceUntil"),
     }

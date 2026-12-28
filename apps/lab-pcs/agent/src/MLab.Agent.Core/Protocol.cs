@@ -37,6 +37,8 @@ public sealed record StatusReport
     public bool WifiLocked { get; init; }
     /// <summary>Only the server's groups may sign in here (ADR 0029).</summary>
     public bool SignInLimited { get; init; }
+    /// <summary>Those of <see cref="AgentConfig.Admins"/> who are administrators of this PC now.</summary>
+    public IReadOnlyList<string> Admins { get; init; } = [];
     public bool OfflineMode { get; init; }
     public DateTimeOffset? MaintenanceUntil { get; init; }
     public IReadOnlyList<AgentEvent> Events { get; init; } = [];

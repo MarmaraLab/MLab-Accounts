@@ -80,6 +80,11 @@ internal static class Installer
             try { new WinSignInRights().Write(couldSignIn); }
             catch (Exception e) { Console.Error.WriteLine($"Giriş yeniden herkese açılamadı (secpol.msc, Yerel olarak oturum açmaya izin ver): {e.Message}"); }
         }
+        foreach (var (sid, name) in state.AdminsAdded)
+        {
+            try { new WinLocalAdmins().Remove(sid); }
+            catch (Exception e) { Console.Error.WriteLine($"{name} yerel yöneticilerden çıkarılamadı (lusrmgr.msc): {e.Message}"); }
+        }
         try { new WinRemoteSsh().Remove(); }
         catch (Exception e) { Console.Error.WriteLine($"Uzak bağlantı (SSH) tam kaldırılamadı, {WinRemoteSsh.Account} hesabını silin: {e.Message}"); }
         if (state.UpdatesManaged) new WinUpdates().SetManaged(false);
@@ -215,6 +220,7 @@ internal static class Cli
         Console.WriteLine($"Wi-Fi network:    {c?.Wifi?.Ssid ?? "(none)"}");
         Console.WriteLine($"Wi-Fi lock:       {(state.LockedSsids is { } l ? "on, allows " + string.Join(", ", l) : "off")}");
         Console.WriteLine($"Sign-in:          {(state.SignInBefore is null ? "anyone" : "administrators, " + string.Join(", ", c?.SignIn?.Groups ?? []))}");
+        Console.WriteLine($"Admins added:     {(state.AdminsAdded.Count > 0 ? string.Join(", ", state.AdminsAdded.Values) : "(none)")}");
         Console.WriteLine($"Maintenance:      {(state.MaintenanceUntil is { } m && m > DateTimeOffset.UtcNow ? "until " + m.ToLocalTime() : "off")}");
         Console.WriteLine($"Closed folders:   {(state.ClosedFolders.Count > 0 ? string.Join(", ", state.ClosedFolders.Keys) : "(none)")}");
         Console.WriteLine($"Unsent events:    {state.PendingEvents.Count}");

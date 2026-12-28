@@ -41,6 +41,19 @@ function failed(title: string, e: unknown) {
   toast.error(title, { description: e instanceof Error ? e.message : undefined })
 }
 
+/** What takes a session with a second factor, in one without. */
+export function NeedsCode() {
+  return (
+    <div className="flex flex-col items-start gap-3 text-sm">
+      <p>Doğrulama koduyla giriş gerekli.</p>
+      <div className="flex gap-2">
+        <Button size="sm" onClick={passwordSignIn}>Şifre ve kodla gir</Button>
+        <Link href="/account/" className={buttonVariants({ size: "sm", variant: "outline" })}>Hesabım</Link>
+      </div>
+    </div>
+  )
+}
+
 /** Commands to one PC and temporary SSH (ADR 0032), for admins who signed in with a code. */
 export function Remote({ pc }: { pc: Pc }) {
   const me = useMe()
@@ -49,15 +62,7 @@ export function Remote({ pc }: { pc: Pc }) {
     refreshInterval: refreshAfter,
   })
   if (!me.strong)
-    return (
-      <div className="flex flex-col items-start gap-3 text-sm">
-        <p>Doğrulama koduyla giriş gerekli.</p>
-        <div className="flex gap-2">
-          <Button size="sm" onClick={passwordSignIn}>Şifre ve kodla gir</Button>
-          <Link href="/account/" className={buttonVariants({ size: "sm", variant: "outline" })}>Hesabım</Link>
-        </div>
-      </div>
-    )
+    return <NeedsCode />
   if (error) return <LoadError error={error} />
   if (!data) return <TableSkeleton rows={3} />
   return (

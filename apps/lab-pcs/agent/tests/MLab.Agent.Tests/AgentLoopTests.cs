@@ -40,6 +40,7 @@ public partial class AgentLoopTests
         public readonly FakeUpdates Updates = new();
         public readonly FakeRecovery Recovery = new();
         public readonly FakeSignIn SignIn = new();
+        public readonly FakeAdmins Admins = new();
         public readonly FakeLog Log = new();
         public readonly FakeShell Shell = new();
         public readonly FakeSsh Ssh = new();
@@ -52,7 +53,7 @@ public partial class AgentLoopTests
             Store.State.Config = saved;
             before?.Invoke(Store.State);
             Wifi.Account = Account;
-            Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store, Shared, Wallpaper, Apps, Activity, Language, Update, Updates, Recovery, SignIn, Log, Shell, Ssh, Power),
+            Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store, Shared, Wallpaper, Apps, Activity, Language, Update, Updates, Recovery, SignIn, Admins, Log, Shell, Ssh, Power),
                 NullLogger.Instance, Time, "0.1.0") { WakeSettle = TimeSpan.Zero, UpdateSearchDelay = TimeSpan.Zero, SystemShutdown = () => ShuttingDown };
             Loop.Start();
         }
@@ -550,6 +551,88 @@ public partial class AgentLoopTests
         Assert.Equal([AgentLoop.Administrators, "S-1-5-32-545", "S-1-5-32-551"], f.SignIn.Holders);
         Assert.Null(f.Store.State.SignInBefore);
     }
+
+    static readonly AgentConfig WithAdmin = Config with { Version = "a1", Admins = ["ayse.kaya"] };
+
+    static Fakes AdminPc(AgentConfig config)
+    {
+        var f = new Fakes(config);
+        f.Profiles.Resolve["ayse.kaya"] = Domain + "-1300";
+        f.Profiles.Resolve["ali.er"] = Domain + "-1301";
+        return f;
+    }
+
+    [Fact]
+    public async Task The_servers_admins_are_added_and_taken_out_again()
+    {
+        var f = AdminPc(WithAdmin);
+        await f.Steps(12);
+        Assert.Equal([Machine + "-500", Domain + "-512", Domain + "-1300"], f.Admins.Members);
+        Assert.Equal(["ayse.kaya"], f.Server.Reports[^1].Admins);
+        Assert.Equal("ayse.kaya", f.Store.State.AdminsAdded[Domain + "-1300"]);
+        await f.Steps(30);
+        Assert.Equal(1, f.Admins.Changes);
+
+        // Taken out by hand: put back at the next look.
+        f.Admins.Members.Remove(Domain + "-1300");
+        await f.Steps(13);
+        Assert.Contains(Domain + "-1300", f.Admins.Members);
+
+        f.Server.Responses.Enqueue(new CheckInResponse { Config = Config with { Version = "a2", Admins = ["ali.er"] } });
+        await f.Steps(15);
+        Assert.Equal([Machine + "-500", Domain + "-512", Domain + "-1301"], f.Admins.Members);
+        f.Server.Responses.Enqueue(new CheckInResponse { Config = Config with { Version = "a3" } });
+        await f.Steps(15);
+        Assert.Equal([Machine + "-500", Domain + "-512"], f.Admins.Members);
+        Assert.Empty(f.Store.State.AdminsAdded);
+        Assert.Empty(f.Server.Reports[^1].Admins);
+    }
+
+    [Fact]
+    public async Task An_admin_somebody_else_added_stays()
+    {
+        var f = AdminPc(WithAdmin);
+        f.Admins.Members.Add(Domain + "-1300");
+        await f.Steps(12);
+        Assert.Equal(["ayse.kaya"], f.Server.Reports[^1].Admins);
+        f.Server.Responses.Enqueue(new CheckInResponse { Config = Config with { Version = "a2" } });
+        await f.Steps(15);
+        Assert.Contains(Domain + "-1300", f.Admins.Members);
+        Assert.Equal(0, f.Admins.Changes);
+    }
+
+    [Fact]
+    public async Task A_local_or_unknown_account_never_becomes_an_admin()
+    {
+        var f = AdminPc(Config with { Admins = ["ayse.kaya", "yok.boyle", "ali.er"] });
+        f.Profiles.Resolve["ali.er"] = Machine + "-1005";
+        await f.Steps(12);
+        Assert.Equal([Machine + "-500", Domain + "-512", Domain + "-1300"], f.Admins.Members);
+        Assert.Equal(["ayse.kaya"], f.Server.Reports[^1].Admins);
+        Assert.Contains("error", f.Server.Reports.SelectMany(r => r.Events).Select(e => e.Kind).Concat(f.PendingKinds));
+    }
+
+    [Fact]
+    public async Task An_admin_who_could_not_be_taken_out_is_tried_again()
+    {
+        var f = AdminPc(WithAdmin);
+        await f.Steps(5);
+        f.Admins.Fails = true;
+        f.Server.Responses.Enqueue(new CheckInResponse { Config = Config with { Version = "a2" } });
+        await f.Steps(15);
+        Assert.NotEmpty(f.Loop.State.AdminsAdded);
+        f.Admins.Fails = false;
+        await f.Steps(15);
+        Assert.DoesNotContain(Domain + "-1300", f.Admins.Members);
+    }
+
+    [Theory]
+    [InlineData("ayse.kaya", true)]
+    [InlineData("MLAB\\ayse", false)]
+    [InlineData("", false)]
+    [InlineData("a b", false)]
+    public void Admins_are_account_names(string name, bool ok) =>
+        Assert.Equal(ok, ConfigRules.Validate(new AgentConfig { Admins = [name] }).Count == 0);
 
     [Fact]
     public async Task A_general_pc_wipes_the_offline_account_and_nobody_else()
@@ -1559,6 +1642,22 @@ public partial class AgentLoopTests
             if (Fails) throw new InvalidOperationException("denied");
             Writes++;
             Holders = [.. sids];
+        }
+    }
+
+    internal sealed class FakeAdmins : ILocalAdmins
+    {
+        public List<string> Members = [Machine + "-500", Domain + "-512"];
+        public int Changes;
+        public bool Fails;
+        public IReadOnlyList<string> Read() => [.. Members];
+        public void Add(string sid) => Change(() => Members.Add(sid));
+        public void Remove(string sid) => Change(() => Members.Remove(sid));
+        void Change(Action change)
+        {
+            if (Fails) throw new InvalidOperationException("denied");
+            Changes++;
+            change();
         }
     }
 

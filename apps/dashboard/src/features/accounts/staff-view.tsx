@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react"
 import useSWR, { useSWRConfig } from "swr"
 import { toast } from "sonner"
-import { EllipsisIcon, KeyRoundIcon, PencilIcon, UserCheckIcon, UserPlusIcon, UserXIcon } from "lucide-react"
+import { EllipsisIcon, KeyRoundIcon, MonitorCogIcon, PencilIcon, UserCheckIcon, UserPlusIcon, UserXIcon } from "lucide-react"
 
 import { ACCOUNTS, send, type Outcome, type StaffMember, type StaffRole } from "@/lib/api"
 import { formatTime } from "@/lib/format"
@@ -33,6 +33,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { PlacesDialog } from "@/features/pcs/admins"
 import { Confirm, PasswordsDialog, errorText } from "@/features/accounts/shared"
 
 const ROLES = [
@@ -47,6 +48,7 @@ export function StaffView() {
   const { data: photos } = useSWR<{ photos: Record<string, string> }>("/photos")
   const [editing, setEditing] = useState<StaffMember | "new" | null>(null)
   const [resetting, setResetting] = useState<StaffMember | null>(null)
+  const [placing, setPlacing] = useState<StaffMember | null>(null)
   const [disabling, setDisabling] = useState<StaffMember | null>(null)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
 
@@ -126,6 +128,11 @@ export function StaffView() {
                           <DropdownMenuItem disabled={!active} onClick={() => setResetting(m)}>
                             <KeyRoundIcon /> Şifre sıfırla
                           </DropdownMenuItem>
+                          {me.role === "admin" && (
+                            <DropdownMenuItem onClick={() => setPlacing(m)}>
+                              <MonitorCogIcon /> Bilgisayar yöneticiliği
+                            </DropdownMenuItem>
+                          )}
                           <DropdownMenuSeparator />
                           {active ? (
                             <DropdownMenuItem variant="destructive" disabled={self} onClick={() => setDisabling(m)}>
@@ -156,6 +163,7 @@ export function StaffView() {
           else toast.success("Kaydedildi")
         }}
       />
+      {placing && <PlacesDialog account={placing.username} name={placing.name} onClose={() => setPlacing(null)} />}
       <Confirm
         open={resetting !== null}
         onOpenChange={(open) => !open && setResetting(null)}

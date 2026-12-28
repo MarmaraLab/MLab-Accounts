@@ -432,7 +432,8 @@ def cmd_config(args: argparse.Namespace, settings: Settings, db: Database) -> in
         rooms = agentconfig.veyon_rooms(settings, db.pcs(), [r.name for r, _ in db.rooms()], utc_now())
     config = agentconfig.build(settings, room, db.apps(), role, rooms, settings.activity_on(db.activity_parts()),
                                agentconfig.agent_offer(settings, db.agent_rollout(), pc.name) if pc else None,
-                               winupdates.offer(settings, db, pc.name, utc_now()) if pc else None)
+                               winupdates.offer(settings, db, pc.name, utc_now()) if pc else None,
+                               db.admins_of(pc.name) if pc else None)
     print(json.dumps(agentconfig.redacted(config), indent=2, ensure_ascii=False))
     return 0
 

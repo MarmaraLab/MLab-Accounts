@@ -20,6 +20,7 @@ public sealed record Platform(
     IWindowsUpdates Updates,
     IRecovery Recovery,
     ISignInRights SignIn,
+    ILocalAdmins Admins,
     IPcLog Log,
     IRemoteShell Shell,
     IRemoteSsh Ssh,
@@ -237,6 +238,17 @@ public interface ISignInRights
     void Write(IReadOnlyList<string> sids);
 }
 
+/// <summary>The PC's own Administrators group (ADR 0034).</summary>
+public interface ILocalAdmins
+{
+    /// <summary>The SIDs of its members.</summary>
+    IReadOnlyList<string> Read();
+
+    void Add(string sid);
+
+    void Remove(string sid);
+}
+
 /// <summary>What was read from one of Windows' logs, and the newest entry seen.</summary>
 public sealed record PcLogRead(IReadOnlyList<PcLogEntry> Entries, long Last);
 
@@ -323,6 +335,10 @@ public sealed class AgentState
     public List<string>? SignInBefore { get; set; }
     /// <summary>Resolved SIDs of the groups that may sign in, so the limit holds with no DC.</summary>
     public Dictionary<string, string> SignInSids { get; set; } = [];
+    /// <summary>Resolved SIDs of the accounts the server makes administrators (ADR 0034).</summary>
+    public Dictionary<string, string> AdminSids { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Whom the agent added to the Administrators group, by SID, with the name: only they are ever taken out.</summary>
+    public Dictionary<string, string> AdminsAdded { get; set; } = [];
     /// <summary>Resolved SIDs of the wipe keep list, so the wipe works with no DC.</summary>
     public Dictionary<string, string> KeepSids { get; set; } = [];
     /// <summary>Folders whose top level the agent closed to students, with their access lists

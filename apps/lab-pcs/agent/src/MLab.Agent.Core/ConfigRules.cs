@@ -33,6 +33,7 @@ public static partial class ConfigRules
         if (c.VeyonRooms is { } rooms) ValidateRooms(rooms, errors);
         if (c.SignIn is { } signIn && (signIn.Groups.Count is 0 or > 50 || signIn.Groups.Any(g => !GroupName().IsMatch(g))))
             errors.Add("signIn.groups must hold 1-50 group names");
+        if (c.Admins.Count > 100 || c.Admins.Any(a => !AccountName().IsMatch(a))) errors.Add("admins must hold at most 100 account names");
         if (c.Language is { } language && !LanguageTag().IsMatch(language))
             errors.Add("language must be a language tag such as tr-TR");
         if (c.Activity is { } activity)
@@ -52,6 +53,9 @@ public static partial class ConfigRules
 
     [GeneratedRegex(@"^[A-Za-z]:\\(?:[^\\/:*?""<>|\x00-\x1f]+(?:\\[^\\/:*?""<>|\x00-\x1f]+)*\\?)?$")]
     private static partial Regex LocalPath();
+
+    [GeneratedRegex(@"^[\p{L}\p{N}][\p{L}\p{N}._-]{0,63}$")]
+    private static partial Regex AccountName();
 
     [GeneratedRegex("^[0-9a-f]{64}$")]
     private static partial Regex Sha256Hex();

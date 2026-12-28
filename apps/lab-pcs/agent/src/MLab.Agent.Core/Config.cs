@@ -32,7 +32,9 @@ public sealed record AgentConfig
     public AgentUpdateConfig? Agent { get; init; }
     /// <summary>Windows updates (ADR 0018). Absent: Windows updates itself.</summary>
     public UpdatesConfig? Updates { get; init; }
-    /// <summary>General PCs only (ADR 0029): who may sign in. Absent: anyone, as Windows has it.</summary>
+    /// <summary>Accounts of the PC's domain that are administrators of this PC (ADR 0034), by name.</summary>
+    public IReadOnlyList<string> Admins { get; init; } = [];
+    /// <summary>General and teacher PCs (ADRs 0029, 0034): who may sign in. Absent: anyone, as Windows has it.</summary>
     public SignInConfig? SignIn { get; init; }
     /// <summary>Whether the server may send commands and open SSH (ADR 0032).</summary>
     public bool Remote { get; init; }

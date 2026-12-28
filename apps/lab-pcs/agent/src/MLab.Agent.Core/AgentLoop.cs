@@ -243,6 +243,7 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
 
         RunOffline(cfg, now);
         RunSignIn(cfg, now);
+        RunAdmins(cfg, now);
         RunWipe(cfg, now);
         RunShared(cfg, now, ct);
         var interfaces = Get(() => p.Wifi.Interfaces(), [], "list Wi-Fi interfaces");
@@ -1051,6 +1052,7 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
             Wifi = interfaces.Select(i => new WifiStatus(i.Description, i.SoftwareRadioOn, i.HardwareRadioOn, i.Connected, i.Ssid)).ToList(),
             WifiLocked = _state.LockedSsids is not null,
             SignInLimited = _state.SignInBefore is not null,
+            Admins = _adminsNow,
             OfflineMode = OfflineModeOn,
             MaintenanceUntil = _state.MaintenanceUntil,
             Events = _checkInSent,

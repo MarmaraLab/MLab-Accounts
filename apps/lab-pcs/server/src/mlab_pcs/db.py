@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -299,6 +299,15 @@ CREATE TABLE remote_command (                 -- commands and SSH an admin asked
 CREATE INDEX remote_command_pc ON remote_command (pc, created_at);
 -- 1: signed in with a second factor
 ALTER TABLE web_session ADD COLUMN strong INTEGER NOT NULL DEFAULT 0
+""",
+    19: """
+CREATE TABLE pc_admin (                       -- Windows administrators of PCs (ADR 0034), staff only
+    account TEXT NOT NULL COLLATE NOCASE,
+    scope   TEXT NOT NULL,                    -- pc, room or all
+    target  TEXT NOT NULL,                    -- the PC's or the room's name, empty for all
+    at      TEXT NOT NULL,
+    PRIMARY KEY (account, scope, target)
+)
 """,
 }
 
@@ -588,6 +597,7 @@ class Database:
 
     def remove_room(self, name: str) -> bool:
         with self.connect() as conn:
+            conn.execute("DELETE FROM pc_admin WHERE scope = 'room' AND target = ?", (name,))
             return conn.execute("DELETE FROM room WHERE name = ?", (name,)).rowcount == 1
 
     def room(self, name: str) -> Room | None:
@@ -624,6 +634,7 @@ class Database:
             conn.execute("DELETE FROM pc_update WHERE pc = ?", (pc,))
             conn.execute("DELETE FROM command WHERE pc = ? AND delivered_at IS NULL", (pc,))
             conn.execute("DELETE FROM remote_command WHERE pc = ?", (pc,))
+            conn.execute("DELETE FROM pc_admin WHERE scope = 'pc' AND target = ?", (pc,))
             return conn.execute("DELETE FROM pc WHERE name = ?", (pc,)).rowcount == 1
 
     def pc(self, name: str) -> Pc | None:
@@ -806,10 +817,13 @@ class Database:
             if new_username is None:
                 conn.execute(f"DELETE FROM activity WHERE {mine}", (username, username, iso(at)))
                 conn.execute("DELETE FROM student_flag WHERE account = ? AND at <= ?", (username, iso(at)))
+                conn.execute("DELETE FROM pc_admin WHERE account = ? AND at <= ?", (username, iso(at)))
             else:
                 conn.execute("UPDATE activity SET account = substr(account, 1, length(account) - length(?)) || ? "
                              f"WHERE {mine}", (username, new_username, username, username, iso(at)))
                 conn.execute("UPDATE student_flag SET account = ? WHERE account = ? AND at <= ?",
+                             (new_username, username, iso(at)))
+                conn.execute("UPDATE OR REPLACE pc_admin SET account = ? WHERE account = ? AND at <= ?",
                              (new_username, username, iso(at)))
         return True
 
@@ -1013,6 +1027,34 @@ class Database:
             conn.execute("DELETE FROM room_teacher WHERE room = ?", (room,))
             conn.executemany("INSERT OR IGNORE INTO room_teacher (room, account) VALUES (?, ?)",
                              [(room, account) for account in accounts])
+
+    # --- Windows administrators of PCs (ADR 0034) ---------------------------------------------
+
+    def pc_admins(self) -> dict[str, dict[str, Any]]:
+        """Each account that is one somewhere: {"all": bool, "rooms": [...], "pcs": [...]}."""
+        with self.connect() as conn:
+            rows = conn.execute("SELECT account, scope, target FROM pc_admin ORDER BY account, scope, target").fetchall()
+        found: dict[str, dict[str, Any]] = {}
+        for account, scope, target in rows:
+            mine = found.setdefault(account, {"all": False, "rooms": [], "pcs": []})
+            if scope == "all":
+                mine["all"] = True
+            else:
+                mine[f"{scope}s"].append(target)
+        return found
+
+    def set_pc_admin(self, account: str, everywhere: bool, rooms: list[str], pcs: list[str], now: datetime) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM pc_admin WHERE account = ?", (account,))
+            conn.executemany("INSERT INTO pc_admin (account, scope, target, at) VALUES (?, ?, ?, ?)",
+                             [(account, scope, target, iso(now)) for scope, target in
+                              [*([("all", "")] if everywhere else []), *(("room", r) for r in rooms), *(("pc", p) for p in pcs)]])
+
+    def admins_of(self, pc: str) -> list[str]:
+        with self.connect() as conn:
+            return [name for name, in conn.execute(
+                "SELECT DISTINCT lower(account) FROM pc_admin WHERE scope = 'all' OR (scope = 'pc' AND target = ?) "
+                "OR (scope = 'room' AND target = (SELECT room FROM pc WHERE name = ?)) ORDER BY 1", (pc, pc))]
 
     def teacher_rooms(self, account: str) -> list[str]:
         with self.connect() as conn:

@@ -95,6 +95,7 @@ def parse_report(body: Any, pc: str) -> Report:
                  if isinstance(w, dict)],
         "wifiLocked": body.get("wifiLocked") is True,
         "signInLimited": body.get("signInLimited") is True,
+        "admins": [a[:64] for a in admins[:100] if isinstance(a, str)] if isinstance(admins := body.get("admins"), list) else [],
         "offlineMode": body.get("offlineMode") is True,
         "maintenanceUntil": _text(body.get("maintenanceUntil"), 40),
         "restartPending": body.get("restartPending") is True,
@@ -177,7 +178,7 @@ def handle_checkin(db: Database, settings: Settings, pc: str, principal: str, re
     apps = catalog.learn_keys(db, pc, db.apps())
     config = agentconfig.build(settings, room, apps, role, rooms, parts,
                                agentconfig.agent_offer(settings, db.agent_rollout(), pc),
-                               winupdates.offer(settings, db, pc, now))
+                               winupdates.offer(settings, db, pc, now), db.admins_of(pc))
     for result in report.results:
         db.finish_remote(pc, now=now, **result)
     for event in report.events:

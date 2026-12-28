@@ -19,6 +19,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Confirm } from "@/features/accounts/shared"
 import { FlagCard } from "@/features/flags/flags"
+import { PcAdmins } from "@/features/pcs/admins"
 import { Remote } from "@/features/pcs/remote"
 
 const NO_ROOM = "__none"
@@ -47,6 +48,7 @@ export function PcSheet({ pc, onClose }: { pc: Pc | null; onClose: () => void })
                 <Details pc={pc} />
                 {pc.online && pc.role !== "teacher" && pc.users.map((user) => <FlagCard key={user} account={user} />)}
                 {me.role === "admin" && <Placement pc={pc} />}
+                {me.role === "admin" && <PcAdmins pc={pc} />}
                 <Separator />
                 <Tabs defaultValue="apps">
                   <TabsList>
@@ -86,7 +88,9 @@ function Details({ pc }: { pc: Pc }) {
         "—",
     ],
     ["Wi-Fi kilidi", pc.wifiLocked ? "açık: yalnızca okul ağı" : "kapalı"],
-    ...(pc.role === "general" ? ([["Giriş", pc.signInLimited ? "personel ve izinli öğrenciler" : "henüz sınırlanmadı"]] as [string, string][]) : []),
+    ...(pc.role !== "lab"
+      ? ([["Giriş", !pc.signInLimited ? "henüz sınırlanmadı" : pc.role === "general" ? "personel ve izinli öğrenciler" : "yalnızca personel"]] as [string, string][])
+      : []),
     ["Çevrimdışı açma", pc.offlineMode ? "derslik koduyla açık" : "kapalı"],
     ["Adres", pc.address ?? "—"],
   ]

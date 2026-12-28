@@ -57,6 +57,7 @@ internal sealed class AgentWorker(ILogger<AgentWorker> log, IHostLifetime lifeti
             new WinUpdates(),
             new WinRecovery(),
             new WinSignInRights(),
+            new WinLocalAdmins(),
             new WinPcLog(),
             new WinRemoteShell(),
             new WinRemoteSsh(),

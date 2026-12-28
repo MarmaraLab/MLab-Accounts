@@ -153,6 +153,7 @@ internal sealed class WinRemoteSsh : IRemoteSsh
         Part("firewall", () => Processes.Run(Netsh, $"advfirewall firewall delete rule name=\"{Rule}\""));
         Part("keys", () =>
         {
+            if (!Directory.Exists(Data)) return; // SSH was never opened here
             foreach (var file in new[] { "host_key", "host_key.pub", "authorized_keys" }) File.Delete(Path.Combine(Data, file));
         });
         Part("account", DeleteAccount);

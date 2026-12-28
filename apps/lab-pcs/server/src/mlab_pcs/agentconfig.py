@@ -2,7 +2,7 @@
 
 A teacher PC (role "teacher") gets a different config from a lab PC: no offline account, no
 profile wipe or shared-folder cleanup, no Wi-Fi lock, Windows' recovery menu left on, Veyon Master's settings on top of the lab
-PCs' Veyon config, and the room list Veyon Master shows.
+PCs' Veyon config, and the room list Veyon Master shows. Only staff may sign in to it (ADR 0034).
 
 A general PC (role "general", ADR 0029) is a lab PC that only authorized students and staff may sign in
 to, and that keeps their profiles: only the offline account's is wiped.
@@ -43,11 +43,13 @@ _KEY_NAME = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
 def build(s: Settings, room: Room | None, apps: list[App] | None = None, role: str = "lab",
           rooms: list[dict[str, Any]] | None = None, activity_parts: tuple[str, ...] = (),
-          agent: dict[str, str] | None = None, updates: dict[str, Any] | None = None) -> dict[str, Any]:
+          agent: dict[str, str] | None = None, updates: dict[str, Any] | None = None,
+          admins: list[str] | None = None) -> dict[str, Any]:
     """The config for a PC in `room`. Lab PCs in no room get everything except the offline unlock.
     `rooms` is the Veyon room list (see veyon_rooms), sent to teacher PCs only. `activity_parts` are
     the activity log's parts that are on (Settings.activity_on), never sent to teacher PCs. `agent` is the
-    agent version this PC is offered (agent_offer), `updates` its Windows updates (winupdates.offer)."""
+    agent version this PC is offered (agent_offer), `updates` its Windows updates (winupdates.offer).
+    `admins` are the accounts that are Windows administrators of this PC (Database.admins_of)."""
     teacher = role == TEACHER
     cfg: dict[str, Any] = {"checkInSeconds": s.checkin_seconds}
     if room is not None and not teacher:
@@ -65,10 +67,15 @@ def build(s: Settings, room: Room | None, apps: list[App] | None = None, role: s
         cfg["wifi"] = wifi
     cfg["wipe"] = {"enabled": s.wipe_enabled and not teacher, "keep": list(s.wipe_keep),
                    "shared": s.wipe_shared and not teacher, "keepPaths": list(s.wipe_keep_paths)}
+    staff = {*s.teacher_groups, *s.admin_groups, *s.account_admin_groups}
     if role == GENERAL:
         # "enabled" stays off, so an agent too old to know the rest deletes nobody's profile.
         cfg["wipe"] |= {"enabled": False, "offlineOnly": s.wipe_enabled}
-        cfg["signIn"] = {"groups": sorted({s.general_group, *s.teacher_groups, *s.admin_groups, *s.account_admin_groups})}
+        cfg["signIn"] = {"groups": sorted({s.general_group, *staff})}
+    elif teacher and staff:
+        cfg["signIn"] = {"groups": sorted(staff)}
+    if admins:
+        cfg["admins"] = admins
     if s.recovery_off and not teacher:
         cfg["recoveryOff"] = True
     if s.remote:

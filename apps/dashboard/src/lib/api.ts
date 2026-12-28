@@ -134,8 +134,10 @@ export interface Pc {
   users: string[]
   wifi: WifiStatus[]
   wifiLocked: boolean
-  /** Only staff and authorized students may sign in (ADR 0029). */
+  /** Not everyone may sign in: general PCs (ADR 0029) and teacher PCs (ADR 0034). */
   signInLimited: boolean
+  /** Those given it in the dashboard who are Windows administrators there now (ADR 0034). */
+  admins: string[]
   offlineMode: boolean
   maintenanceUntil: string | null
 }
@@ -184,6 +186,14 @@ export interface Room {
   name: string
   pcs: number
   teachers: string[]
+}
+
+/** Where someone is a Windows administrator (ADR 0034). */
+export interface PcAdmin {
+  account: string
+  all: boolean
+  rooms: string[]
+  pcs: string[]
 }
 
 export interface Person {
