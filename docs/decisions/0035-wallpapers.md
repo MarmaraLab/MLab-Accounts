@@ -1,6 +1,6 @@
 # 0035: Wallpapers from the dashboard, for PCs, rooms and kinds of PC
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-28
 - Adds to ADR 0006 (one school wallpaper on lab PCs) and ADR 0009 (the dashboard).
 

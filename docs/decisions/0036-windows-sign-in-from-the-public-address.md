@@ -1,6 +1,6 @@
 # 0036: Windows sign-in from the dashboard's public address
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-28
 - Adds to ADR 0022, and changes one point of it: the inside address is no longer kept private.
 

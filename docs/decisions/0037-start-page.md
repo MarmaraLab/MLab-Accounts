@@ -1,6 +1,6 @@
 # 0037: A start page with the apps an account may open
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-28
 - Builds on ADRs 0022 (public address), 0026 (own account), 0028 (connected apps) and 0036 (Windows sign-in).
 
