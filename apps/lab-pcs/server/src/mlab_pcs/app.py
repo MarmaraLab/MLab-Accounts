@@ -30,7 +30,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from mlab_pcs import actions, agentconfig, catalog, connected, manage, remote, veyonkeys, winupdates
+from mlab_pcs import actions, agentconfig, catalog, connected, launcher, manage, remote, veyonkeys, winupdates
 from mlab_pcs.accounts import Changes
 from mlab_pcs.auth import Authenticator, computer_name
 from mlab_pcs.config import Settings, activity_kinds
@@ -225,7 +225,7 @@ class SecurityHeaders:
 
 class PublicSide:
     """Requests to the public addresses (ADR 0022): no agents' API, and no Windows sign-in. At the shared files'
-    address (ADR 0025) there's nothing but downloads."""
+    address (ADR 0025) there's nothing but downloads, and at the start page's (ADR 0037) nothing but that page."""
 
     def __init__(self, app: ASGIApp, settings: Settings):
         self.app = app
@@ -234,6 +234,12 @@ class PublicSide:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
             headers = MutableHeaders(scope=scope)
+            if self.settings.is_home(headers.get("host")):
+                if not launcher.serves(scope["path"]):
+                    await Response(status_code=404)(scope, receive, send)
+                    return
+                if scope["path"] == "/":
+                    scope = {**scope, "path": launcher.PAGE, "raw_path": launcher.PAGE.encode()}
             if self.settings.is_public(headers.get("host")):
                 if (scope["path"].startswith("/api/agent") or scope["path"] == "/healthz"
                         or (self.settings.is_files(headers.get("host")) and not scope["path"].startswith("/f/"))):
@@ -260,7 +266,7 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
                registry_transport: Any = None, oidc: Oidc | None = None,
                screens: Screens | None = None, public_oidc: Oidc | None = None,
                passwords: Passwords | None = None, second_factor: SecondFactor | None = None,
-               app_sign_ins: dict[tuple[str, bool], Oidc] | None = None) -> Starlette:
+               app_sign_ins: dict[tuple[str, bool], Oidc] | None = None, home_oidc: Oidc | None = None) -> Starlette:
     async def authenticate(request: Request) -> tuple[str, str, dict[str, str]] | Response:
         """(PC name, principal, mutual-auth headers) for a computer of our realm, or the refusal."""
         auth = await run_in_threadpool(authenticator.authenticate, request.headers.get("authorization"))
@@ -326,15 +332,18 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
         return PlainTextResponse("ok")
 
     def forget_photos() -> None:
-        """Removes the photos of people who no longer work here (ADR 0026)."""
+        """Removes the photos (ADR 0026) and pins (ADR 0037) of people who no longer work here."""
         try:
-            for account in db.photos():
+            photos, pinners = db.photos(), db.pinners()
+            for account in {*photos, *pinners}:
                 person = directory.lookup(account)
                 if person is None or not person.active or not person.allowed:
-                    db.set_photo(account, None, now())
-                    log.info("Removed %s's photo: no longer staff", account)
+                    if account in photos:
+                        db.set_photo(account, None, now())
+                    db.set_pins(account, [], now())
+                    log.info("Removed %s's photo and pins: no longer staff", account)
         except DirectoryError as e:
-            log.warning("Checking whose photos to keep: %s", e)
+            log.warning("Checking whose photos and pins to keep: %s", e)
 
     def forget_flags() -> None:
         """Removes what was flagged about students whose account is gone (ADR 0027). Disabled ones keep theirs."""
@@ -400,6 +409,8 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
         oidc = Oidc(settings)
     if public_oidc is None and settings.public_url:
         public_oidc = Oidc(settings.public_side())
+    if home_oidc is None and settings.home_url:
+        home_oidc = Oidc(settings.home_side())
     if passwords is None and settings.realm:
         passwords = KerberosPasswords(settings.realm)
     if second_factor is None and settings.second_factor_on:
@@ -411,7 +422,7 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
     shelf = Shelf(Path(settings.files_dir), settings.files_max_gb * 1024**3, db) if settings.files_dir else None
     account_changes = Changes(settings, db, registry_transport)
     dashboard_routes, jobs = manage.routes(settings, db, authenticator, directory, now, registry_transport, oidc,
-                                           screens, public_oidc, passwords, shelf, second_factor)
+                                           screens, public_oidc, passwords, shelf, second_factor, home_oidc)
     routes = [Route("/api/agent/checkin", checkin, methods=["POST"]),
               Route("/api/agent/wallpaper", wallpaper, methods=["GET"]),
               Route("/api/agent/apps/{sha256}", installer, methods=["GET"]),

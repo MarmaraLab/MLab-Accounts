@@ -11,6 +11,9 @@ The web dashboard for teachers and admins. Two sections:
 - **Sunucu işlemleri** (ADR 0026): those who are both a PC admin and an account admin take a lost phone's second factor
   off, end someone's sessions and repair home folders.
 
+Next to them, the **start page** (ADR 0037): the apps an account may open, with the pinned ones on top. With
+`MLAB_PCS_HOME_URL` set it's at that address, and inside the school at `/ana/`.
+
 It's a Next.js app (App Router, TypeScript) with Tailwind, shadcn/ui and SWR.
 
 It's built to plain files with `output: "export"`, and the PC server (`mlab-pcs`) serves them:
@@ -45,8 +48,9 @@ Kept movable into the later lab app, so it uses no Next.js server features.
 | Path | What |
 | --- | --- |
 | `src/app/(signin)/giris/` | The password sign-in page. Not a dashboard page: `deploy/web/nginx.conf` serves it at Authelia's address (ADR 0024) |
+| `src/app/(start)/ana/` | The start page, without the dashboard's menu |
 | `src/app/(panel)/` | One thin page per route: `/`, `/apps/`, `/screens/`, `/programs/`, `/activity/`, `/flags/`, `/rooms/`, `/files/`, `/changes/`, `/account/`, `/master/`, and `/accounts/` with `import/` (and its Decisions tab), `staff/`, `history/` |
-| `src/features/<area>/` | Each page's components: `pcs`, `apps`, `screens`, `programs`, `activity`, `flags`, `rooms`, `files`, `changes`, `accounts`, `account`, `master` |
+| `src/features/<area>/` | Each page's components: `pcs`, `apps`, `screens`, `programs`, `activity`, `flags`, `rooms`, `files`, `changes`, `accounts`, `account`, `master`; `start` is the start page, with the icons apps can have in `icons.ts` |
 | `src/components/` | The app shell (its navigation shows each user only what they may use), sign-in gate, and small shared pieces |
 | `src/components/ui/` | shadcn/ui components, added with `npx shadcn add` |
 | `src/lib/api.ts` | The API's types and fetch wrapper |

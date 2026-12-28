@@ -119,7 +119,7 @@ def routes(settings: Settings, db: Database, directory: Directory | None, now: C
             return to(f"{side.oidc_issuer}/?" + urlencode({"kod": "1", "next": again}))
         if verdict.answer == admission.MUST_ADD:
             return to(f"{home}/api/manage/oidc/start?" + urlencode({"next": "/account/"}))
-        if person is None or person.role is None:   # an account admin only: apps are for teachers and lab admins
+        if person is None or not admission.may_use_apps(person.role):
             log.info("Sign-in to %s refused for %s", app.id, who.username)
             return to(signout(public, "/?giris=denied"))
         if old := request.cookies.get(COOKIE):

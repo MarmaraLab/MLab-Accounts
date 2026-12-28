@@ -122,6 +122,7 @@ EOF
     pcs[MLAB_PCS_PUBLIC_OIDC_ISSUER]=$(public_auth_url)
     pcs[MLAB_PCS_FILES_URL]=$(public_files_url)
   fi
+  if home_on; then pcs[MLAB_PCS_HOME_URL]=$(public_home_url); fi
   [ -n "$(app_entries)" ] && pcs[MLAB_PCS_CONNECTED]=$(apps_for_pcs)
   [ "${MLAB_SCREENS:-false}" = true ] && pcs[MLAB_PCS_VEYON_WEBAPI]=http://127.0.0.1:11080
   # What step 5b put in place (lib/pcfiles.sh).
@@ -178,6 +179,7 @@ $(envline DASHBOARD_OIDC_SECRET_DIGEST "$(cat "$SECRETS/dashboard-oidc.digest")"
 $(envline MLAB_SETTINGS_SUM "$(cat "$CONFIG/authelia/configuration.yml" "$CONFIG/authelia/assets.sha256" | sha256sum | cut -c1-64)")
 EOF
   write_public_site >&2
+  write_home_site >&2
   [ ${#restart[@]} -eq 0 ] || printf '%s\n' "${restart[@]}" | sort -u
 }
 
@@ -263,7 +265,7 @@ identity_providers:
         pkce_challenge_method: 'S256'
         token_endpoint_auth_method: 'client_secret_basic'
         response_types: ['code']
-        grant_types: ['authorization_code']$(public_on && public_client)$(apps_clients)
+        grant_types: ['authorization_code']$(public_on && public_client)$(home_on && home_client)$(apps_clients)
 EOF
 }
 
@@ -297,6 +299,9 @@ EOF
 }
 
 public_client() { oidc_client mlab-dashboard-public MLab "$(public_dashboard_url)/api/manage/oidc/callback" dashboard_public; }
+
+# The start page (ADR 0037). Only its address to return to is new: the domain itself gets no cookie of Authelia's.
+home_client() { oidc_client mlab-dashboard-home MLab "$(public_home_url)/api/manage/oidc/callback" dashboard_public; }
 
 oidc_client() {  # id, name, where it returns to, policy
   cat <<EOF

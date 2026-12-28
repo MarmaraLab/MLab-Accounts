@@ -360,7 +360,8 @@ def test_whoever_must_have_one_gets_nothing_else_until_then(password_settings, w
         path = getattr(route, "path", "")
         if path.startswith(("/api/manage/", "/api/accounts")) and "GET" in (route.methods or ()) and path not in allowed \
                 and not path.startswith(("/api/manage/oidc", "/api/manage/login", "/api/manage/app",
-                                         "/api/manage/connected")):   # only a redirect: the app's own door asks
+                                         "/api/manage/start-page/return",
+                                         "/api/manage/connected")):   # only redirects: the other address asks
             address = path.replace(":path", "").replace(":int", "")
             for name in ("{path}", "{id}", "{app}", "{name}", "{account}", "{room}", "{pc}", "{kb}", "{host}"):
                 address = address.replace(name, "1")

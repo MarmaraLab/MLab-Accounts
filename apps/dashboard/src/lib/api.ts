@@ -142,6 +142,22 @@ export interface Pc {
   maintenanceUntil: string | null
 }
 
+/** An app the start page lists (ADR 0037). `icon`: a name in features/start/icons.ts. */
+export interface StartApp {
+  id: string
+  title: string
+  icon: string
+  url: string
+}
+
+export interface StartPage {
+  apps: StartApp[]
+  /** The pinned apps' ids, in their order. */
+  pins: string[]
+  /** Where "Hesabım" is. */
+  account: string
+}
+
 /** The agent the server has for PCs to update themselves to, and who gets it (ADR 0017). */
 export interface AgentUpdate {
   version: string | null
@@ -602,9 +618,9 @@ export function passwordSignIn(): void {
 }
 
 /** The same page at the dashboard's address inside the school, which signs in with Windows (ADR 0036). */
-export function windowsSignIn(school: string): void {
+export function windowsSignIn(school: string, page?: string): void {
   // The address is the server's and always ends before the path, so the path can't lead to another site.
-  window.location.assign(school + window.location.pathname + window.location.search)
+  window.location.assign(school + (page ?? window.location.pathname + window.location.search))
 }
 
 /**
