@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0022, 0024–0030 and 0032–0034 are accepted, 0023 and 0031 are proposed.
+ADRs 0001–0022, 0024–0030 and 0032–0034 are accepted, 0023, 0031 and 0035 are proposed.
 
 1. **Student identity model**: ADR 0001, with ADR 0030: the username is the school number (item 30);
    class as yearly group membership, no email, word-based slips that must be changed.
@@ -153,6 +153,9 @@ ADRs 0001–0022, 0024–0030 and 0032–0034 are accepted, 0023 and 0031 are pr
    takes each PC out of its hands about 10 minutes later. Reinstalling under an old name still needs `MLAB\Administrator`.
 34. **PC administrators**: ADR 0034. Agent 0.16.0 makes staff Windows administrators of the PCs, rooms or all PCs an admin picks
    (`pc_admin` table; Personel > Bilgisayar yöneticiliği, or a PC's panel; needs a second factor). Teacher PCs let only staff sign in.
+35. **Wallpapers**: ADR 0035 (proposed). "Duvar kağıtları": admins add pictures and give them to a PC, a room, a kind of PC or all PCs; the closest one
+   counts (`mlab_pcs/wallpapers.py`, `wallpaper_use` table). Agent 0.17.0 makes a given picture everyone's on any kind of PC and shows it at once;
+   `MLAB_PCS_WALLPAPER` stays the fallback, through the lab PCs' GPO only.
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 

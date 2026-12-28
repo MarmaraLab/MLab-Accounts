@@ -19,6 +19,7 @@ import {
   FolderDownIcon,
   GraduationCapIcon,
   HistoryIcon,
+  ImageIcon,
   LaptopIcon,
   MonitorPlayIcon,
   LogOutIcon,
@@ -94,6 +95,7 @@ const NAV: { label: string; items: NavItem[] }[] = [
       { href: "/apps/", label: "Uygulamalar", icon: AppWindowIcon, show: lab },
       // What room actions may start (ADR 0016): only with screens, where they run.
       { href: "/programs/", label: "Programlar", icon: RocketIcon, show: screensAdmin },
+      { href: "/wallpapers/", label: "Duvar kağıtları", icon: ImageIcon, show: labAdmin },
       { href: "/updates/", label: "Güncellemeler", icon: RefreshCwIcon, show: updates },
       { href: "/activity/", label: "Etkinlik", icon: ScrollTextIcon, show: lab },
       { href: "/flags/", label: "Takip", icon: FlagIcon, show: lab },

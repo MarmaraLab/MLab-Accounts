@@ -34,11 +34,11 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from mlab_pcs import actions, admission, agentconfig, catalog, codes, connected, files, photos, raid, remote, secondfactor, veyonkeys, winget, winupdates
+from mlab_pcs import actions, admission, agentconfig, catalog, codes, connected, files, photos, raid, remote, secondfactor, veyonkeys, wallpapers, winget, winupdates
 from mlab_pcs.accounts import Changes, Proxy
 from mlab_pcs.auth import Authenticator
 from mlab_pcs.config import ACTIVITY_KINDS, ROLE_NAMES, UPDATE_MODES, Settings, activity_kinds, activity_text, valid_room
-from mlab_pcs.db import MESSAGE_DAYS, Database, Message, Pc, Room, SharedFile, WebSession, iso
+from mlab_pcs.db import MESSAGE_DAYS, Database, Message, Pc, Room, SharedFile, Wallpaper, WebSession, iso
 from mlab_pcs.oidc import Oidc, OidcError, safe_next
 from mlab_pcs.passwords import MAX_LENGTH, MIN_LENGTH, Limiter, Passwords, Refused, Unavailable, WrongPassword
 from mlab_pcs.screens import Screens, ScreenError, VeyonKey, key_for
@@ -128,7 +128,9 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
            oidc: Oidc | None = None, screens: Screens | None = None,
            public_oidc: Oidc | None = None, passwords: Passwords | None = None,
            shelf: files.Shelf | None = None,
-           second_factor: secondfactor.SecondFactor | None = None) -> tuple[list[Route], Jobs]:
+           second_factor: secondfactor.SecondFactor | None = None,
+           gallery: wallpapers.Gallery | None = None) -> tuple[list[Route], Jobs]:
+    pictures = gallery or wallpapers.Gallery(db)
     jobs = Jobs(now)
     limiter = Limiter()
     room_actions = actions.RoomActions(screens) if screens is not None else None
@@ -168,7 +170,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             if strong and not session.strong:
                 return error("bunun için şifre ve doğrulama koduyla giriş yapın", 403, code="strong")
             response = await handler(request, session)
-            response.headers["Cache-Control"] = "no-store"
+            response.headers.setdefault("Cache-Control", "no-store")
             return response
         return wrapped
 
@@ -876,6 +878,79 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         await run_in_threadpool(store)
         return JSONResponse({"ok": True})
 
+    # --- Wallpapers (ADR 0035) ----------------------------------------------------------------
+
+    async def list_wallpapers(request: Request, session: WebSession) -> Response:
+        def read() -> dict[str, Any]:
+            return {"pictures": [wallpaper_json(w) for w in db.wallpapers()],
+                    "uses": [{"scope": scope, "target": target, "picture": picture}
+                             for scope, target, picture in db.wallpaper_uses()]}
+        return JSONResponse(await run_in_threadpool(read))
+
+    def wallpaper_json(w: Wallpaper) -> dict[str, Any]:
+        return {"id": w.id, "name": w.name, "size": w.size, "by": w.by, "addedAt": w.added_at}
+
+    async def add_wallpaper(request: Request, session: WebSession) -> Response:
+        """The picture is the body, its name ?name=."""
+        name = files.clean_name(request.query_params.get("name"))
+        name = name.rsplit(".", 1)[0].strip()[:wallpapers.MAX_NAME].strip() if name else ""
+        if not name:
+            return error("resmin adı gerekli", 400)
+        data = bytearray()
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > wallpapers.MAX_BYTES:
+                return error("resim çok büyük", 413)
+        try:
+            added = await run_in_threadpool(pictures.add, name, bytes(data), session.account, now())
+        except wallpapers.Full:
+            return error(f"en çok {wallpapers.MAX_PICTURES} resim olabilir; önce birini silin", 409)
+        except OSError as e:
+            log.error("Storing a wallpaper: %s", e)
+            return error("resim sunucuya yazılamadı", 507)
+        if added is None:
+            return error("bu resim kullanılamıyor", 400)
+        picture, new = added
+        if new:
+            await run_in_threadpool(changed, session, "wallpaper added", picture.name)
+        return JSONResponse(wallpaper_json(picture), 201 if new else 200)
+
+    async def read_wallpaper(request: Request, session: WebSession) -> Response:
+        picture = await run_in_threadpool(db.wallpaper, request.path_params["id"])
+        if picture is None or not pictures.path(picture.id).is_file():
+            return error("böyle bir resim yok", 404)
+        return FileResponse(pictures.path(picture.id), media_type="image/jpeg", headers={
+            "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox",
+            "Cache-Control": "private, max-age=86400, immutable"})   # the address holds the picture's hash
+
+    async def remove_wallpaper(request: Request, session: WebSession) -> Response:
+        picture = await run_in_threadpool(pictures.remove, request.path_params["id"])
+        if picture is None:
+            return error("böyle bir resim yok", 404)
+        await run_in_threadpool(changed, session, "wallpaper removed", picture.name)
+        return JSONResponse({"ok": True})
+
+    async def use_wallpaper(request: Request, session: WebSession) -> Response:
+        """Gives a picture to a PC, a room, a role or all PCs; null takes it back."""
+        body = await _body(request) or {}
+        scope, target, chosen = (body.get(k) for k in ("scope", "target", "picture"))
+        if scope not in wallpapers.SCOPES or not isinstance(target, str) or not (chosen is None or isinstance(chosen, str)):
+            return error("bad request", 400)
+
+        def store() -> Response:
+            where = {wallpapers.ALL: "tüm bilgisayarlar", wallpapers.ROLE: f"her {ROLE_NAMES.get(target)}"}.get(scope, target)
+            known = {wallpapers.ALL: lambda: target == "", wallpapers.ROLE: lambda: target in ROLE_NAMES,
+                     wallpapers.ROOM: lambda: db.room(target) is not None, wallpapers.PC: lambda: db.pc(target) is not None}
+            if not known[scope]():
+                return error("böyle bir derslik veya bilgisayar yok", 404)
+            picture = db.wallpaper(chosen) if chosen else None
+            if chosen is not None and picture is None:
+                return error("böyle bir resim yok", 404)
+            db.use_wallpaper(scope, target, picture.id if picture else None)
+            changed(session, "wallpaper set", f"{where}: {picture.name if picture else 'yok'}")
+            return JSONResponse({"ok": True})
+        return await run_in_threadpool(store)
+
     async def set_teachers(request: Request, session: WebSession) -> Response:
         room = request.path_params["room"]
         body = await _body(request)
@@ -1506,6 +1581,11 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/pc-admins", guard(list_pc_admins, admin=True), methods=["GET"]),
         # As much as a command as SYSTEM (ADR 0032), so it takes the same sign-in.
         Route(f"{p}/pc-admins/{{account}}", guard(set_pc_admin, admin=True, strong=True, write=True), methods=["PUT"]),
+        Route(f"{p}/wallpapers", guard(list_wallpapers, admin=True), methods=["GET"]),
+        Route(f"{p}/wallpapers", guard(add_wallpaper, admin=True, write=True), methods=["POST"]),
+        Route(f"{p}/wallpapers/use", guard(use_wallpaper, admin=True, write=True), methods=["PUT"]),
+        Route(f"{p}/wallpapers/{{id}}", guard(read_wallpaper, admin=True), methods=["GET"]),
+        Route(f"{p}/wallpapers/{{id}}", guard(remove_wallpaper, admin=True, write=True), methods=["DELETE"]),
         Route(f"{p}/staff", guard(list_staff, admin=True), methods=["GET"]),
         Route(f"{p}/apps", guard(list_apps), methods=["GET"]),
         Route(f"{p}/apps", guard(add_app, admin=True, write=True), methods=["POST"]),

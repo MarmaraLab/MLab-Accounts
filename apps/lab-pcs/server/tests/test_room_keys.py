@@ -115,6 +115,8 @@ def test_schema_7_rooms_get_keys(settings: Settings, keyed: Settings, auth) -> N
         conn.execute("DROP TABLE message")
         conn.execute("DROP TABLE account_change")   # schema 18 (ADR 0030)
         conn.execute("DROP TABLE pc_admin")          # schema 20 (ADR 0034)
+        conn.execute("DROP TABLE wallpaper_use")     # schema 21 (ADR 0035)
+        conn.execute("DROP TABLE wallpaper")
         conn.execute("DROP TABLE remote_command")   # schema 19 (ADR 0032)
         conn.execute("ALTER TABLE web_session DROP COLUMN strong")
         conn.execute("ALTER TABLE change DROP COLUMN message")

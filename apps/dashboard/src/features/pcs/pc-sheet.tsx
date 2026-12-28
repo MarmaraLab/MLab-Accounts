@@ -21,6 +21,7 @@ import { Confirm } from "@/features/accounts/shared"
 import { FlagCard } from "@/features/flags/flags"
 import { PcAdmins } from "@/features/pcs/admins"
 import { Remote } from "@/features/pcs/remote"
+import { PcWallpaper } from "@/features/wallpapers/choice"
 
 const NO_ROOM = "__none"
 const ROLES = { lab: "lab bilgisayarı", general: "genel bilgisayar", teacher: "öğretmen bilgisayarı" }
@@ -48,6 +49,7 @@ export function PcSheet({ pc, onClose }: { pc: Pc | null; onClose: () => void })
                 <Details pc={pc} />
                 {pc.online && pc.role !== "teacher" && pc.users.map((user) => <FlagCard key={user} account={user} />)}
                 {me.role === "admin" && <Placement pc={pc} />}
+                {me.role === "admin" && <PcWallpaper pc={pc} />}
                 {me.role === "admin" && <PcAdmins pc={pc} />}
                 <Separator />
                 <Tabs defaultValue="apps">

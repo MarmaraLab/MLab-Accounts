@@ -189,14 +189,21 @@ public interface IActivitySource
 }
 
 /// <summary>The desktop wallpaper file. The lab PC GPO's Desktop Wallpaper policy points to it,
-/// which also stops students changing it.</summary>
+/// which also stops students changing it. On other PCs the agent makes it everyone's when told to (ADR 0035).</summary>
 public interface IWallpaper
 {
-    /// <summary>Puts this JPEG in place. Students see it from their next sign-in.</summary>
+    /// <summary>Puts this JPEG in place.</summary>
     void Install(byte[] jpeg);
 
     /// <summary>Puts Windows' own default image in place, so the policy never points at a missing file.</summary>
     void InstallDefault();
+
+    /// <summary>Makes the file everyone's wallpaper on this PC, or gives everyone their own back.</summary>
+    void Enforce(bool on);
+
+    /// <summary>Has a signed-in session show the change now rather than from the next sign-in. giveBack: the
+    /// user's own picture comes back, unless a policy still names one.</summary>
+    void Show(int session, bool giveBack);
 }
 
 /// <summary>Windows' language for the whole PC.</summary>
@@ -317,6 +324,8 @@ public sealed class AgentState
     public string? AppliedVeyonRooms { get; set; }
     /// <summary>The SHA-256 of the wallpaper in place, or <c>default</c> for Windows' own.</summary>
     public string? AppliedWallpaper { get; set; }
+    /// <summary>Whether the agent made it everyone's (ADR 0035), to take that back.</summary>
+    public bool WallpaperEnforced { get; set; }
     /// <summary>The language last made Windows' own.</summary>
     public string? AppliedLanguage { get; set; }
     /// <summary>Apps of the catalog this PC has, by ID, with the installer hash that put them there.</summary>

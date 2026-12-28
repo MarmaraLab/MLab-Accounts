@@ -47,6 +47,9 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
     private Task<byte[]>? _wallpaperDownload;
     private string? _wallpaperTried;
     private DateTimeOffset _nextWallpaper = DateTimeOffset.MinValue;
+    private DateTimeOffset _nextEnforce = DateTimeOffset.MinValue;
+    private bool _showWallpaper;
+    private bool _giveBackWallpaper;
     private Task<string?>? _languageSet;
     private string? _languageTried;
     private string? _languageWaiting;
@@ -249,7 +252,7 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
         var interfaces = Get(() => p.Wifi.Interfaces(), [], "list Wi-Fi interfaces");
         RunWifi(cfg, interfaces, now);
         RunVeyon(cfg, now);
-        RunWallpaper(cfg, now, ct);
+        RunWallpaper(cfg, sessions, now, ct);
         RunLanguage(cfg, now, ct);
         RunRecovery(cfg, now, ct);
         RunApps(cfg, now, ct);
@@ -669,9 +672,9 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
     /// <summary>
     /// Keeps the wallpaper file in step with the config: the server's image when it sets one,
     /// Windows' default otherwise (also before the first check-in), so the GPO's wallpaper policy
-    /// never points at a missing file.
+    /// never points at a missing file. An image an admin gave this PC (ADR 0035) is also made everyone's here.
     /// </summary>
-    void RunWallpaper(AgentConfig? cfg, DateTimeOffset now, CancellationToken ct)
+    void RunWallpaper(AgentConfig? cfg, IReadOnlyList<SessionInfo> sessions, DateTimeOffset now, CancellationToken ct)
     {
         if (_wallpaperDownload is { IsCompleted: true } download)
         {
@@ -679,6 +682,34 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
             FinishWallpaper(download, now, ct);
         }
         var wanted = cfg?.Wallpaper?.Sha256 ?? DefaultWallpaper;
+        var enforce = cfg?.Wallpaper?.Enforce ?? false;
+        // Given back before the file changes, so that nobody sees Windows' default instead of their own. Made
+        // everyone's only once the right image is there.
+        if (_state.WallpaperEnforced && !enforce) EnforceWallpaper(false, now);
+        KeepWallpaper(wanted, now, ct);
+        if (enforce && !_state.WallpaperEnforced && _state.AppliedWallpaper == wanted) EnforceWallpaper(true, now);
+
+        if (!_showWallpaper) return;
+        foreach (var session in sessions)
+            Try(() => p.Wallpaper.Show(session.Id, _giveBackWallpaper), "show the wallpaper", now, "wallpaper-show");
+        (_showWallpaper, _giveBackWallpaper) = (false, false);
+    }
+
+    void EnforceWallpaper(bool on, DateTimeOffset now)
+    {
+        if (now < _nextEnforce) return;
+        if (!Try(() => p.Wallpaper.Enforce(on), on ? "set the wallpaper" : "give the wallpaper back", now, "wallpaper"))
+        {
+            _nextEnforce = now + ApplyRetry;
+            return;
+        }
+        _state.WallpaperEnforced = on;
+        _dirty = true;
+        (_showWallpaper, _giveBackWallpaper) = (true, !on);
+    }
+
+    void KeepWallpaper(string wanted, DateTimeOffset now, CancellationToken ct)
+    {
         if (wanted == _state.AppliedWallpaper || _wallpaperDownload is not null) return;
         // A new image is fetched at once; a failed one is retried after ApplyRetry.
         if (wanted == _wallpaperTried && now < _nextWallpaper) return;
@@ -719,6 +750,7 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
     {
         _state.AppliedWallpaper = applied;
         _dirty = true;
+        _showWallpaper = true;
         AddEvent(AgentEvent.Create("wallpaper", now, ("image", applied == DefaultWallpaper ? applied : applied[..16])));
     }
 

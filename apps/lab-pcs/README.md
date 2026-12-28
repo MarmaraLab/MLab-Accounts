@@ -28,7 +28,8 @@ screen monitoring. Our agent handles the rest:
   profiles. The rest is as on a lab PC. The offline account is still wiped.
 - **Wallpaper:** downloads the school wallpaper set on the server and keeps it where the lab PC
   GPO's wallpaper policy points (`C:\ProgramData\MLab\Wallpaper\wallpaper.jpg`). Without one,
-  it puts Windows' default image there.
+  it puts Windows' default image there. A picture given to the PC in the dashboard (ADR 0035) takes its place, and from agent
+  0.17.0 on shows on every kind of PC, at once: see "Wallpapers" below.
 - **Language:** makes the server's language (`MLAB_PCS_LANGUAGE`, e.g. `tr-TR`) Windows' own:
   installs it from Windows Update if needed, then sets it for the system, the sign-in screen and
   new profiles. Two steps, each only when Windows Update has nothing to install or restart for
@@ -101,6 +102,12 @@ machine-scope DPAPI. Logs go to the Windows Application event log under the sour
 An admin signed in with a second factor can make staff Windows administrators of single PCs, rooms or all PCs (ADR 0034): in
 the dashboard, Personel > a person's menu > Bilgisayar yöneticiliği, or a PC's panel. The agent (0.16.0) adds their domain
 account to the PC's Administrators group, and takes out only those it added. `mlab-agent status` lists them.
+
+## Wallpapers
+
+Admins add pictures in the dashboard's "Duvar kağıtları" and give them to all PCs, a kind of PC, a room or a PC, there or in a PC's
+panel (ADR 0035). The closest one counts. Without one, lab PCs show `MLAB_PCS_WALLPAPER` and people on the other PCs have their
+own. The pictures are kept in `wallpapers/` next to the database.
 
 ## Teacher PCs
 
