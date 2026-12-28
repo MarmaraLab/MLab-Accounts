@@ -31,7 +31,7 @@ export function StudentSheet(props: {
   const { data, error, isLoading } = useSWR<StudentPage>(key)
   return (
     <Sheet open={props.username !== null} onOpenChange={(open) => !open && props.onClose()}>
-      <SheetContent className="w-full gap-0 sm:max-w-xl">
+      <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
         <SheetHeader>
           <SheetTitle>{data?.name ?? props.username}</SheetTitle>
           <SheetDescription>

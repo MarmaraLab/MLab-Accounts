@@ -31,7 +31,7 @@ export function PcSheet({ pc, onClose }: { pc: Pc | null; onClose: () => void })
   return (
     <Sheet open={pc !== null} onOpenChange={(open) => !open && onClose()}>
       {/* Not on the first button, which may delete a student's record. */}
-      <SheetContent className="w-full gap-0 sm:max-w-xl" initialFocus={title}>
+      <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl" initialFocus={title}>
         {pc && (
           <>
             <SheetHeader>
@@ -128,7 +128,7 @@ function Placement({ pc }: { pc: Pc }) {
 
   return (
     <div className="grid gap-3 sm:grid-cols-2">
-      <label className="grid gap-1.5 text-sm">
+      <label className="grid min-w-0 gap-1.5 text-sm">
         <span className="text-muted-foreground">Derslik</span>
         <SimpleSelect
           value={pc.room ?? NO_ROOM}
@@ -138,7 +138,7 @@ function Placement({ pc }: { pc: Pc }) {
           options={[...me.rooms.map((r) => ({ value: r, label: r })), { value: NO_ROOM, label: "Dersliksiz" }]}
         />
       </label>
-      <label className="grid gap-1.5 text-sm">
+      <label className="grid min-w-0 gap-1.5 text-sm">
         <span className="text-muted-foreground">Görev</span>
         <SimpleSelect
           value={pc.role}
@@ -152,7 +152,7 @@ function Placement({ pc }: { pc: Pc }) {
           options={[
             { value: "lab", label: "Lab bilgisayarı" },
             { value: "general", label: "Genel bilgisayar" },
-            { value: "teacher", label: "Öğretmen bilgisayarı (Veyon Master)" },
+            { value: "teacher", label: "Öğretmen bilgisayarı" },
           ]}
         />
       </label>
