@@ -39,6 +39,7 @@ the old one `Superseded by NNNN`.
 | 0029 | General PCs for authorized students                             | Accepted |
 | 0030 | School numbers as usernames, and deleting accounts               | Accepted |
 | 0031 | The USB stick gives out the PCs' names and addresses             | Proposed |
+| 0032 | Looking into PCs from afar: drops, commands, temporary SSH      | Proposed |
 
 ## Template
 

@@ -107,6 +107,7 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
     {
         _state = p.Store.Load();
         _wipePendingSince = time.GetUtcNow();
+        StartRemote();
     }
 
     public async Task RunAsync(CancellationToken ct)
@@ -166,6 +167,7 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
         // and the next start picks up where this one left off.
         if (systemShutdown && _state.Config?.Activity is { } activity && activity.Any)
             AddActivity(_activity.Shutdown(activity, now));
+        StopRemote(now);
         AddEvent(AgentEvent.Create("agent-stopped", now,
             ("reason", systemShutdown ? "shutdown" : "service stop"), ("offline-account", outcome)));
         Try(() => p.Store.Save(_state), "save state", now);
@@ -251,6 +253,10 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
         RunRecovery(cfg, now, ct);
         RunApps(cfg, now, ct);
         RunActivity(cfg, sessions, now);
+        RunPcLog(now);
+        RunShell(now, ct);
+        RunSsh(cfg, now, ct);
+        RunAwake(cfg, now);
         if (_checkIn is null && now >= _nextCheckIn) BeginCheckIn(sessions, interfaces, now, ct);
         if (_checkIn is { IsCompleted: true }) FinishCheckIn(now, ct);
         RunWindowsUpdates(_state.Config, sessions, now, ct);
@@ -1026,6 +1032,8 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
     {
         _checkInSent = _state.PendingEvents.ToList();
         _activitySent = _state.PendingActivity.Take(ActivityPerCheckIn).ToList();
+        _resultsSent = _state.PendingResults.Take(5).ToList();
+        _checkInWifi = WifiSummary(interfaces);
         // The installed-programs list only when it changed since the server last got it.
         var apps = _installed is null ? null : Json.Fingerprint(_installed);
         _appsSending = apps != _appsAcked ? apps : null;
@@ -1052,6 +1060,9 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
             WindowsBuild = Get<string?>(() => p.Updates.Build(), null, "read Windows' build"),
             RestartPending = Get(() => p.Updates.RestartPending(), false, "see whether an update waits for a restart"),
             Activity = _activitySent,
+            Results = _resultsSent,
+            SshUntil = _sshHostKey is null ? null : _sshRequest?.Until,
+            SshHostKey = _sshHostKey,
         };
         _checkIn = Begin(() => p.Server.CheckInAsync(report, ct));
     }
@@ -1067,10 +1078,12 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
             _nextCheckIn = now + TimeSpan.FromSeconds(Math.Min(300, 15 << Math.Min(_checkInFailures - 1, 5)));
             log.LogWarning("Check-in failed ({Failures} in a row): {Error}",
                 _checkInFailures, call.Exception?.GetBaseException().Message ?? "canceled");
+            ContactFailed(call.Exception?.GetBaseException().Message ?? "canceled", now);
             return;
         }
 
         var response = call.Result;
+        ContactBack(now);
         _checkInFailures = 0;
         if (!_checkedIn && Try(() =>
             {
@@ -1080,12 +1093,14 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
         if (_state.PendingEvents.RemoveAll(e => sentIds.Contains(e.Id)) > 0) _dirty = true;
         var sentActivity = _activitySent.Select(r => r.Id).ToHashSet();
         _state.PendingActivity.RemoveAll(r => sentActivity.Contains(r.Id));
+        if (_resultsSent.Count > 0 && _state.PendingResults.RemoveAll(_resultsSent.Contains) > 0) _dirty = true;
         if (_appsSending is not null) _appsAcked = _appsSending;
         if (_programsSending is not null) _programsAcked = _programsSending;
         if (_updatesSending is not null) _updatesAcked = _updatesSending;
         if (response.Config is { } config) ApplyConfig(config, now);
+        // First, because a refused command asks for a check-in of its own right away.
+        _nextCheckIn = now + TimeSpan.FromSeconds(Math.Clamp(response.NextSeconds ?? _state.Config?.CheckInSeconds ?? 30, 3, 3600));
         foreach (var command in response.Commands) RunCommand(command, now);
-        _nextCheckIn = now + TimeSpan.FromSeconds(_state.Config?.CheckInSeconds ?? 30);
     }
 
     void ApplyConfig(AgentConfig config, DateTimeOffset now)
@@ -1128,6 +1143,15 @@ public sealed partial class AgentLoop(Platform p, ILogger log, TimeProvider time
                 _wipePendingSince ??= now;
                 _nextWipe = DateTimeOffset.MinValue;
                 break;
+            case "run":
+                QueueCommand(command, _state.Config, now);
+                return;
+            case "ssh-open":
+                OpenSsh(command, _state.Config, now);
+                return;
+            case "ssh-close":
+                if (SshBusy) _sshCloseWanted = true;
+                return;
             default:
                 AddEvent(AgentEvent.Create("unknown-command", now, ("kind", command.Kind)));
                 return;

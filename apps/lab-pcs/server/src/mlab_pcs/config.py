@@ -184,6 +184,9 @@ class Settings:
     teacher_app: str = ""
     agent: str = ""   # the agent PCs update themselves to (ADR 0017)
     apps_dir: Path = Path("data/apps")
+    remote: bool = False                     # commands to PCs and temporary SSH (ADR 0032)
+    openssh: str = ""                        # Microsoft's OpenSSH-Win64.zip, for the SSH part
+    keep_awake: bool = True                  # a plugged-in PC doesn't go to sleep by itself
     issuer: str = "MLab"
     event_days: int = 90
     # The activity log's parts the dashboard may turn on (ADR 0009). Which are on is in the database.
@@ -277,6 +280,9 @@ class Settings:
             teacher_app=e("MLAB_PCS_TEACHER_APP", "").strip(),
             agent=e("MLAB_PCS_AGENT", "").strip(),
             apps_dir=Path(e("MLAB_PCS_APPS_DIR", "data/apps").strip() or "data/apps"),
+            remote=_bool("MLAB_PCS_REMOTE", False),
+            openssh=e("MLAB_PCS_OPENSSH", "").strip(),
+            keep_awake=_bool("MLAB_PCS_KEEP_AWAKE", True),
             issuer=e("MLAB_PCS_ISSUER", "MLab").strip() or "MLab",
             event_days=_int("MLAB_PCS_EVENT_DAYS", 90),
             activity_allowed=_parts("MLAB_PCS_ACTIVITY_ALLOWED"),
@@ -458,6 +464,8 @@ class Settings:
                 errors.append(f"{name} is not a file")
             elif not pattern.match(Path(path).name):
                 errors.append(f"{name} must keep its published name, such as {example}: the version is read from it")
+        if self.openssh and not Path(self.openssh).is_file():
+            errors.append("MLAB_PCS_OPENSSH is not a file")
         if self.event_days < 1:
             errors.append("MLAB_PCS_EVENT_DAYS must be at least 1")
         if unknown := [part for part in self.activity_allowed if part not in ACTIVITY_KINDS]:

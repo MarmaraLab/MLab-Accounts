@@ -19,7 +19,11 @@ public sealed record Platform(
     ISelfUpdate Update,
     IWindowsUpdates Updates,
     IRecovery Recovery,
-    ISignInRights SignIn);
+    ISignInRights SignIn,
+    IPcLog Log,
+    IRemoteShell Shell,
+    IRemoteSsh Ssh,
+    IPower Power);
 
 public interface IDcProbe
 {
@@ -233,6 +237,50 @@ public interface ISignInRights
     void Write(IReadOnlyList<string> sids);
 }
 
+/// <summary>What was read from one of Windows' logs, and the newest entry seen.</summary>
+public sealed record PcLogRead(IReadOnlyList<PcLogEntry> Entries, long Last);
+
+/// <summary>Windows' own logs (ADR 0032).</summary>
+public interface IPcLog
+{
+    /// <summary>The entries <see cref="PcLogEvents.Sources"/> asks of this log, after record <paramref name="after"/>,
+    /// oldest first. The first time (0), or when the log was cleared since: those after <paramref name="since"/>.</summary>
+    PcLogRead Read(string log, long after, DateTimeOffset since, int max);
+}
+
+/// <summary>Runs an admin's command (ADR 0032).</summary>
+public interface IRemoteShell
+{
+    /// <summary>In PowerShell, as SYSTEM, with no window. Stopped with all it started after <paramref name="limit"/>,
+    /// and when the agent stops.</summary>
+    Task<ShellOutcome> RunAsync(string script, TimeSpan limit, CancellationToken ct);
+}
+
+/// <summary>An SSH server of the agent's own (ADR 0032), apart from any Windows may have.</summary>
+public interface IRemoteSsh
+{
+    /// <summary>Where to download the OpenSSH archive to, or null if it's here already.</summary>
+    string? ArchiveFile(string sha256);
+
+    /// <summary>Makes the account, opens the firewall for the server and starts it. Returns its public host key.
+    /// It ends with the agent's process, however that ends.</summary>
+    Task<string> OpenAsync(SshRequest request, CancellationToken ct);
+
+    bool IsRunning { get; }
+
+    /// <summary>Ends the sessions and takes back the server, the firewall rule and the account. Does nothing if
+    /// there's none.</summary>
+    void Close();
+}
+
+public interface IPower
+{
+    bool PluggedIn { get; }
+
+    /// <summary>Whether the agent keeps Windows from going to sleep by itself. The lid and the button still work.</summary>
+    void KeepAwake(bool on);
+}
+
 public interface IStateStore
 {
     AgentState Load();
@@ -287,4 +335,11 @@ public sealed class AgentState
     public List<ActivityRecord> PendingActivity { get; set; } = [];
     /// <summary>Whether the agent turned the DNS log on, so it knows to turn it off again.</summary>
     public bool WebLogOn { get; set; }
+    /// <summary>The newest entry read of each of Windows' logs (ADR 0032).</summary>
+    public Dictionary<string, long> LogRecords { get; set; } = [];
+    /// <summary>The remote command being run, to tell the server if it took the agent down.</summary>
+    public string? RunningCommand { get; set; }
+    public List<CommandResult> PendingResults { get; set; } = [];
+    /// <summary>SSH was opened and not yet closed: whoever finds this closes it.</summary>
+    public bool SshOpen { get; set; }
 }

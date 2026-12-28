@@ -30,7 +30,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from mlab_pcs import actions, agentconfig, catalog, connected, manage, veyonkeys, winupdates
+from mlab_pcs import actions, agentconfig, catalog, connected, manage, remote, veyonkeys, winupdates
 from mlab_pcs.accounts import Changes
 from mlab_pcs.auth import Authenticator, computer_name
 from mlab_pcs.config import Settings, activity_kinds
@@ -50,6 +50,7 @@ MAX_INSTALLED = 2000
 MAX_ACTIVITY = 1000
 MAX_UPDATES = 200
 MAX_PROGRAMS = 500
+MAX_RESULTS = 20
 _UPDATE_ID = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 _BUILD = re.compile(r"^\d{5}\.\d{1,6}$")
 
@@ -68,6 +69,7 @@ class Report:
     activity: list[Activity] = field(default_factory=list)
     updates: list[WinUpdate] | None = None   # the Windows updates it lacks; None: as last reported
     build: str | None = None
+    results: list[dict[str, Any]] = field(default_factory=list)   # of remote commands (ADR 0032)
     programs: list[tuple[str, str]] | None = None   # its Start menu: names and command lines; None: as last reported
 
 
@@ -96,7 +98,13 @@ def parse_report(body: Any, pc: str) -> Report:
         "offlineMode": body.get("offlineMode") is True,
         "maintenanceUntil": _text(body.get("maintenanceUntil"), 40),
         "restartPending": body.get("restartPending") is True,
+        "sshUntil": _text(body.get("sshUntil"), 40),
+        "sshHostKey": _text(body.get("sshHostKey"), 1000),
     }
+    raw_results = body.get("results") or []
+    if not isinstance(raw_results, list) or len(raw_results) > MAX_RESULTS:
+        raise BadReport(f"results must be a list of at most {MAX_RESULTS}")
+    results = [r for r in map(_result, raw_results) if r is not None]
 
     # The installed-programs list comes only when it changed since the agent last sent it.
     installed = None
@@ -123,7 +131,18 @@ def parse_report(body: Any, pc: str) -> Report:
                     and (p := actions.program_fields(raw.get("name"), raw.get("command")))]
     build = _text(body.get("windowsBuild"), 16)
     return Report(agent_version, config_version, status, events, installed, activity, updates,
-                  build if build and _BUILD.match(build) else None, programs)
+                  build if build and _BUILD.match(build) else None, results, programs)
+
+
+def _result(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict) or not (command := _text(raw.get("id"), 32)):
+        return None
+    code, output = raw.get("exitCode"), raw.get("output")
+    output = output if isinstance(output, str) else ""
+    return {"command_id": command, "output": output[:remote.MAX_OUTPUT],
+            "exit_code": code if isinstance(code, int) and not isinstance(code, bool) and abs(code) < 2**32 else None,
+            "truncated": raw.get("truncated") is True or len(output) > remote.MAX_OUTPUT,
+            "error": _text(raw.get("error"), 300)}
 
 
 def _update(raw: Any) -> WinUpdate | None:
@@ -137,7 +156,8 @@ def _update(raw: Any) -> WinUpdate | None:
 
 
 def handle_checkin(db: Database, settings: Settings, pc: str, principal: str, report: Report,
-                   address: str | None, now: datetime) -> dict[str, Any]:
+                   address: str | None, now: datetime, server: str | None = None) -> dict[str, Any]:
+    """server: the address this PC reached the server at."""
     me = db.pc(pc)
     role = me.role if me else "lab"
     # Only the parts of the activity log that are on, and never from a teacher's PC.
@@ -158,7 +178,15 @@ def handle_checkin(db: Database, settings: Settings, pc: str, principal: str, re
     config = agentconfig.build(settings, room, apps, role, rooms, parts,
                                agentconfig.agent_offer(settings, db.agent_rollout(), pc),
                                winupdates.offer(settings, db, pc, now))
-    response: dict[str, Any] = {"commands": commands}
+    for result in report.results:
+        db.finish_remote(pc, now=now, **result)
+    for event in report.events:
+        if event.kind in ("ssh-failed", "ssh-closed"):
+            db.ssh_ended(pc, now, str(event.data.get("error") or "unknown")[:300] if event.kind == "ssh-failed" else None)
+    asked, soon = remote.offer(settings, db, pc, server, now)
+    response: dict[str, Any] = {"commands": commands + asked}
+    if soon is not None:
+        response["nextSeconds"] = soon
     if report.config_version != config["version"]:
         response["config"] = config
     return response
@@ -263,7 +291,8 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
             return JSONResponse({"error": "bad report"}, 400, headers=mutual)
 
         address = request.client.host if request.client else None
-        result = await run_in_threadpool(handle_checkin, db, settings, pc, principal, report, address, now())
+        server = (request.scope.get("server") or (None,))[0]
+        result = await run_in_threadpool(handle_checkin, db, settings, pc, principal, report, address, now(), server)
         return JSONResponse(result, headers=mutual)
 
     async def wallpaper(request: Request) -> Response:
@@ -342,6 +371,7 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
                 removed = await run_in_threadpool(db.prune_messages, now() - timedelta(days=MESSAGE_DAYS))
                 if removed:
                     log.info("Deleted %d room messages older than %d days", removed, MESSAGE_DAYS)
+                await run_in_threadpool(db.prune_remote, now() - timedelta(days=remote.REMOTE_DAYS))
                 if settings.updates:
                     await run_in_threadpool(winupdates.check_restarts, db, now())
                 if shelf is not None:

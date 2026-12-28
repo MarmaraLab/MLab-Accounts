@@ -80,6 +80,8 @@ internal static class Installer
             try { new WinSignInRights().Write(couldSignIn); }
             catch (Exception e) { Console.Error.WriteLine($"Giriş yeniden herkese açılamadı (secpol.msc, Yerel olarak oturum açmaya izin ver): {e.Message}"); }
         }
+        try { new WinRemoteSsh().Remove(); }
+        catch (Exception e) { Console.Error.WriteLine($"Uzak bağlantı (SSH) tam kaldırılamadı, {WinRemoteSsh.Account} hesabını silin: {e.Message}"); }
         if (state.UpdatesManaged) new WinUpdates().SetManaged(false);
         if (state.RecoveryOff)
         {

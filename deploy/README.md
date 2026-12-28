@@ -140,7 +140,8 @@ What the PCs get from the server, `bootstrap.sh` builds or fetches on every run:
 teacher program (built from this checkout in a .NET container: a few minutes and about 2 GB of
 disk the first time), and, with `MLAB_VEYON=true`, Veyon's installer (downloaded at the pinned
 version, checked by SHA-256) and its settings (`apps/lab-pcs/server/veyon.example.json`: key file
-sign-in; `veyon-master.example.json` for teacher PCs). A teacher program version already on the
+sign-in; `veyon-master.example.json` for teacher PCs). With `MLAB_REMOTE=true` it also downloads
+Microsoft's OpenSSH for Windows, pinned the same way. A teacher program version already on the
 server is kept, since teacher PCs reinstall it when its file changes: raise its `<Version>` to
 hand out a new build. Files of your own (a wallpaper, your own Veyon settings) go in
 `/var/lib/mlab/pcs/files/`; point the `MLAB_PCS_*` settings at them there, which wins over

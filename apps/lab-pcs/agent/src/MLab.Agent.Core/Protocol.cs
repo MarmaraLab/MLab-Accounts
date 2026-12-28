@@ -50,6 +50,11 @@ public sealed record StatusReport
     public bool RestartPending { get; init; }
     /// <summary>Activity log entries not yet delivered (ADR 0008): empty while the log is off.</summary>
     public IReadOnlyList<ActivityRecord> Activity { get; init; } = [];
+    /// <summary>Remote commands that ended (ADR 0032).</summary>
+    public IReadOnlyList<CommandResult> Results { get; init; } = [];
+    /// <summary>Until when SSH is open, and the key it identifies itself with. Null: it isn't.</summary>
+    public DateTimeOffset? SshUntil { get; init; }
+    public string? SshHostKey { get; init; }
 }
 
 /// <summary>The server's answer: a new config when the agent's is out of date, and commands.</summary>
@@ -57,12 +62,22 @@ public sealed record CheckInResponse
 {
     public AgentConfig? Config { get; init; }
     public IReadOnlyList<AgentCommand> Commands { get; init; } = [];
+    /// <summary>Check in again after this: an admin is at work in this PC. Null: as the config says.</summary>
+    public int? NextSeconds { get; init; }
 }
 
 public sealed record AgentCommand
 {
     public string Id { get; init; } = "";
-    /// <summary><c>maintenance</c> (until <see cref="Until"/>), <c>end-maintenance</c> or <c>wipe</c>.</summary>
+    /// <summary><c>maintenance</c> (until <see cref="Until"/>), <c>end-maintenance</c>, <c>wipe</c>, and for remote
+    /// access (ADR 0032) <c>run</c>, <c>ssh-open</c> or <c>ssh-close</c>.</summary>
     public string Kind { get; init; } = "";
     public DateTimeOffset? Until { get; init; }
+    /// <summary><c>run</c>: what to run in PowerShell, and for how long at most. Not started after <see cref="Until"/>.</summary>
+    public string? Script { get; init; }
+    public int? Seconds { get; init; }
+    /// <summary><c>ssh-open</c>: who may connect, from where, and the OpenSSH archive's hash.</summary>
+    public string? PublicKey { get; init; }
+    public string? From { get; init; }
+    public string? Sha256 { get; init; }
 }

@@ -37,6 +37,10 @@ export interface Me {
   master: boolean
   /** Must turn a second factor on first; the server refuses everything else. */
   mustAddSecondFactor: boolean
+  /** Commands to PCs and temporary SSH (ADR 0032); usable only in a strong session. */
+  remote: boolean
+  /** Signed in with a second factor. */
+  strong: boolean
 }
 
 /** Someone who can sign in, as /master/accounts lists them. */
@@ -249,6 +253,31 @@ export interface InstalledApp {
   version: string | null
   publisher: string | null
   packages: Package[]
+}
+
+/** A command an admin sent to a PC (ADR 0032). late: never picked up. lost: picked up, no answer. */
+export interface RemoteCommand {
+  id: string
+  by: string
+  script: string
+  at: string
+  finishedAt: string | null
+  state: "waiting" | "running" | "done" | "late" | "lost"
+  exitCode: number | null
+  output: string
+  truncated: boolean
+  error: string | null
+}
+
+export type RemoteSsh =
+  | { state: "opening" | "closing" }
+  | { state: "failed"; error: string }
+  | { state: "open"; until: string; hostKey: string; address: string; port: number; account: string }
+
+export interface RemoteState {
+  ssh: RemoteSsh | null
+  sshReady: boolean
+  commands: RemoteCommand[]
 }
 
 export interface AgentEvent {

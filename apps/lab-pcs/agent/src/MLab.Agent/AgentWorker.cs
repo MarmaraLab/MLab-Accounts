@@ -56,7 +56,11 @@ internal sealed class AgentWorker(ILogger<AgentWorker> log, IHostLifetime lifeti
             new WinSelfUpdate(),
             new WinUpdates(),
             new WinRecovery(),
-            new WinSignInRights());
+            new WinSignInRights(),
+            new WinPcLog(),
+            new WinRemoteShell(),
+            new WinRemoteSsh(),
+            new WinPower());
 
         log.LogInformation("mlab-agent {Version} starting, server {Server}", Version, url?.AbsoluteUri ?? "none");
         try

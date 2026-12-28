@@ -34,7 +34,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from mlab_pcs import actions, admission, agentconfig, catalog, codes, connected, files, photos, raid, secondfactor, veyonkeys, winget, winupdates
+from mlab_pcs import actions, admission, agentconfig, catalog, codes, connected, files, photos, raid, remote, secondfactor, veyonkeys, winget, winupdates
 from mlab_pcs.accounts import Changes, Proxy
 from mlab_pcs.auth import Authenticator
 from mlab_pcs.config import ACTIVITY_KINDS, ROLE_NAMES, UPDATE_MODES, Settings, activity_kinds, activity_text, valid_room
@@ -147,9 +147,10 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
 
     def guard(handler: Handler, admin: bool = False, write: bool = False,
               lab: bool = True, master: bool = False,
-              limited: bool = False) -> Callable[[Request], Awaitable[Response]]:
+              limited: bool = False, strong: bool = False) -> Callable[[Request], Awaitable[Response]]:
         """lab: needs a lab PC role (teacher or admin); account admins without one get only /me and Accounts. master:
-        needs both kinds of admin. limited: also for someone who must turn a second factor on first (ADR 0026)."""
+        needs both kinds of admin. limited: also for someone who must turn a second factor on first (ADR 0026).
+        strong: only in a session that used a second factor (ADR 0032)."""
         async def wrapped(request: Request) -> Response:
             if write and request.headers.get(WRITE_HEADER) != "1":
                 return error(f"changes need the {WRITE_HEADER} header", 403)
@@ -164,6 +165,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
                 return error("bu bölüm laboratuvar öğretmen ve yöneticileri için", 403)
             if admin and session.role != ADMIN:
                 return error("bunu yalnızca yöneticiler yapabilir", 403)
+            if strong and not session.strong:
+                return error("bunun için şifre ve doğrulama koduyla giriş yapın", 403, code="strong")
             response = await handler(request, session)
             response.headers["Cache-Control"] = "no-store"
             return response
@@ -184,7 +187,9 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
                 "apps": [{"id": a.id, "title": a.title} for a in settings.connected if session.role],
                 # When it was set, so that a page can tell a new one from the old; None: no photo.
                 "photo": db.photos().get(session.account.lower()),
-                "master": session.master and second_factor is not None, "mustAddSecondFactor": session.limited}
+                "master": session.master and second_factor is not None, "mustAddSecondFactor": session.limited,
+                # ADR 0032: commands and SSH, and whether this session may use them.
+                "remote": settings.remote and session.role == ADMIN, "strong": session.strong}
 
     def activity_state() -> dict[str, Any]:
         return {"on": list(settings.activity_on(db.activity_parts())), "allowed": list(settings.activity_allowed),
@@ -225,17 +230,17 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         return response
 
     async def open_session(request: Request, person: Person, how: str, password: bool,
-                           limited: bool = False) -> tuple[str, WebSession]:
+                           limited: bool = False, strong: bool = False) -> tuple[str, WebSession]:
         if old := request.cookies.get(COOKIE):
             await run_in_threadpool(db.end_web_session, _hash(old))
         token = secrets.token_urlsafe(32)
         start = now()
         await run_in_threadpool(db.add_web_session, _hash(token), person.account, person.name, person.role, start,
-                                start + SESSION_LIFETIME, person.accounts, password, limited)
+                                start + SESSION_LIFETIME, person.accounts, password, limited, strong=strong)
         log.info("Dashboard sign-in: %s (%s), %s", person.account,
                  ", ".join(filter(None, (person.role, "account admin" if person.accounts else None))), how)
         return token, WebSession(person.account, person.name, person.role, iso(start + SESSION_LIFETIME),
-                                 person.accounts, password, limited)
+                                 person.accounts, password, limited, strong)
 
     def set_session_cookie(response: Response, token: str) -> None:
         response.set_cookie(COOKIE, token, max_age=int(SESSION_LIFETIME.total_seconds()), path="/", secure=True,
@@ -313,7 +318,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             return refuse(side, "mfa")
         token, _ = await open_session(request, person, "password and second factor" if who.second_factor else
                                       "password, must turn on a second factor" if limited else "password",
-                                      password=True, limited=limited)
+                                      password=True, limited=limited, strong=who.second_factor)
         response = back(safe_next(next_path))
         set_session_cookie(response, token)
         return response
@@ -751,6 +756,49 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             return error("bad PC name", 400)
         events = await run_in_threadpool(db.events, name, 100)
         return JSONResponse({"events": [{"id": e.id, "at": e.at, "kind": e.kind, "data": e.data} for e in events]})
+
+    # --- Commands and SSH (ADR 0032) -------------------------------------------------------
+
+    async def remote_pc(request: Request, session: WebSession) -> Response:
+        """GET: what was asked of this PC and what came of it. POST: a command."""
+        pc = await run_in_threadpool(db.pc, request.path_params["pc"].upper())
+        if pc is None or not settings.remote:
+            return error("bilinmeyen bilgisayar" if settings.remote else "uzaktan komut kapalı", 404)
+        if request.method == "GET":
+            asked = await run_in_threadpool(db.remote, pc.name)
+            return JSONResponse({"ssh": remote.ssh_state(pc, asked, now()), "sshReady": bool(settings.openssh), "commands": [
+                {"id": c.id, "by": c.by, "script": c.script, "at": c.created_at, "finishedAt": c.finished_at,
+                 "state": remote.state(c, now()), "exitCode": c.exit_code, "output": c.output or "",
+                 "truncated": c.truncated, "error": c.error} for c in asked if c.kind == "run"]})
+        body = await _body(request) or {}
+        try:
+            script = remote.script(body.get("script"))
+            seconds = remote.number(body.get("seconds", 60), remote.SECONDS, "süre (saniye)")
+            remote.check(settings, pc, now())
+        except remote.Refused as e:
+            return error(str(e), 400)
+        return await ask(session, pc, "run", script, seconds, "command sent", f"{pc.name}: {' '.join(script.split())[:200]}")
+
+    async def remote_ssh(request: Request, session: WebSession) -> Response:
+        pc = await run_in_threadpool(db.pc, request.path_params["pc"].upper())
+        if pc is None or not settings.remote or not settings.openssh:
+            return error("SSH kurulmamış" if pc else "bilinmeyen bilgisayar", 404)
+        if request.method == "DELETE":   # also for a PC that's away: it closes by itself on time anyway
+            return await ask(session, pc, "ssh-close", "", 0, "SSH closed", pc.name)
+        body = await _body(request) or {}
+        try:
+            key = remote.public_key(body.get("publicKey"))
+            minutes = remote.number(body.get("minutes", 60), remote.MINUTES, "süre (dakika)")
+            remote.check(settings, pc, now())
+        except remote.Refused as e:
+            return error(str(e), 400)
+        return await ask(session, pc, "ssh-open", key, minutes * 60, "SSH opened", f"{pc.name}, {minutes} dk")
+
+    async def ask(session: WebSession, pc: Pc, kind: str, script: str, seconds: int, action: str, detail: str) -> Response:
+        t = now()
+        await run_in_threadpool(changed, session, action, detail)   # first: nothing runs that isn't recorded
+        command = await run_in_threadpool(db.add_remote, pc.name, session.account, kind, script, seconds, t, t + remote.PICK_UP)
+        return JSONResponse({"id": command}, 201)
 
     async def list_rooms(request: Request, session: WebSession) -> Response:
         def collect() -> list[dict[str, Any]]:
@@ -1397,6 +1445,9 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/pcs/{{pc}}/lock", guard(pc_lock), methods=["GET"]),
         Route(f"{p}/pcs/{{pc}}/lock", guard(pc_lock, write=True), methods=["PUT"]),
         Route(f"{p}/pcs/{{pc}}/events", guard(pc_events, admin=True), methods=["GET"]),
+        Route(f"{p}/pcs/{{pc}}/remote", guard(remote_pc, admin=True, strong=True), methods=["GET"]),
+        Route(f"{p}/pcs/{{pc}}/remote", guard(remote_pc, admin=True, strong=True, write=True), methods=["POST"]),
+        Route(f"{p}/pcs/{{pc}}/ssh", guard(remote_ssh, admin=True, strong=True, write=True), methods=["POST", "DELETE"]),
         Route(f"{p}/rooms", guard(list_rooms), methods=["GET"]),
         Route(f"{p}/rooms", guard(add_room, admin=True, write=True), methods=["POST"]),
         Route(f"{p}/rooms/{{room}}", guard(remove_room, admin=True, write=True), methods=["DELETE"]),

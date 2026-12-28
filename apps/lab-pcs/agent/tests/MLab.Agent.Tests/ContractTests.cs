@@ -30,6 +30,30 @@ public class ContractTests
         Assert.Empty(ConfigRules.Validate(new AgentConfig { Veyon = v }));
     }
 
+    /// <summary>As remote.offer makes them (ADR 0032).</summary>
+    const string RemoteCommands = """
+        {"commands": [{"id": "c1", "kind": "run", "script": "hostname", "seconds": 90, "until": "2026-12-28T07:00:00Z"}, {"id": "c2", "kind": "ssh-open", "publicKey": "ssh-ed25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "from": "10.0.0.2", "sha256": "1b3694f6f1449fb5ee98cbdae5b3dcce4a86e7f4929e8543dc28b89b55b89187", "until": "2026-12-28T08:00:00Z"}], "nextSeconds": 5}
+        """;
+
+    [Fact]
+    public void Parses_remote_commands_and_answers_in_the_servers_terms()
+    {
+        var r = JsonSerializer.Deserialize<CheckInResponse>(RemoteCommands, Json.Options)!;
+        Assert.Equal(5, r.NextSeconds);
+        Assert.Equal(("run", "hostname", 90), (r.Commands[0].Kind, r.Commands[0].Script, r.Commands[0].Seconds));
+        Assert.NotNull(RemoteRules.Ssh(r.Commands[1], new DateTimeOffset(2026, 12, 28, 7, 0, 0, TimeSpan.Zero)));
+
+        var report = JsonSerializer.Serialize(new StatusReport
+        {
+            Results = [new CommandResult { Id = "c1", ExitCode = 0, Output = "x" }], SshHostKey = "k", SshUntil = DateTimeOffset.UnixEpoch,
+        }, Json.Options);
+        using var json = JsonDocument.Parse(report);
+        var result = json.RootElement.GetProperty("results")[0];
+        Assert.Equal(("c1", 0, "x"), (result.GetProperty("id").GetString(), result.GetProperty("exitCode").GetInt32(), result.GetProperty("output").GetString()));
+        Assert.Equal("k", json.RootElement.GetProperty("sshHostKey").GetString());
+        Assert.StartsWith("1970-01-01T00:00:00", json.RootElement.GetProperty("sshUntil").GetString());
+    }
+
     [Fact]
     public void Parses_the_servers_response()
     {

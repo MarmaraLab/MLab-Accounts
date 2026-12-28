@@ -8,11 +8,12 @@ import json
 import logging
 import re
 import sys
+import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from mlab_pcs import agentconfig, catalog, codes, veyonkeys, winget, winupdates
+from mlab_pcs import agentconfig, catalog, codes, remote, veyonkeys, winget, winupdates
 from mlab_pcs.config import (ACTIVITY_KINDS, ROLE_NAMES, UPDATE_MODES, ConfigError, Settings, activity_kinds, activity_text,
                              load_env_file, valid_room)
 from mlab_pcs.db import Database, Pc, utc_now
@@ -68,6 +69,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     wipe = sub.add_parser("wipe", help="wipe student profiles on a PC at its next check-in")
     wipe.add_argument("pc")
+
+    run = sub.add_parser("run", help="run a PowerShell command on a PC as SYSTEM, and wait for what it says (ADR 0032)")
+    run.add_argument("pc")
+    run.add_argument("script", help="the command, or - to read it from the input")
+    run.add_argument("--seconds", type=int, default=60, help="stop it after this (default: 60)")
+
+    ssh = sub.add_parser("ssh", help="open SSH to a PC for a while, for the public key given on the input, or close it (ADR 0032)")
+    ssh.add_argument("action", choices=["open", "close"])
+    ssh.add_argument("pc")
+    ssh.add_argument("--minutes", type=int, default=60)
 
     config = sub.add_parser("config", help="print the config a PC gets, secrets hidden")
     config.add_argument("pc")
@@ -336,6 +347,74 @@ def cmd_maintenance(args: argparse.Namespace, settings: Settings, db: Database) 
     return 0
 
 
+def _ask(args: argparse.Namespace, settings: Settings, db: Database, kind: str, script: str, seconds: int,
+         action: str, detail: str) -> str:
+    if not settings.remote:
+        raise UserError("remote commands are off: set MLAB_PCS_REMOTE=true (deploy/.env: MLAB_REMOTE=true)")
+    pc, t = _known_pc(db, args.pc), utc_now()
+    try:
+        if kind != "ssh-close":
+            remote.check(settings, db.pc(pc), t)
+    except remote.Refused as e:
+        raise UserError(str(e)) from None
+    _changed(db, action, detail)
+    return db.add_remote(pc, _who(), kind, script, seconds, t, t + remote.PICK_UP)
+
+
+def cmd_run(args: argparse.Namespace, settings: Settings, db: Database) -> int:
+    try:
+        script = remote.script(sys.stdin.read() if args.script == "-" else args.script)
+        seconds = remote.number(args.seconds, remote.SECONDS, "--seconds")
+    except remote.Refused as e:
+        raise UserError(str(e)) from None
+    pc = _known_pc(db, args.pc)
+    command = _ask(args, settings, db, "run", script, seconds, "command sent", f"{pc}: {' '.join(script.split())[:200]}")
+    print(f"Waiting for {pc}'s next check-in ...", file=sys.stderr)
+    while True:
+        time.sleep(1)
+        c = next((c for c in db.remote(pc, 100) if c.id == command), None)
+        if c is None or (state := remote.state(c, utc_now())) in ("late", "lost"):
+            raise UserError(f"{pc} didn't answer")
+        if state == "done":
+            break
+    print(c.output or "", end="" if (c.output or "").endswith("\n") else "\n")
+    if c.truncated:
+        print("(the rest was cut off)", file=sys.stderr)
+    if c.error:
+        raise UserError(f"it didn't finish: {c.error}")
+    if c.exit_code:
+        print(f"(exit code {c.exit_code})", file=sys.stderr)
+    return 0 if c.exit_code == 0 else 1
+
+
+def cmd_ssh(args: argparse.Namespace, settings: Settings, db: Database) -> int:
+    pc = _known_pc(db, args.pc)
+    if args.action == "close":
+        _ask(args, settings, db, "ssh-close", "", 0, "SSH closed", pc)
+        print(f"{pc} closes SSH at its next check-in.")
+        return 0
+    if not settings.openssh:
+        raise UserError("no OpenSSH to hand out: set MLAB_PCS_OPENSSH")
+    try:
+        key = remote.public_key(sys.stdin.read())
+        minutes = remote.number(args.minutes, remote.MINUTES, "--minutes")
+    except remote.Refused as e:
+        raise UserError(str(e)) from None
+    _ask(args, settings, db, "ssh-open", key, minutes * 60, "SSH opened", f"{pc}, {minutes} dk")
+    print(f"Waiting for {pc} ...", file=sys.stderr)
+    while True:
+        time.sleep(1)
+        state = remote.ssh_state(db.pc(pc), db.remote(pc), utc_now())
+        if state is None or state["state"] == "failed":
+            raise UserError(f"{pc} didn't open SSH: {state['error'] if state else 'no answer'}")
+        if state["state"] == "open":
+            break
+    print(f"Open until {_local(state['until'][:19] + 'Z')}, from this server only:")
+    print(f"  ssh -p {state['port']} {state['account']}@{state['address']}")
+    print(f"Its host key:\n  [{state['address']}]:{state['port']} {state['hostKey']}")
+    return 0
+
+
 def cmd_wipe(args: argparse.Namespace, settings: Settings, db: Database) -> int:
     pc = _known_pc(db, args.pc)
     db.add_command(pc, "wipe", utc_now())
@@ -595,7 +674,7 @@ COMMANDS = {
     "code": cmd_code, "enroll": cmd_enroll, "maintenance": cmd_maintenance, "wipe": cmd_wipe, "config": cmd_config,
     "apps": cmd_apps, "role": cmd_role, "forget": cmd_forget, "veyon-rooms": cmd_veyon_rooms,
     "activity": cmd_activity, "changes": cmd_changes, "agent": cmd_agent, "updates": cmd_updates,
-    "second-factor": cmd_second_factor,
+    "second-factor": cmd_second_factor, "run": cmd_run, "ssh": cmd_ssh,
 }
 
 

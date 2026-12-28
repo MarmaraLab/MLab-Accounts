@@ -260,6 +260,19 @@ action is one entry in Değişiklikler, with the room, the PCs and the counts: a
 only, a message without its text. The text is kept apart for 7 days, for admins (from the entry)
 and for its sender, then deleted.
 
+### Commands and SSH (ADR 0032)
+
+Off unless `MLAB_REMOTE=true`. A lab admin who signed in with a second factor gets "Uzaktan" in a PC's panel: a PowerShell
+command that runs as SYSTEM, and SSH for one public key and a limited time. On the server:
+
+```bash
+mlab pcs run LAB1-PC07 'Get-NetAdapter'
+mlab pcs ssh open LAB1-PC07 --minutes 60 < key.pub     # prints the ssh command and the PC's host key
+mlab pcs ssh close LAB1-PC07
+```
+
+Only the server can reach a PC's SSH, so from elsewhere go through it: `ssh -J <server> -p 2222 mlab-ssh@<PC's address>`.
+
 ## Activity log (ADR 0008)
 
 Off until an admin turns parts on: in the dashboard (Activity > On / off), or with

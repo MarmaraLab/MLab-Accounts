@@ -20,6 +20,7 @@ check_settings() {
   case "${MLAB_SCREENS:-false}" in true|false) ;; *) die "MLAB_SCREENS must be true or false" ;; esac
   case "${MLAB_PUBLIC_WEB:-false}" in true|false) ;; *) die "MLAB_PUBLIC_WEB must be true or false" ;; esac
   case "${MLAB_VEYON:-false}" in true|false) ;; *) die "MLAB_VEYON must be true or false" ;; esac
+  case "${MLAB_REMOTE:-false}" in true|false) ;; *) die "MLAB_REMOTE must be true or false" ;; esac
   case "${MLAB_PCS_OIDC_MFA:-off}" in off|admins|everyone) ;; *) die "MLAB_PCS_OIDC_MFA must be off, admins or everyone" ;; esac
   check_apps
   if [ -n "${MLAB_LOGO:-}" ]; then

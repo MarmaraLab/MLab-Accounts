@@ -34,6 +34,10 @@ public sealed record AgentConfig
     public UpdatesConfig? Updates { get; init; }
     /// <summary>General PCs only (ADR 0029): who may sign in. Absent: anyone, as Windows has it.</summary>
     public SignInConfig? SignIn { get; init; }
+    /// <summary>Whether the server may send commands and open SSH (ADR 0032).</summary>
+    public bool Remote { get; init; }
+    /// <summary>The PC doesn't go to sleep by itself while it's plugged in.</summary>
+    public bool KeepAwake { get; init; }
 }
 
 /// <summary>Who may sign in at this PC, besides its administrators and the offline account.</summary>

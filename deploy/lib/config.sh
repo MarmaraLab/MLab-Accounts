@@ -135,6 +135,10 @@ EOF
     pcs[MLAB_PCS_VEYON_KEY_GROUP]="MLab Teachers"
     pcs[MLAB_PCS_VEYON_INSTALLER]=$VEYON_FILES/$VEYON_INSTALLER
   fi
+  if [ "${MLAB_REMOTE:-false}" = true ]; then
+    pcs[MLAB_PCS_REMOTE]=true
+    pcs[MLAB_PCS_OPENSSH]=$OPENSSH
+  fi
   local name
   for name in $(compgen -e | grep '^MLAB_PCS_' || true); do pcs[$name]=${!name}; done
   for name in $(printf '%s\n' "${!pcs[@]}" | sort); do envline "$name" "${pcs[$name]}"; done \

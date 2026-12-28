@@ -71,6 +71,10 @@ def build(s: Settings, room: Room | None, apps: list[App] | None = None, role: s
         cfg["signIn"] = {"groups": sorted({s.general_group, *s.teacher_groups, *s.admin_groups, *s.account_admin_groups})}
     if s.recovery_off and not teacher:
         cfg["recoveryOff"] = True
+    if s.remote:
+        cfg["remote"] = True
+    if s.keep_awake:
+        cfg["keepAwake"] = True
     if s.veyon_config:
         cfg["veyon"] = _veyon(s, room, teacher)
     if activity_parts and not teacher:
@@ -231,7 +235,7 @@ def agent_offer(s: Settings, rollout: AgentRollout, pc: str) -> dict[str, str] |
 
 def system_installer(s: Settings, sha256: str) -> str | None:
     """The file of one of system_apps' installers, by its hash."""
-    for path in (s.veyon_installer, s.teacher_app, s.agent):
+    for path in (s.veyon_installer, s.teacher_app, s.agent, s.openssh if s.remote else ""):
         if path and Path(path).is_file() and file_sha256(path) == sha256:
             return path
     return None

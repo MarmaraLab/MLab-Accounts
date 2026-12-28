@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -279,6 +279,27 @@ CREATE TABLE account_change (                 -- students' accounts deleted or r
     new_username TEXT                         -- NULL: deleted
 )
 """,
+    18: """
+CREATE TABLE remote_command (                 -- commands and SSH an admin asked of a PC (ADR 0032), kept REMOTE_DAYS
+    id           TEXT PRIMARY KEY,
+    pc           TEXT NOT NULL,
+    by           TEXT NOT NULL,
+    kind         TEXT NOT NULL CHECK (kind IN ('run', 'ssh-open', 'ssh-close')),
+    script       TEXT NOT NULL,               -- ssh-open: the public key that may come in
+    seconds      INTEGER NOT NULL,            -- how long it may run, or SSH stay open
+    created_at   TEXT NOT NULL,
+    until        TEXT NOT NULL,               -- not picked up by then: never
+    delivered_at TEXT,
+    finished_at  TEXT,
+    exit_code    INTEGER,
+    output       TEXT,
+    truncated    INTEGER NOT NULL DEFAULT 0,
+    error        TEXT
+);
+CREATE INDEX remote_command_pc ON remote_command (pc, created_at);
+-- 1: signed in with a second factor
+ALTER TABLE web_session ADD COLUMN strong INTEGER NOT NULL DEFAULT 0
+""",
 }
 
 
@@ -415,6 +436,7 @@ class WebSession:
     accounts: bool = False                   # an account admin (ADR 0010)
     password: bool = False                   # signed in with a password through Authelia (ADR 0012)
     limited: bool = False                    # must turn a second factor on before anything else (ADR 0026)
+    strong: bool = False                     # signed in with a second factor, or turned one on in this session
 
     @property
     def master(self) -> bool:
@@ -467,6 +489,25 @@ class SharedFile:
     expires_at: str | None
     complete: bool = False
     downloads: int = 0
+
+
+@dataclass(frozen=True)
+class RemoteCommand:
+    """What an admin asked of a PC (ADR 0032)."""
+    id: str
+    pc: str
+    by: str
+    kind: str
+    script: str
+    seconds: int
+    created_at: str
+    until: str
+    delivered_at: str | None = None
+    finished_at: str | None = None
+    exit_code: int | None = None
+    output: str | None = None
+    truncated: bool = False
+    error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -582,6 +623,7 @@ class Database:
             conn.execute("DELETE FROM pc_program WHERE pc = ?", (pc,))
             conn.execute("DELETE FROM pc_update WHERE pc = ?", (pc,))
             conn.execute("DELETE FROM command WHERE pc = ? AND delivered_at IS NULL", (pc,))
+            conn.execute("DELETE FROM remote_command WHERE pc = ?", (pc,))
             return conn.execute("DELETE FROM pc WHERE name = ?", (pc,)).rowcount == 1
 
     def pc(self, name: str) -> Pc | None:
@@ -643,6 +685,56 @@ class Database:
             conn.execute("INSERT INTO command (id, pc, kind, until, created_at) VALUES (?, ?, ?, ?, ?)",
                          (command_id, pc, kind, iso(until) if until else None, iso(now)))
         return command_id
+
+    # --- Remote commands (ADR 0032) --------------------------------------------------------
+
+    def add_remote(self, pc: str, by: str, kind: str, script: str, seconds: int, now: datetime, until: datetime) -> str:
+        command_id = uuid.uuid4().hex
+        with self.connect() as conn:
+            conn.execute("INSERT INTO remote_command (id, pc, by, kind, script, seconds, created_at, until) "
+                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                         (command_id, pc, by, kind, script, seconds, iso(now), iso(until)))
+        return command_id
+
+    def take_remote(self, pc: str, now: datetime) -> list[RemoteCommand]:
+        """Those waiting for this PC, now marked as handed out: each is handed out once."""
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            rows = conn.execute("SELECT * FROM remote_command WHERE pc = ? AND delivered_at IS NULL AND finished_at IS NULL "
+                                "AND until >= ? ORDER BY rowid LIMIT 10", (pc, iso(now))).fetchall()
+            conn.executemany("UPDATE remote_command SET delivered_at = ? WHERE id = ?", [(iso(now), r["id"]) for r in rows])
+        return [_remote(r) for r in rows]
+
+    def finish_remote(self, pc: str, command_id: str, now: datetime, exit_code: int | None = None, output: str = "",
+                      truncated: bool = False, error: str | None = None) -> bool:
+        """Only what was asked of this very PC, and only once."""
+        with self.connect() as conn:
+            return conn.execute(
+                "UPDATE remote_command SET finished_at = ?, exit_code = ?, output = ?, truncated = ?, error = ? "
+                "WHERE id = ? AND pc = ? AND delivered_at IS NOT NULL AND finished_at IS NULL",
+                (iso(now), exit_code, output, int(truncated), error, command_id, pc)).rowcount == 1
+
+    def ssh_ended(self, pc: str, now: datetime, error: str | None) -> None:
+        """SSH closed or couldn't be opened. The PC tells of it as an event, about the last one asked of it."""
+        with self.connect() as conn:
+            conn.execute("UPDATE remote_command SET finished_at = ?, error = ? WHERE finished_at IS NULL AND id = ("
+                         "SELECT id FROM remote_command WHERE pc = ? AND kind = 'ssh-open' AND delivered_at IS NOT NULL "
+                         "ORDER BY rowid DESC LIMIT 1)", (iso(now), error, pc))
+
+    def remote_since(self, pc: str, since: datetime) -> bool:
+        with self.connect() as conn:
+            return conn.execute("SELECT 1 FROM remote_command WHERE pc = ? AND max(created_at, coalesce(finished_at, '')) > ? "
+                                "LIMIT 1", (pc, iso(since))).fetchone() is not None
+
+    def remote(self, pc: str, limit: int = 20) -> list[RemoteCommand]:
+        """Newest first."""
+        with self.connect() as conn:
+            return [_remote(r) for r in conn.execute(
+                "SELECT * FROM remote_command WHERE pc = ? ORDER BY rowid DESC LIMIT ?", (pc, limit))]
+
+    def prune_remote(self, before: datetime) -> int:
+        with self.connect() as conn:
+            return conn.execute("DELETE FROM remote_command WHERE created_at < ?", (iso(before),)).rowcount
 
     def events(self, pc: str | None = None, limit: int = 50) -> list[Event]:
         with self.connect() as conn:
@@ -929,17 +1021,17 @@ class Database:
 
     def add_web_session(self, id_hash: str, account: str, name: str, role: str | None, now: datetime,
                         expires: datetime, accounts: bool = False, password: bool = False, limited: bool = False,
-                        app: str = "") -> None:
+                        app: str = "", strong: bool = False) -> None:
         """app: the connected app it's for (ADR 0028); empty: the dashboard."""
         with self.connect() as conn:
             conn.execute("INSERT INTO web_session (id_hash, account, name, role, accounts, password, limited, app, created_at, "
-                         "expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         "expires_at, strong) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                          (id_hash, account, name, role, int(accounts), int(password), int(limited), app, iso(now),
-                          iso(expires)))
+                          iso(expires), int(strong)))
 
     def web_session(self, id_hash: str, now: datetime, app: str = "") -> WebSession | None:
         with self.connect() as conn:
-            row = conn.execute("SELECT account, name, role, expires_at, accounts, password, limited FROM web_session "
+            row = conn.execute("SELECT account, name, role, expires_at, accounts, password, limited, strong FROM web_session "
                                "WHERE id_hash = ? AND expires_at > ? AND app = ?", (id_hash, iso(now), app)).fetchone()
         return WebSession(*row[:4], *map(bool, row[4:])) if row else None
 
@@ -954,7 +1046,7 @@ class Database:
 
     def lift_limit(self, id_hash: str) -> None:
         with self.connect() as conn:
-            conn.execute("UPDATE web_session SET limited = 0 WHERE id_hash = ?", (id_hash,))
+            conn.execute("UPDATE web_session SET limited = 0, strong = 1 WHERE id_hash = ?", (id_hash,))
 
     def web_sessions(self, now: datetime) -> dict[str, int]:
         """How many sessions each account has open; accounts in lower case."""
@@ -982,6 +1074,8 @@ class Database:
         with self.connect() as conn:
             conn.execute("INSERT INTO profile (account, second_factor, decided) VALUES (?, ?, 1) ON CONFLICT (account) "
                          "DO UPDATE SET second_factor = excluded.second_factor, decided = 1", (account, int(on)))
+            if not on:
+                conn.execute("UPDATE web_session SET strong = 0 WHERE account = ? COLLATE NOCASE", (account,))
 
     def found_second_factor(self, account: str) -> bool:
         """Authelia has one for this account. It counts unless someone has set it here: an admin who takes a lost
@@ -1173,6 +1267,10 @@ class Database:
                                   (pc, pc)):
                 out.setdefault(r["pc"], []).append(InstalledApp(r["key"], r["name"], r["version"], r["publisher"]))
         return out
+
+
+def _remote(row: sqlite3.Row) -> RemoteCommand:
+    return RemoteCommand(**{k: row[k] for k in row.keys() if k != "truncated"}, truncated=bool(row["truncated"]))
 
 
 def _pc(row: sqlite3.Row) -> Pc:

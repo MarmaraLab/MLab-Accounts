@@ -8,9 +8,14 @@ VEYON_INSTALLER=veyon-4.11.7.0-win64-setup.exe
 VEYON_INSTALLER_URL=https://github.com/veyon/veyon/releases/download/v4.11.7/$VEYON_INSTALLER
 VEYON_INSTALLER_SHA256=653643383c565395277c09a290b1a51863fb40d99b9ae316e2c4817b89d5114b
 
+# For temporary SSH to PCs (ADR 0032). The PCs get this file and check the same hash.
+OPENSSH_URL=https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64.zip
+OPENSSH_SHA256=b67ff8becd203502190ec42ac7787c24c2cd3325ed7700485fe7a1c83d2a7957
+
 USB=$STATE/usb                     # copy this folder to a USB stick: join.cmd puts a PC on the domain
 PROGRAMS=$STATE/pcs/files/programs
 VEYON_FILES=$STATE/pcs/files/veyon
+OPENSSH=$STATE/pcs/files/openssh/OpenSSH-Win64.zip
 
 # The agent PCs update themselves to (ADR 0017), named with its version.
 agent_app() { compgen -G "$PROGRAMS/mlab-agent-*.exe" | sort -V | tail -n 1 || true; }
@@ -57,18 +62,21 @@ build_programs() {
   note "agent and join.cmd in $USB, $(basename "$(teacher_app)") for teacher PCs, $(basename "$(agent_app)") for updates"
 }
 
+# Downloads $1 to $3 for the PC server, unless it's there already; only what matches the SHA-256 $2 is used.
+fetch_pinned() {
+  local tmp name=${3##*/}
+  install -d -m 750 -o "$PCS_UID" -g "$PCS_UID" "${3%/*}"
+  [ -f "$3" ] && echo "$2  $3" | sha256sum -c --status >/dev/null 2>&1 && return 0
+  tmp=$(mktemp)
+  curl -fsSL --retry 3 -o "$tmp" "$1" || { rm -f "$tmp"; die "can't download $1"; }
+  echo "$2  $tmp" | sha256sum -c --status || { rm -f "$tmp"; die "$name doesn't match its pinned SHA-256: not used"; }
+  install -m 600 -o "$PCS_UID" -g "$PCS_UID" "$tmp" "$3"
+  rm -f "$tmp"
+  note "downloaded $name"
+}
+
 fetch_veyon() {
-  install -d -m 750 -o "$PCS_UID" -g "$PCS_UID" "$VEYON_FILES"
-  local target=$VEYON_FILES/$VEYON_INSTALLER tmp
-  if [ ! -f "$target" ] || ! echo "$VEYON_INSTALLER_SHA256  $target" | sha256sum -c --status >/dev/null 2>&1; then
-    tmp=$(mktemp)
-    curl -fsSL --retry 3 -o "$tmp" "$VEYON_INSTALLER_URL" || { rm -f "$tmp"; die "can't download $VEYON_INSTALLER_URL"; }
-    echo "$VEYON_INSTALLER_SHA256  $tmp" | sha256sum -c --status \
-      || { rm -f "$tmp"; die "$VEYON_INSTALLER doesn't match its pinned SHA-256: not used"; }
-    install -m 600 -o "$PCS_UID" -g "$PCS_UID" "$tmp" "$target"
-    rm -f "$tmp"
-    note "downloaded $VEYON_INSTALLER"
-  fi
+  fetch_pinned "$VEYON_INSTALLER_URL" "$VEYON_INSTALLER_SHA256" "$VEYON_FILES/$VEYON_INSTALLER"
   # The PCs' Veyon settings (key file sign-in) and Veyon Master's on teacher PCs. To change them,
   # point MLAB_PCS_VEYON_CONFIG or MLAB_PCS_VEYON_MASTER_CONFIG at a file of your own: these
   # copies are rewritten on every run.
@@ -81,5 +89,6 @@ prepare_pc_files() {
   install -d -m 750 -o "$PCS_UID" -g "$PCS_UID" "$STATE/pcs" "$STATE/pcs/files"
   build_programs "${1:-}"
   [ "${MLAB_VEYON:-false}" = true ] && fetch_veyon
+  [ "${MLAB_REMOTE:-false}" = true ] && fetch_pinned "$OPENSSH_URL" "$OPENSSH_SHA256" "$OPENSSH"
   return 0
 }

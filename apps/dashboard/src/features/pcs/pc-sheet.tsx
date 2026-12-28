@@ -19,6 +19,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Confirm } from "@/features/accounts/shared"
 import { FlagCard } from "@/features/flags/flags"
+import { Remote } from "@/features/pcs/remote"
 
 const NO_ROOM = "__none"
 const ROLES = { lab: "lab bilgisayarı", general: "genel bilgisayar", teacher: "öğretmen bilgisayarı" }
@@ -51,10 +52,16 @@ export function PcSheet({ pc, onClose }: { pc: Pc | null; onClose: () => void })
                   <TabsList>
                     <TabsTrigger value="apps">Yüklü uygulamalar</TabsTrigger>
                     {me.role === "admin" && <TabsTrigger value="events">Olaylar</TabsTrigger>}
+                    {me.remote && <TabsTrigger value="remote">Uzaktan</TabsTrigger>}
                   </TabsList>
                   <TabsContent value="apps" className="pt-3">
                     <Installed pc={pc} />
                   </TabsContent>
+                  {me.remote && (
+                    <TabsContent value="remote" className="pt-3">
+                      <Remote pc={pc} />
+                    </TabsContent>
+                  )}
                   {me.role === "admin" && (
                     <TabsContent value="events" className="pt-3">
                       <Events pc={pc.name} />

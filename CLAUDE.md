@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0022 and 0024–0030 are accepted, 0023 and 0031 are proposed.
+ADRs 0001–0022 and 0024–0030 are accepted, 0023, 0031 and 0032 are proposed.
 
 1. **Student identity model**: ADR 0001, with ADR 0030: the username is the school number (item 30);
    class as yearly group membership, no email, word-based slips that must be changed.
@@ -145,6 +145,10 @@ ADRs 0001–0022 and 0024–0030 are accepted, 0023 and 0031 are proposed.
    deletions and renames from the registry (`/api/system/account-changes`). Old accounts: `mlab registry plain-usernames --apply`.
 31. **Names from the stick**: ADR 0031 (proposed). With `*` lines in `pcs.csv` (`make-usb.sh --pairs`) the stick gives each new PC the
    next name and made-up Wi-Fi address and remembers it by serial number. One list and image per stick.
+32. **Looking into PCs from afar**: ADR 0032 (proposed). Agent 0.15.0 reports Wi-Fi drops, sleep and lost contact from Windows'
+   own logs, and keeps plugged-in PCs awake. With `MLAB_REMOTE=true` (off by default), lab admins whose session used a second
+   factor run PowerShell on a PC as SYSTEM and open SSH to it for a while (Bilgisayarlar > a PC > Uzaktan, or `mlab pcs run|ssh`);
+   SSH is reachable only from the server, and the agent closes it by itself (`mlab_pcs/remote.py`, `AgentLoop.Remote.cs`).
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 

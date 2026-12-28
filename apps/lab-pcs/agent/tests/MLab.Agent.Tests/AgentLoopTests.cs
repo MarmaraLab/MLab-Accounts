@@ -4,7 +4,7 @@ using MLab.Agent.Core;
 
 namespace MLab.Agent.Tests;
 
-public class AgentLoopTests
+public partial class AgentLoopTests
 {
     const string Pc = "LAB1-PC07";
     const string Machine = "S-1-5-21-111-222-333";
@@ -40,14 +40,19 @@ public class AgentLoopTests
         public readonly FakeUpdates Updates = new();
         public readonly FakeRecovery Recovery = new();
         public readonly FakeSignIn SignIn = new();
+        public readonly FakeLog Log = new();
+        public readonly FakeShell Shell = new();
+        public readonly FakeSsh Ssh = new();
+        public readonly FakePower Power = new();
         public readonly AgentLoop Loop;
         public bool ShuttingDown;
 
-        public Fakes(AgentConfig? saved = null)
+        public Fakes(AgentConfig? saved = null, Action<AgentState>? before = null)
         {
             Store.State.Config = saved;
+            before?.Invoke(Store.State);
             Wifi.Account = Account;
-            Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store, Shared, Wallpaper, Apps, Activity, Language, Update, Updates, Recovery, SignIn),
+            Loop = new AgentLoop(new Platform(Pc, Dc, Sessions, Account, Profiles, Wifi, Veyon, Server, Store, Shared, Wallpaper, Apps, Activity, Language, Update, Updates, Recovery, SignIn, Log, Shell, Ssh, Power),
                 NullLogger.Instance, Time, "0.1.0") { WakeSettle = TimeSpan.Zero, UpdateSearchDelay = TimeSpan.Zero, SystemShutdown = () => ShuttingDown };
             Loop.Start();
         }
@@ -613,7 +618,7 @@ public class AgentLoopTests
         f.Server.Fail = false;
         f.Time.Advance(TimeSpan.FromMinutes(5));
         await f.Steps(1);
-        Assert.Empty(f.PendingKinds);
+        Assert.Equal(["contact-lost"], f.PendingKinds); // told with the next check-in
         Assert.Contains("offline-mode-on", f.Server.Reports.Last().Events.Select(e => e.Kind));
     }
 
