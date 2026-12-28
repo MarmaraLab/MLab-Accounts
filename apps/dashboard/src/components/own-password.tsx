@@ -23,7 +23,7 @@ export function OwnPasswordDialog({ open, onClose }: { open: boolean; onClose: (
 
 const FIELDS = [
   { name: "password", label: "Şu anki şifre", autoComplete: "current-password" },
-  { name: "next", label: "Yeni şifre (en az 8 karakter)", autoComplete: "new-password" },
+  { name: "next", label: "Yeni şifre (en az 7 karakter)", autoComplete: "new-password" },
   { name: "again", label: "Yeni şifre (tekrar)", autoComplete: "new-password" },
 ] as const
 
@@ -60,7 +60,7 @@ function OwnPasswordForm({ onClose }: { onClose: () => void }) {
             id={`own-${field.name}`}
             autoComplete={field.autoComplete}
             required
-            minLength={field.name === "next" ? 8 : undefined}
+            minLength={field.name === "next" ? 7 : undefined}
             maxLength={128}
             value={values[field.name]}
             onChange={(e) => setValues({ ...values, [field.name]: e.target.value })}

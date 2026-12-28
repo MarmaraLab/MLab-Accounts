@@ -13,7 +13,7 @@ from collections import deque
 from collections.abc import Callable
 from typing import Any, Protocol
 
-MIN_LENGTH = 8      # the domain's only rules (deploy/images/dc/domain.py): 8 characters, and a new one
+MIN_LENGTH = 7      # the domain's only rules (deploy/images/dc/domain.py): 7 characters, and a new one
 MAX_LENGTH = 128
 # As Authelia's (deploy/lib/config.sh), so this isn't the easier door to guess at.
 TRIES, WITHIN, BLOCK = 5, 120.0, 600.0

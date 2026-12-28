@@ -342,14 +342,14 @@ function NewPasswordForm(props: {
       {/* For password managers: whose new password this is. */}
       <input type="text" name="username" autoComplete="username" value={props.username} readOnly hidden />
       <div className="grid gap-2">
-        <Label htmlFor="new">Yeni şifre (en az 8 karakter)</Label>
+        <Label htmlFor="new">Yeni şifre (en az 7 karakter)</Label>
         <PasswordInput
           id="new"
           name="new"
           autoComplete="new-password"
           autoFocus
           required
-          minLength={8}
+          minLength={7}
           maxLength={128}
           value={value}
           onChange={(e) => setValue(e.target.value)}

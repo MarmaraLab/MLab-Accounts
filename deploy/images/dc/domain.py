@@ -128,12 +128,12 @@ def ensure_ous(db: SamDB) -> None:
             log(f"made {ou}")
 
 
-# At least 8 characters, and nothing else: no character classes, no expiry (an expired password can't
+# At least 7 characters, and nothing else: no character classes, no expiry (an expired password can't
 # sign in through Authelia), no waiting before another change. A history of one: the password on a slip
 # can't be "changed" to itself.
 PASSWORD_RULES = {
     "Password complexity": ("--complexity", "off"),
-    "Minimum password length": ("--min-pwd-length", "8"),
+    "Minimum password length": ("--min-pwd-length", "7"),
     "Password history length": ("--history-length", "1"),
     "Minimum password age (days)": ("--min-pwd-age", "0"),
     "Maximum password age (days)": ("--max-pwd-age", "0"),

@@ -72,10 +72,11 @@ def test_a_temporary_password_is_replaced_and_recorded_without_either(page, doma
 
 
 def test_the_new_password_must_fit_the_rules(page, domain) -> None:
-    for new, code in (("kisa", "short"), ("a" * 129, "short"), ("gecici-1234", "same"), ("reddedilen", "refused")):
+    for new, code in (("altili", "short"), ("a" * 129, "short"), ("gecici-1234", "same"), ("reddedilen", "refused")):
         answer = replace(page, "ogretmen1", "gecici-1234", new)
         assert (answer.status_code, answer.json()["code"]) == (400, code)
     assert domain.now["ogretmen1"] == "gecici-1234"
+    assert replace(page, "ogretmen1", "gecici-1234", "yedi-07").json() == {"ok": True}    # 7 characters are enough
 
 
 def test_the_page_can_ask_whether_a_password_is_temporary(page, domain, world) -> None:  # noqa: F811
