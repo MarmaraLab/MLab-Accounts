@@ -154,6 +154,11 @@ def ensure_groups(db: SamDB) -> None:
         if account_dn(db, group) is None:
             run("samba-tool", "group", "add", group, "--groupou=OU=Groups,OU=MLab")
             log(f"made the group {group}")
+    # A PC admin is a teacher too: only teachers may read the room keys that Veyon Master on a teacher PC uses.
+    teachers, admins = account_dn(db, "MLab Teachers"), account_dn(db, "MLab PC Admins")
+    if not db.search(base=teachers, scope=ldb.SCOPE_BASE, expression=f"(member={ldb.binary_encode(admins)})", attrs=["dn"]):
+        run("samba-tool", "group", "addmembers", "MLab Teachers", "MLab PC Admins")
+        log("put MLab PC Admins in MLab Teachers")
 
 
 def ensure_service_account(db: SamDB, name: str, password_file: str, description: str) -> str:
