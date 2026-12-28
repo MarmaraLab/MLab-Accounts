@@ -93,6 +93,11 @@ internal static class Installer
             try { new WinRecovery().Set(true); }
             catch (Exception e) { Console.Error.WriteLine($"Windows kurtarma ortamı yeniden açılamadı (reagentc /enable): {e.Message}"); }
         }
+        if (state.WallpaperEnforced)
+        {
+            try { new WinWallpaper().Enforce(false); }
+            catch (Exception e) { Console.Error.WriteLine($"Duvar kağıdı geri verilemedi: {e.Message}"); }
+        }
         if (state.WebLogOn) new WinActivity().SetWebLog(false); // stops and clears the DNS log
         var shared = new WinSharedFolders();
         var notReopened = 0;

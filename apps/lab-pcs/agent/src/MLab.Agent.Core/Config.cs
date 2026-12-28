@@ -116,6 +116,9 @@ public sealed record WallpaperConfig
 {
     /// <summary>SHA-256 of the JPEG, in lowercase hex.</summary>
     public string Sha256 { get; init; } = "";
+    /// <summary>An admin gave it to this PC (ADR 0035): everyone who signs in gets it and can't change it. Without
+    /// this the file is only put in place, for the lab PC GPO's policy to use.</summary>
+    public bool Enforce { get; init; }
 }
 
 /// <summary>

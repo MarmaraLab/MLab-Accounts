@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 21
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -309,6 +309,21 @@ CREATE TABLE pc_admin (                       -- Windows administrators of PCs (
     PRIMARY KEY (account, scope, target)
 )
 """,
+    20: """
+CREATE TABLE wallpaper (                      -- pictures for PCs (ADR 0035), their files in wallpapers.Gallery's folder
+    id       TEXT PRIMARY KEY,                -- the JPEG's SHA-256
+    name     TEXT NOT NULL,
+    size     INTEGER NOT NULL,
+    by       TEXT NOT NULL,
+    added_at TEXT NOT NULL
+);
+CREATE TABLE wallpaper_use (                  -- who gets which
+    scope     TEXT NOT NULL CHECK (scope IN ('all', 'role', 'room', 'pc')),
+    target    TEXT NOT NULL,                  -- the role, the room's or the PC's name, empty for all
+    wallpaper TEXT NOT NULL REFERENCES wallpaper (id) ON DELETE CASCADE,
+    PRIMARY KEY (scope, target)
+)
+""",
 }
 
 
@@ -526,6 +541,16 @@ class AgentRollout:
     released: str | None = None      # the hash of the exe every PC may have
 
 
+@dataclass(frozen=True)
+class Wallpaper:
+    """A picture admins can give to PCs (ADR 0035)."""
+    id: str                          # the JPEG's SHA-256
+    name: str
+    size: int
+    by: str
+    added_at: str
+
+
 class Database:
     def __init__(self, path: Path):
         self.path = path
@@ -598,6 +623,7 @@ class Database:
     def remove_room(self, name: str) -> bool:
         with self.connect() as conn:
             conn.execute("DELETE FROM pc_admin WHERE scope = 'room' AND target = ?", (name,))
+            conn.execute("DELETE FROM wallpaper_use WHERE scope = 'room' AND target = ?", (name,))
             return conn.execute("DELETE FROM room WHERE name = ?", (name,)).rowcount == 1
 
     def room(self, name: str) -> Room | None:
@@ -635,6 +661,7 @@ class Database:
             conn.execute("DELETE FROM command WHERE pc = ? AND delivered_at IS NULL", (pc,))
             conn.execute("DELETE FROM remote_command WHERE pc = ?", (pc,))
             conn.execute("DELETE FROM pc_admin WHERE scope = 'pc' AND target = ?", (pc,))
+            conn.execute("DELETE FROM wallpaper_use WHERE scope = 'pc' AND target = ?", (pc,))
             return conn.execute("DELETE FROM pc WHERE name = ?", (pc,)).rowcount == 1
 
     def pc(self, name: str) -> Pc | None:
@@ -1055,6 +1082,51 @@ class Database:
             return [name for name, in conn.execute(
                 "SELECT DISTINCT lower(account) FROM pc_admin WHERE scope = 'all' OR (scope = 'pc' AND target = ?) "
                 "OR (scope = 'room' AND target = (SELECT room FROM pc WHERE name = ?)) ORDER BY 1", (pc, pc))]
+
+    # --- Wallpapers (ADR 0035) ----------------------------------------------------------------
+
+    def wallpapers(self) -> list[Wallpaper]:
+        with self.connect() as conn:
+            return [Wallpaper(**row) for row in conn.execute("SELECT * FROM wallpaper ORDER BY added_at DESC, name")]
+
+    def wallpaper(self, picture: str) -> Wallpaper | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM wallpaper WHERE id = ?", (picture,)).fetchone()
+        return Wallpaper(**row) if row else None
+
+    def add_wallpaper(self, w: Wallpaper) -> None:
+        with self.connect() as conn:
+            conn.execute("INSERT INTO wallpaper (id, name, size, by, added_at) VALUES (?, ?, ?, ?, ?)",
+                         (w.id, w.name, w.size, w.by, w.added_at))
+
+    def remove_wallpaper(self, picture: str) -> Wallpaper | None:
+        with self.connect() as conn:
+            row = conn.execute("DELETE FROM wallpaper WHERE id = ? RETURNING *", (picture,)).fetchone()
+        return Wallpaper(**row) if row else None
+
+    def wallpaper_uses(self) -> list[tuple[str, str, str]]:
+        """Scope, target and picture of each one given."""
+        with self.connect() as conn:
+            return [tuple(row) for row in conn.execute("SELECT scope, target, wallpaper FROM wallpaper_use ORDER BY scope, target")]
+
+    def use_wallpaper(self, scope: str, target: str, picture: str | None) -> None:
+        with self.connect() as conn:
+            if picture is None:
+                conn.execute("DELETE FROM wallpaper_use WHERE scope = ? AND target = ?", (scope, target))
+            else:
+                conn.execute("INSERT INTO wallpaper_use (scope, target, wallpaper) VALUES (?, ?, ?) "
+                             "ON CONFLICT (scope, target) DO UPDATE SET wallpaper = excluded.wallpaper", (scope, target, picture))
+
+    def wallpaper_of(self, pc: str) -> str | None:
+        """The one that counts for this PC: its own, else its room's, its role's, or everyone's."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT wallpaper FROM wallpaper_use WHERE scope = 'all' OR (scope = 'pc' AND target = :pc) "
+                "OR (scope = 'room' AND target = (SELECT room FROM pc WHERE name = :pc)) "
+                "OR (scope = 'role' AND target = coalesce((SELECT role FROM pc WHERE name = :pc), 'lab')) "
+                "ORDER BY CASE scope WHEN 'pc' THEN 0 WHEN 'room' THEN 1 WHEN 'role' THEN 2 ELSE 3 END LIMIT 1",
+                {"pc": pc}).fetchone()
+        return row[0] if row else None
 
     def teacher_rooms(self, account: str) -> list[str]:
         with self.connect() as conn:

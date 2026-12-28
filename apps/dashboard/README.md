@@ -26,6 +26,8 @@ down; the live view has the same for its one PC. Inside the teacher program (ADR
 view also has "Veyon'da kontrol et", and the page "Veyon Master" where Master is installed
 (`src/lib/teacher-app.ts`); in a browser they don't. In a browser on Windows, the
 account menu offers the program's download when the server has it ("Programı indir").
+"Duvar kağıtları" (ADR 0035): admins add pictures and choose which PCs, rooms or kinds of PC get them.
+
 "Dosyalar" (ADR 0025) shares files: admins upload them, in pieces, and choose who may have them.
 
 ```sh
@@ -44,8 +46,8 @@ Kept movable into the later lab app, so it uses no Next.js server features.
 | Path | What |
 | --- | --- |
 | `src/app/(signin)/giris/` | The password sign-in page. Not a dashboard page: `deploy/web/nginx.conf` serves it at Authelia's address (ADR 0024) |
-| `src/app/(panel)/` | One thin page per route: `/`, `/apps/`, `/screens/`, `/programs/`, `/activity/`, `/flags/`, `/rooms/`, `/files/`, `/changes/`, `/account/`, `/master/`, and `/accounts/` with `import/` (and its Decisions tab), `staff/`, `history/` |
-| `src/features/<area>/` | Each page's components: `pcs`, `apps`, `screens`, `programs`, `activity`, `flags`, `rooms`, `files`, `changes`, `accounts`, `account`, `master` |
+| `src/app/(panel)/` | One thin page per route: `/`, `/apps/`, `/screens/`, `/programs/`, `/wallpapers/`, `/activity/`, `/flags/`, `/rooms/`, `/files/`, `/changes/`, `/account/`, `/master/`, and `/accounts/` with `import/` (and its Decisions tab), `staff/`, `history/` |
+| `src/features/<area>/` | Each page's components: `pcs`, `apps`, `screens`, `programs`, `wallpapers`, `activity`, `flags`, `rooms`, `files`, `changes`, `accounts`, `account`, `master` |
 | `src/components/` | The app shell (its navigation shows each user only what they may use), sign-in gate, and small shared pieces |
 | `src/components/ui/` | shadcn/ui components, added with `npx shadcn add` |
 | `src/lib/api.ts` | The API's types and fetch wrapper |

@@ -188,6 +188,23 @@ export interface Room {
   teachers: string[]
 }
 
+/** A picture for PCs' desktops (ADR 0035). */
+export interface Wallpaper {
+  id: string
+  name: string
+  size: number
+  by: string
+  addedAt: string
+}
+
+export type WallpaperScope = "all" | "role" | "room" | "pc"
+
+export interface Wallpapers {
+  pictures: Wallpaper[]
+  /** target: the role, the room's or the PC's name; empty for all. */
+  uses: { scope: WallpaperScope; target: string; picture: string }[]
+}
+
 /** Where someone is a Windows administrator (ADR 0034). */
 export interface PcAdmin {
   account: string
@@ -676,6 +693,11 @@ export const photoUrl = (account: string, at: string) =>
 
 export const setPhoto = (photo: Blob) =>
   api<Me>("/account/photo", { method: "PUT", body: photo, headers: { "Content-Type": "image/jpeg" } })
+
+export const wallpaperUrl = (id: string) => `${BASE}/wallpapers/${id}`
+
+export const addWallpaper = (name: string, picture: Blob) =>
+  api<Wallpaper>(`/wallpapers?${new URLSearchParams({ name })}`, { method: "POST", body: picture, headers: { "Content-Type": "image/jpeg" } })
 
 export const fileDownload = (id: string) => `${BASE}/files/${encodeURIComponent(id)}/download`
 

@@ -44,12 +44,13 @@ _KEY_NAME = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 def build(s: Settings, room: Room | None, apps: list[App] | None = None, role: str = "lab",
           rooms: list[dict[str, Any]] | None = None, activity_parts: tuple[str, ...] = (),
           agent: dict[str, str] | None = None, updates: dict[str, Any] | None = None,
-          admins: list[str] | None = None) -> dict[str, Any]:
+          admins: list[str] | None = None, wallpaper: str | None = None) -> dict[str, Any]:
     """The config for a PC in `room`. Lab PCs in no room get everything except the offline unlock.
     `rooms` is the Veyon room list (see veyon_rooms), sent to teacher PCs only. `activity_parts` are
     the activity log's parts that are on (Settings.activity_on), never sent to teacher PCs. `agent` is the
     agent version this PC is offered (agent_offer), `updates` its Windows updates (winupdates.offer).
-    `admins` are the accounts that are Windows administrators of this PC (Database.admins_of)."""
+    `admins` are the accounts that are Windows administrators of this PC (Database.admins_of), `wallpaper` the hash
+    of the picture an admin gave it (wallpapers.Gallery.of)."""
     teacher = role == TEACHER
     cfg: dict[str, Any] = {"checkInSeconds": s.checkin_seconds}
     if room is not None and not teacher:
@@ -92,8 +93,11 @@ def build(s: Settings, room: Room | None, apps: list[App] | None = None, role: s
     if teacher and rooms is not None:
         # Apart from "veyon": a new room list mustn't restart Veyon's service.
         cfg["veyonRooms"] = {"version": _fingerprint(rooms)[:16], "objects": rooms}
-    if s.wallpaper:
-        # Only the hash: the image itself is fetched from /api/agent/wallpaper when it changes.
+    # Only the hash: the image itself is fetched from /api/agent/wallpaper when it changes.
+    if wallpaper:
+        # "enforce" (agent 0.17.0): on every kind of PC and for everyone on it, not only where Group Policy says so.
+        cfg["wallpaper"] = {"sha256": wallpaper, "enforce": True}
+    elif s.wallpaper:
         cfg["wallpaper"] = {"sha256": file_sha256(s.wallpaper)}
     if s.language:
         cfg["language"] = s.language

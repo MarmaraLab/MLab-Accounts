@@ -42,6 +42,7 @@ the old one `Superseded by NNNN`.
 | 0032 | Looking into PCs from afar: drops, commands, temporary SSH      | Accepted |
 | 0033 | An account that can only add PCs                                 | Accepted |
 | 0034 | Windows administrators of selected PCs, staff-only teacher PCs   | Accepted |
+| 0035 | Wallpapers from the dashboard, for PCs, rooms and kinds of PC    | Proposed |
 
 ## Template
 

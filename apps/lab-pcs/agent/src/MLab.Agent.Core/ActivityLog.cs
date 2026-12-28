@@ -132,7 +132,7 @@ public sealed partial class ActivityLog
         "identity_helper.exe", "onedrive.exe", "onedrivestandaloneupdater.exe", "filecoauth.exe",
         "phoneexperiencehost.exe", "widgets.exe", "widgetservice.exe", "crossdeviceservice.exe",
         "crossdeviceresume.exe", "gamebar.exe", "gamebarftserver.exe", "msteamsupdate.exe",
-        "ms-teams_modulehost.exe", "msedge_proxy.exe", "pwahelper.exe",
+        "ms-teams_modulehost.exe", "msedge_proxy.exe", "pwahelper.exe", "mlab-agent.exe",
     };
 
     /// <summary>

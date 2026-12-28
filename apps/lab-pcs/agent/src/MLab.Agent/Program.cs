@@ -19,6 +19,7 @@ try
         "code" => Cli.Code(),
         "sweep" => Cli.Sweep(),
         "finish-update" => await FinishUpdateAsync(),   // from the update's scheduled task (ADR 0017)
+        "show-wallpaper" => WinWallpaper.ShowHere(args.Contains("--give-back")),   // from the service, in a user's session (ADR 0035)
         "version" or "--version" => Print(AgentWorker.Version),
         _ => Print("""
             mlab-agent: the MLab lab PC agent (ADR 0006).

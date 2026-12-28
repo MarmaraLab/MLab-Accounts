@@ -40,6 +40,7 @@ from mlab_pcs.passwords import KerberosPasswords, Passwords
 from mlab_pcs.screens import Screens
 from mlab_pcs.secondfactor import SecondFactor
 from mlab_pcs.staff import Directory, DirectoryError
+from mlab_pcs.wallpapers import Gallery
 from mlab_pcs.db import MESSAGE_DAYS, Activity, Database, Event, InstalledApp, WinUpdate, iso, utc_now
 
 log = logging.getLogger(__name__)
@@ -178,7 +179,7 @@ def handle_checkin(db: Database, settings: Settings, pc: str, principal: str, re
     apps = catalog.learn_keys(db, pc, db.apps())
     config = agentconfig.build(settings, room, apps, role, rooms, parts,
                                agentconfig.agent_offer(settings, db.agent_rollout(), pc),
-                               winupdates.offer(settings, db, pc, now), db.admins_of(pc))
+                               winupdates.offer(settings, db, pc, now), db.admins_of(pc), Gallery(db).of(pc))
     for result in report.results:
         db.finish_remote(pc, now=now, **result)
     for event in report.events:
@@ -300,10 +301,12 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
         who = await authenticate(request)
         if isinstance(who, Response):
             return who
-        mutual = who[2]
-        if not settings.wallpaper:
+        pc, _, mutual = who
+        given = await run_in_threadpool(gallery.of, pc)   # as the config says (agentconfig.build)
+        path = gallery.path(given) if given else settings.wallpaper
+        if not path:
             return JSONResponse({"error": "no wallpaper is set"}, 404, headers=mutual)
-        return FileResponse(settings.wallpaper, media_type="image/jpeg", headers=mutual)
+        return FileResponse(path, media_type="image/jpeg", headers=mutual)
 
     async def installer(request: Request) -> Response:
         who = await authenticate(request)
@@ -410,8 +413,9 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
         ensure_room_keys(db)
     shelf = Shelf(Path(settings.files_dir), settings.files_max_gb * 1024**3, db) if settings.files_dir else None
     account_changes = Changes(settings, db, registry_transport)
+    gallery = Gallery(db)
     dashboard_routes, jobs = manage.routes(settings, db, authenticator, directory, now, registry_transport, oidc,
-                                           screens, public_oidc, passwords, shelf, second_factor)
+                                           screens, public_oidc, passwords, shelf, second_factor, gallery)
     routes = [Route("/api/agent/checkin", checkin, methods=["POST"]),
               Route("/api/agent/wallpaper", wallpaper, methods=["GET"]),
               Route("/api/agent/apps/{sha256}", installer, methods=["GET"]),

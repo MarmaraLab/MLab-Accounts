@@ -17,6 +17,7 @@ from mlab_pcs import agentconfig, catalog, codes, remote, veyonkeys, winget, win
 from mlab_pcs.config import (ACTIVITY_KINDS, ROLE_NAMES, UPDATE_MODES, ConfigError, Settings, activity_kinds, activity_text,
                              load_env_file, valid_room)
 from mlab_pcs.db import Database, Pc, utc_now
+from mlab_pcs.wallpapers import Gallery
 
 _PC_NAME = re.compile(r"^[A-Za-z0-9-]{1,15}$")
 
@@ -433,7 +434,7 @@ def cmd_config(args: argparse.Namespace, settings: Settings, db: Database) -> in
     config = agentconfig.build(settings, room, db.apps(), role, rooms, settings.activity_on(db.activity_parts()),
                                agentconfig.agent_offer(settings, db.agent_rollout(), pc.name) if pc else None,
                                winupdates.offer(settings, db, pc.name, utc_now()) if pc else None,
-                               db.admins_of(pc.name) if pc else None)
+                               db.admins_of(pc.name) if pc else None, Gallery(db).of(pc.name) if pc else None)
     print(json.dumps(agentconfig.redacted(config), indent=2, ensure_ascii=False))
     return 0
 

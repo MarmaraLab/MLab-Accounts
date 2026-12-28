@@ -911,6 +911,67 @@ public partial class AgentLoopTests
         Assert.Equal([ImageHash, nextHash, "default"], f.Wallpaper.Installed);
     }
 
+    static AgentConfig Given(bool enforce = true) => Config with { Wallpaper = new WallpaperConfig { Sha256 = ImageHash, Enforce = enforce } };
+
+    [Fact]
+    public async Task A_picture_given_to_the_pc_becomes_everyones_and_shows_at_once()
+    {
+        var f = new Fakes(Given());
+        f.Server.WallpaperImage = Image;
+        f.Sessions.Current = [new SessionInfo(2, "MLAB", "ogretmen1", "active"), new SessionInfo(4, "MLAB", "ogretmen2", "disconnected")];
+        await f.Steps(5);
+        Assert.Equal([$"enforce {ImageHash[..7]}", "show 2", "show 4"], f.Wallpaper.Did); // never before the image is there
+        Assert.True(f.Store.State.WallpaperEnforced);
+
+        // A new image is everyone's already.
+        byte[] next = [0xFF, 0xD8, 0xFF, 0xE0, 4, 5, 6];
+        f.Server.WallpaperImage = next;
+        f.Loop.State.Config = Config with { Wallpaper = new WallpaperConfig { Sha256 = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(next)), Enforce = true } };
+        f.Wallpaper.Did.Clear();
+        await f.Steps(3);
+        Assert.Equal(["show 2", "show 4"], f.Wallpaper.Did);
+
+        // Taken back while the old image is still there, then everyone's own is shown.
+        f.Loop.State.Config = Config;
+        f.Wallpaper.Did.Clear();
+        await f.Steps(3);
+        Assert.Equal(3, f.Wallpaper.Did.Count);
+        Assert.StartsWith("release ", f.Wallpaper.Did[0]);
+        Assert.NotEqual("release default", f.Wallpaper.Did[0]);
+        Assert.Equal(["show 2 own", "show 4 own"], f.Wallpaper.Did[1..]);
+        Assert.Equal("default", f.Wallpaper.Installed[^1]);
+        Assert.False(f.Store.State.WallpaperEnforced);
+    }
+
+    [Fact]
+    public async Task The_servers_own_wallpaper_is_nobodys_unless_a_policy_says_so()
+    {
+        var f = new Fakes(Given(enforce: false));
+        f.Server.WallpaperImage = Image;
+        await f.Steps(5);
+        Assert.Equal([ImageHash], f.Wallpaper.Installed);
+        Assert.DoesNotContain(f.Wallpaper.Did, d => d.StartsWith("enforce"));
+        Assert.False(f.Loop.State.WallpaperEnforced);
+
+        // Given to this PC later: the same file.
+        f.Loop.State.Config = Given();
+        await f.Steps(1);
+        Assert.Contains($"enforce {ImageHash[..7]}", f.Wallpaper.Did);
+        Assert.Equal(1, f.Server.WallpaperFetches);
+    }
+
+    [Fact]
+    public async Task Giving_the_wallpaper_back_is_tried_again()
+    {
+        var f = new Fakes(Config, s => (s.WallpaperEnforced, s.AppliedWallpaper) = (true, ImageHash));
+        f.Wallpaper.EnforceFails = true;
+        await f.Steps(12);
+        Assert.True(f.Loop.State.WallpaperEnforced);
+        f.Wallpaper.EnforceFails = false;
+        await f.Steps(60); // past ApplyRetry
+        Assert.False(f.Loop.State.WallpaperEnforced);
+    }
+
     // --- Fakes -------------------------------------------------------------------------------
 
     // --- Activity log (ADR 0008) --------------------------------------------------------------
@@ -1609,6 +1670,14 @@ public partial class AgentLoopTests
         public readonly List<string> Installed = [];
         public void Install(byte[] jpeg) => Installed.Add(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(jpeg)));
         public void InstallDefault() => Installed.Add("default");
+        public readonly List<string> Did = [];   // in order, with what's enforced and shown
+        public bool EnforceFails;
+        public void Enforce(bool on)
+        {
+            if (EnforceFails) throw new UnauthorizedAccessException("no");
+            Did.Add($"{(on ? "enforce" : "release")} {Installed.LastOrDefault()?[..7]}");
+        }
+        public void Show(int session, bool giveBack) => Did.Add($"show {session}{(giveBack ? " own" : "")}");
     }
 
     sealed class FakeLanguage : ILanguage
