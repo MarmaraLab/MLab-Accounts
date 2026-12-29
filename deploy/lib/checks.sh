@@ -25,6 +25,7 @@ check_settings() {
   case "${MLAB_REMOTE:-false}" in true|false) ;; *) die "MLAB_REMOTE must be true or false" ;; esac
   [ -z "${MLAB_JOIN_PASSWORD:-}" ] || [ ${#MLAB_JOIN_PASSWORD} -ge 7 ] || die "MLAB_JOIN_PASSWORD needs at least 7 characters"
   case "${MLAB_PCS_OIDC_MFA:-off}" in off|admins|everyone) ;; *) die "MLAB_PCS_OIDC_MFA must be off, admins or everyone" ;; esac
+  [[ ${MLAB_PCS_KEEP_DAYS:-30} =~ ^[0-9]{1,2}$ && 10#${MLAB_PCS_KEEP_DAYS:-30} -le 90 ]] || die "MLAB_PCS_KEEP_DAYS must be a number of days, 0 to 90"
   check_apps
   if [ -n "${MLAB_LOGO:-}" ]; then
     [ -f "$MLAB_LOGO" ] || die "MLAB_LOGO: no such file: $MLAB_LOGO"

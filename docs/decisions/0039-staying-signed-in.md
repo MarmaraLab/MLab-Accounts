@@ -87,3 +87,21 @@
 - After the update to this version, everyone signs in once more.
 - The PC server uses more of Authelia's internal API. With every update of Authelia, add a passkey, sign in with it and remove it on
   a test server first.
+
+## Tested
+
+In a VM, in a real browser, inside and through the stand-in for the tunnel (2026-12-29). Not through Cloudflare, not on a real phone or
+with a real fingerprint reader. The stored times were moved, instead of waiting for days.
+
+- A teacher signed in, left the browser alone for 5.5 minutes and opened two apps: no password, with Authelia's cookie gone. So did one
+  who had signed in with Kerberos (its cookie was put into the browser), and a student going on from one app to another.
+- A ticked browser was closed and opened again, and used after 30 hours, 4 days and 10 days: still in, no code. One without the tick asked again after
+  closing, and after its 12 hours.
+- A removed device was asked for the password at the dashboard and at an app. At first it wasn't: Authelia let it back in, which is why
+  what someone gives it counts once.
+- A changed password ended the other device and the passkeys. One reset in AD itself did so at the next look.
+- With a code 13 hours old, giving PC administrators was refused and the page asked for it in place; a passkey did as well.
+- With Chrome's virtual authenticator: passkeys added, used for the dashboard and straight for an app, refused without a finger or PIN
+  and after being taken off on the server, and removed, on both sides, for a teacher and an admin with a code.
+- A student's account was disabled, renamed, reset and deleted: each ended its sign-ins.
+- The clubs app still worked for staff and students.
