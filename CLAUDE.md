@@ -165,6 +165,7 @@ ADRs 0001–0022, 0024–0030 and 0032–0037 are accepted, 0023, 0031 and 0038 
    door sends `X-MLab-Role: student`, and the public start page lists such apps for them. Students have no session on the dashboard (the
    database refuses one). `GET /api/directory/people` on `mlab-registry serve` lists everyone for apps, by the registry's ID, with a token of its own
    (`MLAB_DIRECTORY_TOKEN`); `mlab-registry adopt-staff` takes in staff it didn't make, such as the first admin.
+   Tested in a VM (2026-12-29), not through Cloudflare.
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 

@@ -49,7 +49,7 @@
 - The app must check roles itself: a student is now a valid visitor.
 - The registry listens on the loopback, so an app in a container needs the host's network to ask it.
 - The first admin now shows up in Personel, and can be changed there like anyone else.
-- `MLAB\\Administrator` has none of our roles and gets into no app, as before.
+- `MLAB\Administrator` has none of our roles and gets into no app, as before.
 - Staff accounts made by hand outside the staff OU, or without a dot in the username, still aren't in the list.
 - Whether the tunnel may carry student data stays open (ADR 0003). Students' access from outside is switched off per app with `inside`.
 - Students can't yet change a password that isn't temporary on the web; on a school PC, Windows does it.
