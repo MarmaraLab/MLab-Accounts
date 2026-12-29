@@ -433,14 +433,14 @@ class Database:
             (username, username)).fetchone())
 
     def add_staff(self, *, username: str, given: str, surname: str, role: str, accounts: bool,
-                  ad_guid: str, ad_sid: str) -> StaffMember:
+                  ad_guid: str, ad_sid: str, action: str = "staff create") -> StaffMember:
         sid = str(uuid.uuid4())
         with self.conn:
             self.conn.execute(
                 "INSERT INTO staff (id, username, given_name, surname, role, accounts, status, ad_guid,"
                 " ad_sid, created_at) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)",
                 (sid, username, given, surname, role, int(accounts), ad_guid, ad_sid, _now()))
-            self._log("staff create", sid, _role_text(role, accounts))
+            self._log(action, sid, _role_text(role, accounts))
         return self.staff_member(username)
 
     def update_staff(self, staff_id: str, *, role: str | None = None, accounts: bool | None = None,

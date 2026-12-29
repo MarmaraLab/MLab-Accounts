@@ -6,6 +6,7 @@ import contextlib
 import ssl
 import struct
 import uuid
+from dataclasses import dataclass
 
 from ldap3 import BASE, LEVEL, MODIFY_ADD, MODIFY_DELETE, MODIFY_REPLACE, NONE, SIMPLE, SUBTREE, Connection, Server, Tls
 from ldap3.core.exceptions import LDAPEntryAlreadyExistsResult, LDAPNoSuchObjectResult
@@ -18,6 +19,7 @@ from mlab_registry.config import Config
 UAC_NORMAL_ACCOUNT = 0x200
 UAC_ACCOUNTDISABLE = 0x2
 GLOBAL_SECURITY_GROUP = -2147483646
+IN_CHAIN = "1.2.840.113556.1.4.1941"  # LDAP_MATCHING_RULE_IN_CHAIN: members of a group, nested ones included
 STUDENT_CLASSES = ["top", "person", "organizationalPerson", "user"]
 
 
@@ -30,6 +32,17 @@ def sid_to_str(raw: bytes) -> str:
 
 def _password(value: str) -> bytes:
     return f'"{value}"'.encode("utf-16-le")
+
+
+@dataclass(frozen=True)
+class StaffAccount:
+    dn: str
+    username: str
+    given: str
+    surname: str
+    role: str | None    # admin, teacher, or None: in neither group
+    accounts: bool      # an account admin
+    active: bool
 
 
 class Directory:
@@ -180,6 +193,29 @@ class Directory:
             self._replace(dn, **attrs)
             self.reset_password(username, password)
             self.set_enabled(username, True)
+        return self._ids(dn)
+
+    def staff_accounts(self) -> list[StaffAccount]:
+        """Everyone in the staff OU, the ones the registry didn't make too. Nested groups count, as at the sign-in."""
+        def members(group: str) -> set[str]:
+            self.conn.search(self.cfg.staff_dn, f"(&(objectClass=user)(memberOf:{IN_CHAIN}:="
+                             f"{escape_filter_chars(self.group_dn(group))}))", LEVEL, attributes=["1.1"])
+            return {e["dn"] for e in self.conn.response if e.get("type") == "searchResEntry"}
+
+        admins, teachers, accounts = (members(g) for g in (self.cfg.admins_group, self.cfg.teachers_group,
+                                                           self.cfg.account_admins_group))
+        self.conn.search(self.cfg.staff_dn, "(&(objectCategory=person)(objectClass=user))", LEVEL,
+                         attributes=["sAMAccountName", "givenName", "sn", "userAccountControl"])
+        return [StaffAccount(e["dn"], self._first(e, "sAMAccountName"), self._first(e, "givenName"), self._first(e, "sn"),
+                             "admin" if e["dn"] in admins else "teacher" if e["dn"] in teachers else None, e["dn"] in accounts,
+                             not int(self._first(e, "userAccountControl") or 0) & UAC_ACCOUNTDISABLE)
+                for e in self.conn.response if e.get("type") == "searchResEntry"]
+
+    def take_over(self, account: StaffAccount) -> tuple[str, str]:
+        """An account made elsewhere, under the name the registry looks for. Returns (GUID, SID)."""
+        dn = self.account_dn(account.username)
+        if account.dn.casefold() != dn.casefold():
+            self.conn.modify_dn(account.dn, f"CN={escape_rdn(account.username)}")
         return self._ids(dn)
 
     def set_member_of(self, username: str, wanted: list[str], managed: list[str]) -> None:

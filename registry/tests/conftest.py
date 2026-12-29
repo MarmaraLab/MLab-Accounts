@@ -4,6 +4,7 @@ import dataclasses
 
 import pytest
 
+from mlab_registry.ad import StaffAccount
 from mlab_registry.config import Config
 from mlab_registry.homes import HomesError
 
@@ -14,6 +15,8 @@ class FakeDirectory:
         self.groups: dict[str, set[str]] = {}
         self.rid = 1100
         self.outside: set[str] = set()  # accounts in AD the registry didn't make
+        self.foreign: list[StaffAccount] = []
+        self.taken: list[str] = []
         self.known_groups = {"MLab Teachers", "MLab PC Admins", "MLab Account Admins", "MLab General PC Users"}
 
     def user_dn(self, username):
@@ -81,6 +84,17 @@ class FakeDirectory:
         self.rid += 1
         self.users[username] = dict(name=f"{given} {surname}", password=password, enabled=True,
                                     must_change=True, staff=True)
+        return f"guid-{self.rid}", f"S-1-5-21-1-2-3-{self.rid}"
+
+    def staff_accounts(self):
+        """The registry's own, and `foreign` ones, made without it."""
+        own = [StaffAccount(self.account_dn(u), u, *d["name"].rsplit(" ", 1), "teacher", False, d["enabled"])
+               for u, d in self.users.items() if d.get("staff")]
+        return own + self.foreign
+
+    def take_over(self, account):
+        self.rid += 1
+        self.taken.append(account.username)
         return f"guid-{self.rid}", f"S-1-5-21-1-2-3-{self.rid}"
 
     def set_member_of(self, username, wanted, managed):

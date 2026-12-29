@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
 
+from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
@@ -157,16 +158,19 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
 
     def guard(handler: Handler, admin: bool = False, write: bool = False,
               lab: bool = True, master: bool = False,
-              limited: bool = False, strong: bool = False) -> Callable[[Request], Awaitable[Response]]:
+              limited: bool = False, strong: bool = False, student: bool = False) -> Callable[[Request], Awaitable[Response]]:
         """lab: needs a lab PC role (teacher or admin); account admins without one get only /me and Accounts. master:
         needs both kinds of admin. limited: also for someone who must turn a second factor on first (ADR 0026).
-        strong: only in a session that used a second factor (ADR 0032)."""
+        strong: only in a session that used a second factor (ADR 0032). student: also for students, who have a session on
+        the start page only (ADR 0038)."""
         async def wrapped(request: Request) -> Response:
             if write and request.headers.get(WRITE_HEADER) != "1":
                 return error(f"changes need the {WRITE_HEADER} header", 403)
             session = await run_in_threadpool(session_of, request)
             if session is None:
                 return error("önce giriş yapın", 401)
+            if session.role == admission.STUDENT and not student:
+                return error("bu bölüm öğretmen ve yöneticiler için", 403)
             if session.limited and not limited:
                 return error("önce doğrulama kodunu açın", 403, code="second-factor")
             if master and not session.master:
@@ -183,6 +187,11 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         return wrapped
 
     def me(session: WebSession) -> dict[str, Any]:
+        if session.role == admission.STUDENT:   # on the start page, where only the name shows; nothing about how things are set
+            return {"account": session.account, "name": session.name, "role": session.role, "rooms": [],
+                    "activity": {"on": [], "allowed": [], "days": 0}, "accounts": {"on": False, "admin": False}, "screens": False,
+                    "teacherApp": False, "updates": False, "files": False, "apps": [], "photo": None, "master": False,
+                    "mustAddSecondFactor": False, "remote": False, "strong": False}
         rooms = ([r.name for r, _ in db.rooms()] if session.role == ADMIN
                  else db.teacher_rooms(session.account) if session.role else [])
         return {"account": session.account, "name": session.name, "role": session.role, "rooms": rooms,
@@ -194,7 +203,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
                 "teacherApp": bool(settings.teacher_app),
                 "updates": settings.updates, "files": shelf is not None,
                 # ADR 0028: other apps behind the same sign-in, for those with a lab PC role.
-                "apps": [{"id": a.id, "title": a.title} for a in settings.connected if admission.may_use_apps(session.role)],
+                "apps": [{"id": a.id, "title": a.title} for a in settings.connected if admission.may_use_app(a, session.role, False)],
                 # When it was set, so that a page can tell a new one from the old; None: no photo.
                 "photo": db.photos().get(session.account.lower()),
                 "master": session.master and second_factor is not None, "mustAddSecondFactor": session.limited,
@@ -332,7 +341,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         except OidcError as e:
             log.warning("Password sign-in failed: %s", e)
             return back("/", "failed")
-        verdict = await admission.judge(who, side, db, directory)
+        verdict = await admission.judge(who, side, db, directory, at_home(request) and admission.students_outside(settings))
         person, limited = verdict.person, verdict.answer == admission.MUST_ADD
         if verdict.answer in (admission.FAILED, admission.UNAVAILABLE):
             return back("/", verdict.answer)
@@ -388,7 +397,9 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         apps = launcher.apps(settings, session.role, session.accounts, settings.is_public(host), at_home(request), shelf is not None)
         found = {a.id for a in apps}
         return {"apps": [a.json() for a in apps], "pins": [p for p in db.pins(session.account) if p in found],
-                "account": launcher.at_panel(settings, "/account/") if at_home(request) else "/account/"}
+                # Hesabım is a page of the dashboard, so students have none.
+                "account": None if session.role == admission.STUDENT else
+                launcher.at_panel(settings, "/account/") if at_home(request) else "/account/"}
 
     async def read_start_page(request: Request, session: WebSession) -> Response:
         if not settings.home_url:
@@ -438,7 +449,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             return error("kullanıcı adı veya şifre yanlış", 403, code="wrong")
 
         def may(person: Person | None) -> Response | None:
-            if settings.is_public(request.headers.get("host")) and not (person and person.allowed):
+            student = person is not None and person.student and person.active and admission.students_outside(settings)   # ADR 0038
+            if settings.is_public(request.headers.get("host")) and not (student or (person and person.allowed)):
                 return error("dışarıdan yalnızca öğretmen ve yöneticiler girebilir", 403, code="staff")
             if person is None or not person.must_change:
                 # Any other password is changed from inside a session, which may have needed a second factor.
@@ -1582,18 +1594,25 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
 
     proxy = Proxy(settings, registry_transport, Changes(settings, db, registry_transport))
 
+    async def change_accounts(request: Request, session: WebSession) -> Response:
+        response = await proxy(request, session)
+        if response.status_code < 300 and directory is not None:
+            # A student who was disabled or got a new password is out of the connected apps at once (ADR 0038).
+            response.background = BackgroundTask(connected.end_lost_students, db, directory)
+        return response
+
     p = "/api/manage"
     return [
         Route(f"{p}/login", login, methods=["GET"]),
         Route(f"{p}/logout", logout, methods=["POST"]),
         Route(f"{p}/oidc/start", oidc_start, methods=["GET"]),
         Route(f"{p}/oidc/callback", oidc_callback, methods=["GET"]),
-        Route(f"{p}/me", guard(whoami, lab=False, limited=True), methods=["GET"]),
+        Route(f"{p}/me", guard(whoami, lab=False, limited=True, student=True), methods=["GET"]),
         Route(f"{p}/connected/{{id}}", open_app, methods=["GET"]),
         Route(f"{p}/app", app_info, methods=["GET"]),
         Route(launcher.RETURN, return_home, methods=["GET"]),
-        Route(f"{p}/start-page", guard(read_start_page, lab=False), methods=["GET"]),
-        Route(f"{p}/start-page/pins", guard(set_pins, lab=False, write=True), methods=["PUT"]),
+        Route(f"{p}/start-page", guard(read_start_page, lab=False, student=True), methods=["GET"]),
+        Route(f"{p}/start-page/pins", guard(set_pins, lab=False, write=True, student=True), methods=["PUT"]),
         Route(f"{p}/server", guard(server_state, admin=True), methods=["GET"]),
         Route(f"{p}/password", guard(own_password, write=True, lab=False, limited=True), methods=["POST"]),
         Route(f"{p}/account", guard(own_account, lab=False, limited=True), methods=["GET"]),
@@ -1674,7 +1693,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/changes", guard(list_changes, admin=True), methods=["GET"]),
         # Accounts (ADR 0010): the registry decides what each user may do there.
         Route("/api/accounts/{path:path}", guard(proxy, lab=False), methods=["GET"]),
-        Route("/api/accounts/{path:path}", guard(proxy, lab=False, write=True), methods=["POST", "PATCH", "PUT", "DELETE"]),
+        Route("/api/accounts/{path:path}", guard(change_accounts, lab=False, write=True), methods=["POST", "PATCH", "PUT", "DELETE"]),
     ], jobs
 
 

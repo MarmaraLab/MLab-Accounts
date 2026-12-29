@@ -61,6 +61,7 @@ make_secrets() {
     rm -f "$SECRETS/join.pw"
   fi
   once registry.token openssl rand -hex 32
+  once directory.token openssl rand -hex 32   # for connected apps: who there is, read only (ADR 0038)
   once authelia-jwt openssl rand -hex 32
   once authelia-session openssl rand -hex 32
   once authelia-storage openssl rand -hex 32

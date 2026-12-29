@@ -168,7 +168,7 @@ function AppIcon({ app, large }: { app: StartApp; large?: boolean }) {
   )
 }
 
-function UserMenu({ account }: { account?: string }) {
+function UserMenu({ account }: { account?: string | null }) {
   const me = useMe()
   const signOut = useSignOut()
   return (

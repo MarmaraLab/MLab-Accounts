@@ -39,6 +39,7 @@ case "${1:-}" in
     for group in "MLab PC Admins" "MLab Account Admins" "MLab Teachers"; do
       compose exec -T dc samba-tool group addmembers "$group" "$name" >/dev/null
     done
+    compose exec -T registry /opt/mlab-registry/venv/bin/mlab-registry adopt-staff --apply >/dev/null
     echo "Made $name (PC admin, account admin, teacher). One-time password, changed at the first sign-in:"
     echo "    $password"
     echo "Sign in on a domain PC first, change the password, then make the other staff in the dashboard."

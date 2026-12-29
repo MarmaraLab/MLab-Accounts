@@ -118,6 +118,9 @@ setup_domain
 restart=($(printf '%s\n' "${restart[@]}" | sort -u))
 start_all "${restart[@]}"
 mark_second_factors
+# Staff made without the registry, such as the first admin: connected apps know only whom it lists (ADR 0038).
+compose exec -T registry /opt/mlab-registry/venv/bin/mlab-registry adopt-staff --apply | sed 's/^/    /' \
+  || warn "couldn't check for staff missing from the registry: mlab registry adopt-staff"
 if [ -f "$PENDING" ]; then  # set by run_restore; kept until these steps succeed
   step "After the restore"
   compose exec -T dc samba-tool ntacl sysvolreset

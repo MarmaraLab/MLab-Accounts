@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Protocol
 
 from mlab_registry import homes, passwords, slips
+from mlab_registry.ad import StaffAccount
 from mlab_registry.classes import group_name, normalize_class
 from mlab_registry.config import Config
 from mlab_registry.db import Database, Person, StaffMember
@@ -43,6 +44,8 @@ class DirectoryAPI(Protocol):
     def account_exists(self, username: str) -> bool: ...
     def group_dn(self, name: str) -> str: ...
     def create_staff(self, username: str, given: str, surname: str, password: str) -> tuple[str, str]: ...
+    def staff_accounts(self) -> list[StaffAccount]: ...
+    def take_over(self, account: StaffAccount) -> tuple[str, str]: ...
     def set_member_of(self, username: str, wanted: list[str], managed: list[str]) -> None: ...
     def rename_student(self, username: str, new: str, number: str) -> None: ...
     def delete_student(self, username: str) -> None: ...
@@ -475,6 +478,21 @@ class Registry:
         finally:
             self._write_slips(issued, "staff", out)
         return out
+
+    def adopt_staff(self, apply: bool) -> list[StaffAccount]:
+        """Puts staff whose account was made without the registry (`mlab first-admin`) in its list. AD isn't changed, except
+        for the account's CN. Returns who was missing."""
+        self.dir.ensure_structure()
+        # The registry tells staff from students by the dot (ADR 0010).
+        missing = [a for a in self.dir.staff_accounts()
+                   if a.role and "." in a.username and not self.db.staff_username_taken(a.username)]
+        for a in missing if apply else []:
+            guid, sid = self.dir.take_over(a)
+            member = self.db.add_staff(username=a.username, given=a.given or a.username, surname=a.surname, role=a.role,
+                                       accounts=a.accounts, ad_guid=guid, ad_sid=sid, action="staff adopt")
+            if not a.active:
+                self.db.update_staff(member.id, status="left")
+        return missing
 
     def update_staff(self, username: str, *, role: str | None = None, accounts: bool | None = None,
                      active: bool | None = None, given: str | None = None, surname: str | None = None) -> None:

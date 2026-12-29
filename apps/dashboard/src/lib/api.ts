@@ -154,8 +154,8 @@ export interface StartPage {
   apps: StartApp[]
   /** The pinned apps' ids, in their order. */
   pins: string[]
-  /** Where "Hesabım" is. */
-  account: string
+  /** Where "Hesabım" is; null for students, who have none. */
+  account: string | null
 }
 
 /** The agent the server has for PCs to update themselves to, and who gets it (ADR 0017). */

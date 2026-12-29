@@ -19,6 +19,7 @@ import {
   PaletteIcon,
   PrinterIcon,
   TrophyIcon,
+  UsersIcon,
   VideoIcon,
   WrenchIcon,
   type LucideIcon,
@@ -46,6 +47,7 @@ export const ICONS: Record<string, LucideIcon> = {
   palette: PaletteIcon,
   printer: PrinterIcon,
   trophy: TrophyIcon,
+  users: UsersIcon,
   video: VideoIcon,
   wrench: WrenchIcon,
 }

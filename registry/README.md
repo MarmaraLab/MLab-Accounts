@@ -22,6 +22,7 @@ uv run mlab-registry review                          # conflicts that need a hum
 uv run mlab-registry reset 1409                      # new initial password + slip
 uv run mlab-registry list --class 9-A
 uv run mlab-registry remove 1409 --apply             # delete an account, its files and its records for good
+uv run mlab-registry adopt-staff --apply             # staff accounts made without the registry (ADR 0038)
 uv run mlab-registry plain-usernames --apply         # accounts from before ADR 0030: 26-1409 becomes 1409
 uv run mlab-registry homes --apply                   # every account's H: folder and quota again (below)
 uv run mlab-registry serve                           # the web service for the dashboard (below)

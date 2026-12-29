@@ -227,11 +227,18 @@ ADR 0028. For an app without accounts of its own, running on this server in its 
 only, and takes the signed-in person from the header `X-MLab-User`.
 
 1. In `deploy/.env`: `MLAB_APPS="print|3D Print|3100|/api/hook/|printer"` (name, title in the menu, port, paths that need no
-   sign-in, icon on the start page; `;` between apps). Then run `bootstrap.sh`.
+   sign-in, icon on the start page; `;` between apps). For students too (ADR 0038), add `|inside` (at the school's address
+   only) or `|everywhere` at the end. Then run `bootstrap.sh`.
 2. With the public side on, put the new nginx site in place (above, step 2). The tunnel must hand `<name>.<domain>` to nginx too.
 
 The app is at `https://<name>.ad.<domain>:8444` in the school and `https://<name>.<domain>` outside, for teachers and lab
-admins. Its data isn't in our backup. Its sign-out address is `/_mlab/signout`.
+admins, and for students if you let them in: `X-MLab-Role` is `admin`, `teacher` or `student`. Its data isn't in our backup.
+Its sign-out address is `/_mlab/signout`.
+
+An app that needs the list of people (names, classes, and an ID that outlives a changed username) asks the registry:
+`GET http://127.0.0.1:8450/api/directory/people` with `Authorization: Bearer <token>`. The token is in
+`/var/lib/mlab/secrets/directory.token`; give it only to apps that need every student's name. The address is the server's
+loopback, so the app's container needs `network_mode: host`. Never give an app `registry.token`: that one changes accounts.
 
 ## The sign-in page
 

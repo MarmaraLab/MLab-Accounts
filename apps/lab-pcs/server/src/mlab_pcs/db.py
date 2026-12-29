@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -332,6 +332,25 @@ CREATE TABLE pin (                            -- apps people pinned on the start
     at       TEXT NOT NULL,
     PRIMARY KEY (account, app)
 )
+""",
+    22: """
+ALTER TABLE web_session RENAME TO web_session_22;
+CREATE TABLE web_session (                    -- rebuilt for students (ADR 0038), whose sessions are never for the dashboard
+    id_hash    TEXT PRIMARY KEY,
+    account    TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    role       TEXT CHECK (role IN ('admin', 'teacher') OR (role = 'student' AND app != '')),
+    accounts   INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    password   INTEGER NOT NULL DEFAULT 0,
+    limited    INTEGER NOT NULL DEFAULT 0,
+    app        TEXT NOT NULL DEFAULT '',
+    strong     INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO web_session (id_hash, account, name, role, accounts, created_at, expires_at, password, limited, app, strong)
+    SELECT id_hash, account, name, role, accounts, created_at, expires_at, password, limited, app, strong FROM web_session_22;
+DROP TABLE web_session_22
 """,
 }
 
@@ -855,6 +874,7 @@ class Database:
                 conn.execute("DELETE FROM student_flag WHERE account = ? AND at <= ?", (username, iso(at)))
                 conn.execute("DELETE FROM pc_admin WHERE account = ? AND at <= ?", (username, iso(at)))
                 conn.execute("DELETE FROM pin WHERE account = ? AND at <= ?", (username, iso(at)))
+                conn.execute("DELETE FROM change WHERE by = ? COLLATE NOCASE AND at <= ?", (username, iso(at)))
             else:
                 conn.execute("UPDATE activity SET account = substr(account, 1, length(account) - length(?)) || ? "
                              f"WHERE {mine}", (username, new_username, username, username, iso(at)))
@@ -864,6 +884,9 @@ class Database:
                              (new_username, username, iso(at)))
                 conn.execute("UPDATE OR REPLACE pin SET account = ? WHERE account = ? AND at <= ?",
                              (new_username, username, iso(at)))
+                conn.execute("UPDATE change SET by = ? WHERE by = ? COLLATE NOCASE AND at <= ?", (new_username, username, iso(at)))
+            # In connected apps and on the start page (ADR 0038): under the new name they sign in again.
+            conn.execute("DELETE FROM web_session WHERE account = ? COLLATE NOCASE AND created_at <= ?", (username, iso(at)))
         return True
 
     def changed_accounts(self) -> list[str]:
@@ -1164,6 +1187,11 @@ class Database:
     def end_web_session(self, id_hash: str) -> None:
         with self.connect() as conn:
             conn.execute("DELETE FROM web_session WHERE id_hash = ?", (id_hash,))
+
+    def accounts_with_role(self, role: str) -> list[str]:
+        """Who has a session with that role."""
+        with self.connect() as conn:
+            return [account for account, in conn.execute("SELECT DISTINCT account FROM web_session WHERE role = ?", (role,))]
 
     def end_app_sessions(self, account: str) -> None:
         """Those in connected apps (ADR 0028) and on the start page (ADR 0037)."""

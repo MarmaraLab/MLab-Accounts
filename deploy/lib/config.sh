@@ -65,6 +65,7 @@ $(envline MLAB_QUOTA_DEFAULT "$quota_default")
 $(envline MLAB_QUOTA_STAFF "$quota_staff")
 $(envline MLAB_REGISTRY_LISTEN 127.0.0.1:8450)
 $(envline MLAB_REGISTRY_TOKEN "$(cat "$SECRETS/registry.token")")
+$(envline MLAB_DIRECTORY_TOKEN "$([ -z "$(app_entries)" ] || cat "$SECRETS/directory.token")")
 $(envline MLAB_DB "$STATE/registry/registry.sqlite3")
 $(envline MLAB_SLIPS_DIR "$STATE/registry/slips")
 $(envline MLAB_SCHOOL_NAME "${MLAB_SCHOOL_NAME:-}")
@@ -301,7 +302,11 @@ EOF
 public_client() { oidc_client mlab-dashboard-public MLab "$(public_dashboard_url)/api/manage/oidc/callback" dashboard_public; }
 
 # The start page (ADR 0037). Only its address to return to is new: the domain itself gets no cookie of Authelia's.
-home_client() { oidc_client mlab-dashboard-home MLab "$(public_home_url)/api/manage/oidc/callback" dashboard_public; }
+home_client() {
+  local policy=dashboard_public
+  if students_outside; then policy=one_factor; fi   # the PC server decides (ADR 0038)
+  oidc_client mlab-dashboard-home MLab "$(public_home_url)/api/manage/oidc/callback" "$policy"
+}
 
 oidc_client() {  # id, name, where it returns to, policy
   cat <<EOF

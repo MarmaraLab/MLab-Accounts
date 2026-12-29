@@ -137,6 +137,9 @@ def activity_kinds(parts: tuple[str, ...] | list[str]) -> set[str]:
 _GROUP = re.compile(r'^[^"/\\\[\]:;|=,+*?<>@]{1,64}$')
 
 
+INSIDE, EVERYWHERE = "inside", "everywhere"   # where an app lets students in (ADR 0038)
+
+
 @dataclass(frozen=True)
 class ConnectedApp:
     """Another app on this server, behind this server's sign-in (ADR 0028)."""
@@ -145,14 +148,15 @@ class ConnectedApp:
     url: str          # its address inside the school
     public_url: str   # and from outside; empty: none
     icon: str = ""    # a Lucide icon's name, for the start page (ADR 0037); empty: the title's first letter
+    students: str = ""   # inside, everywhere, or empty: staff only
 
 
 def connected_apps(text: str) -> tuple[ConnectedApp, ...]:
-    """MLAB_PCS_CONNECTED: `id|title|inside address|public address|icon`, with ; between apps."""
+    """MLAB_PCS_CONNECTED: `id|title|inside address|public address|icon|students`, with ; between apps."""
     apps = []
     for entry in filter(None, (part.strip() for part in text.split(";"))):
-        fields = [f.strip() for f in entry.split("|")] + ["", "", "", ""]
-        apps.append(ConnectedApp(fields[0], fields[1], fields[2].rstrip("/"), fields[3].rstrip("/"), fields[4]))
+        fields = [f.strip() for f in entry.split("|")] + ["", "", "", "", ""]
+        apps.append(ConnectedApp(fields[0], fields[1], fields[2].rstrip("/"), fields[3].rstrip("/"), fields[4], fields[5]))
     return tuple(apps)
 
 
@@ -197,6 +201,7 @@ class Settings:
     admin_groups: tuple[str, ...] = ()
     teacher_groups: tuple[str, ...] = ()
     account_admin_groups: tuple[str, ...] = ()   # ADR 0010
+    students_ou: str = "OU=Students,OU=MLab"      # where the registry puts students' accounts (ADR 0038)
     general_group: str = "MLab General PC Users"  # the students who may use general PCs (ADR 0029)
     service_account: str = "mlab-pcs-svc"
     ldap_url: str = ""
@@ -292,6 +297,7 @@ class Settings:
             admin_groups=_list("MLAB_PCS_ADMINS"),
             teacher_groups=_list("MLAB_PCS_TEACHERS"),
             account_admin_groups=_list("MLAB_PCS_ACCOUNT_ADMINS"),
+            students_ou=e("MLAB_PCS_STUDENTS_OU", "").strip() or "OU=Students,OU=MLab",
             general_group=e("MLAB_PCS_GENERAL_GROUP", "").strip() or "MLab General PC Users",
             service_account=e("MLAB_PCS_SERVICE_ACCOUNT", "mlab-pcs-svc").strip(),
             ldap_url=e("MLAB_PCS_LDAP_URL", "").strip(),
@@ -510,6 +516,8 @@ class Settings:
         errors: list[str] = []
         if not _GROUP.match(self.general_group):
             errors.append("MLAB_PCS_GENERAL_GROUP must be one group name")
+        if not re.fullmatch(r"OU=[^,=]+(,OU=[^,=]+)*", self.students_ou, re.I):
+            errors.append("MLAB_PCS_STUDENTS_OU must be the students' OU without the domain, such as OU=Students,OU=MLab")
         if any(not _GROUP.match(g) for g in (*self.admin_groups, *self.teacher_groups, *self.account_admin_groups)):
             errors.append("MLAB_PCS_ADMINS, MLAB_PCS_TEACHERS and MLAB_PCS_ACCOUNT_ADMINS hold AD group names, "
                           "separated by commas")
@@ -571,10 +579,11 @@ class Settings:
             for app in self.connected:
                 if not (re.fullmatch(r"[a-z0-9][a-z0-9-]{0,30}", app.id) and app.id not in ("panel", "files")
                         and re.fullmatch(r"[a-z0-9-]{0,40}", app.icon) and 0 < len(app.title) <= 40
+                        and app.students in ("", INSIDE, EVERYWHERE)
                         and re.fullmatch(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?", app.url)
                         and (not app.public_url or re.fullmatch(r"https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", app.public_url))):
-                    errors.append(f"MLAB_PCS_CONNECTED: {app.id!r} must be id|title|https://inside:port|https://public|icon "
-                                  "(public and icon may be empty)")
+                    errors.append(f"MLAB_PCS_CONNECTED: {app.id!r} must be id|title|https://inside:port|https://public|icon|students "
+                                  "(the last three may be empty; students: inside or everywhere)")
                 if app.public_url and not self.public_url:
                     errors.append(f"MLAB_PCS_CONNECTED: {app.id}'s public address needs MLAB_PCS_PUBLIC_URL")
         if self.files_url:

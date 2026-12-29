@@ -74,6 +74,7 @@ const ACTIONS: Record<string, string> = {
   "files cleared": "Dosyaları temizlendi",
   "leaver days": "Ayrılanların silinme süresi",
   "staff create": "Personel eklendi",
+  "staff adopt": "Personel kayda alındı",
   "staff role": "Görev değişti",
   "staff disable": "Personel devre dışı",
   "staff reactivate": "Personel yeniden etkin",

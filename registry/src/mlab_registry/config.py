@@ -48,6 +48,7 @@ class Config:
     general_pcs_group: str
     listen: str
     token: str
+    directory_token: str
     db_path: Path
     slips_dir: Path
     school_name: str
@@ -78,6 +79,7 @@ class Config:
             general_pcs_group=e("MLAB_GENERAL_PCS_GROUP", "MLab General PC Users").strip(),
             listen=e("MLAB_REGISTRY_LISTEN", "127.0.0.1:8450").strip(),
             token=e("MLAB_REGISTRY_TOKEN", ""),
+            directory_token=e("MLAB_DIRECTORY_TOKEN", "").strip(),
             db_path=Path(e("MLAB_DB", "data/registry.sqlite3")),
             slips_dir=Path(e("MLAB_SLIPS_DIR", "data/slips")),
             school_name=e("MLAB_SCHOOL_NAME", "").strip(),
@@ -106,6 +108,9 @@ class Config:
         if len(self.token) < 32:
             raise ConfigError("MLAB_REGISTRY_TOKEN must be at least 32 characters "
                               "(the same value as the PC server's MLAB_PCS_REGISTRY_TOKEN)")
+        if self.directory_token and (len(self.directory_token) < 32 or self.directory_token == self.token):
+            raise ConfigError("MLAB_DIRECTORY_TOKEN must be at least 32 characters and not MLAB_REGISTRY_TOKEN: "
+                              "it's given to apps, which may only read the list of people")
         host, _, port = self.listen.rpartition(":")
         if host.strip("[]") not in ("127.0.0.1", "::1", "localhost") or not port.isdigit():
             raise ConfigError("MLAB_REGISTRY_LISTEN must be a loopback address and port, "

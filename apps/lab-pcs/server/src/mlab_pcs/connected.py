@@ -24,7 +24,7 @@ from mlab_pcs import admission
 from mlab_pcs.config import ConnectedApp, Settings
 from mlab_pcs.db import Database
 from mlab_pcs.oidc import Oidc, OidcError, safe_next
-from mlab_pcs.staff import Directory
+from mlab_pcs.staff import Directory, DirectoryError
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +47,17 @@ def open_address(settings: Settings, app: ConnectedApp, public: bool, path: str 
     return f"{settings.app_side(app, public).dashboard_url}{PREFIX}/start?" + urlencode({"next": safe_next(path)})
 
 
+def end_lost_students(db: Database, directory: Directory) -> None:
+    """Ends the sessions, the start page's included, of students who couldn't sign in again now (ADR 0038): disabled, or with a new temporary password."""
+    try:
+        for account in db.accounts_with_role(admission.STUDENT):
+            if admission.as_student(directory.lookup(account)) is None:
+                db.end_app_sessions(account)
+                log.info("Ended %s's sessions: they can't sign in now", account)
+    except DirectoryError as e:   # they end within the hour anyway
+        log.warning("Checking students' sessions: %s", e)
+
+
 def routes(settings: Settings, db: Database, directory: Directory | None, now: Callable[[], datetime],
            clients: Mapping[tuple[str, bool], Oidc]) -> list[Route]:
 
@@ -64,6 +75,10 @@ def routes(settings: Settings, db: Database, directory: Directory | None, now: C
         response.delete_cookie(FLOW_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
         return response
 
+    def left(app: ConnectedApp, public: bool) -> str:
+        """Where a sign-out leads. The dashboard's page is no use to students, so an app that lets them in asks again itself."""
+        return f"/api/manage/connected/{app.id}" if admission.may_use_app(app, admission.STUDENT, public) else "/"
+
     def signout(public: bool, path: str) -> str:
         side = dashboard(public)
         return f"{side.oidc_issuer}/logout?" + urlencode({"rd": side.dashboard_url + path})
@@ -72,7 +87,8 @@ def routes(settings: Settings, db: Database, directory: Directory | None, now: C
         """For nginx: 204 and who it is, or 401. Never a redirect: nginx decides what the browser gets."""
         found, token = settings.connected_at(request.headers.get("host")), request.cookies.get(COOKIE)
         session = await run_in_threadpool(db.web_session, hashed(token), now(), found[0].id) if found and token else None
-        if session is None:
+        # The rule again: a cookie copied from the inside address mustn't let a student in at the public one.
+        if session is None or not admission.may_use_app(found[0], session.role, found[1]):
             return Response(status_code=401, headers=NO_STORE)
         return Response(status_code=204, headers={**NO_STORE, "X-MLab-User": session.account, "X-MLab-Role": session.role or "",
                                                   "X-MLab-Name": quote(session.name, safe=" ")})
@@ -109,7 +125,7 @@ def routes(settings: Settings, db: Database, directory: Directory | None, now: C
         except OidcError as e:
             log.warning("Sign-in to %s failed: %s", app.id, e)
             return to(f"{home}/?giris=failed")
-        verdict = await admission.judge(who, side, db, directory)
+        verdict = await admission.judge(who, side, db, directory, admission.may_use_app(app, admission.STUDENT, public))
         person = verdict.person
         if verdict.answer in (admission.FAILED, admission.UNAVAILABLE):
             return to(f"{home}/?giris={verdict.answer}")
@@ -119,7 +135,7 @@ def routes(settings: Settings, db: Database, directory: Directory | None, now: C
             return to(f"{side.oidc_issuer}/?" + urlencode({"kod": "1", "next": again}))
         if verdict.answer == admission.MUST_ADD:
             return to(f"{home}/api/manage/oidc/start?" + urlencode({"next": "/account/"}))
-        if person is None or not admission.may_use_apps(person.role):
+        if person is None or not admission.may_use_app(app, person.role, public):
             log.info("Sign-in to %s refused for %s", app.id, who.username)
             return to(signout(public, "/?giris=denied"))
         if old := request.cookies.get(COOKIE):
@@ -145,7 +161,7 @@ def routes(settings: Settings, db: Database, directory: Directory | None, now: C
             session = await run_in_threadpool(db.web_session, hashed(token), now(), found[0].id)
             if session:
                 await run_in_threadpool(db.end_other_web_sessions, session.account)
-        response = to(signout(found[1], "/"))
+        response = to(signout(found[1], left(*found)))
         response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="lax")
         return response
 

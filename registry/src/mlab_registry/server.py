@@ -4,6 +4,8 @@ The PC server signs users in (ADR 0009) and passes their requests on, naming the
 they may do: `accounts` (account admins) and `reset` (anyone who may reset a student's password).
 A shared token proves a request came from it. The service listens on the loopback address only.
 
+Connected apps may read who there is, and nothing else, with a token of their own (`/api/directory/people`, ADR 0038).
+
 All registry work runs on one thread: one SQLite connection, and one change at a time.
 """
 
@@ -144,6 +146,11 @@ def _staff_json(m: StaffMember) -> dict[str, Any]:
     return {"username": m.username, "given": m.given, "surname": m.surname, "name": m.full_name,
             "role": m.role, "accounts": m.accounts, "status": m.status, "leftOn": m.left_on,
             "createdAt": m.created_at}
+
+
+def _directory_json(who: Person | StaffMember, kind: str, klass: str | None) -> dict[str, Any]:
+    return {"id": who.id, "username": who.username, "given_name": who.given, "surname": who.surname, "kind": kind,
+            "class": klass, "active": who.status == "active"}
 
 
 def _history_json(h: HistoryItem) -> dict[str, Any]:
@@ -508,6 +515,19 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
         return JSONResponse({"changes": [{"id": c.id, "at": c.at, "username": c.username, "newUsername": c.new_username}
                                          for c in changes]})
 
+    # For connected apps on this server (ADR 0038): read only, and the PC server's token doesn't open it.
+
+    async def people(request: Request) -> Response:
+        given = request.headers.get("authorization", "").encode()
+        if not cfg.directory_token:
+            return JSONResponse({"error": "off (MLAB_DIRECTORY_TOKEN)"}, status_code=404)
+        if not hmac.compare_digest(given, f"Bearer {cfg.directory_token}".encode()):
+            return JSONResponse({"error": "wrong token"}, status_code=401)
+        out = await worker.run(Caller("mlab-directory", frozenset()), lambda db: [
+            *(_directory_json(p, "student", p.klass) for p in db.people(current_school_year())),
+            *(_directory_json(m, m.role, None) for m in db.staff())])
+        return JSONResponse({"people": out}, headers={"Cache-Control": "no-store"})
+
     async def delete_leavers() -> None:
         while True:
             try:
@@ -635,6 +655,7 @@ def create_app(cfg: Config, open_directory: Callable[[], Any], *, ensure_homes: 
         Route(f"{base}/term/kept", set_kept, methods=["POST"]),
         Route(f"{base}/term/clear", clear_files, methods=["POST"]),
         Route("/api/system/account-changes", account_changes, methods=["GET", "POST"]),
+        Route("/api/directory/people", people, methods=["GET"]),
         Route(f"{base}/students/{{username}}/reset", reset_student, methods=["POST"]),
         Route(f"{base}/classes", classes),
         Route(f"{base}/import/preview", preview_import, methods=["POST"]),

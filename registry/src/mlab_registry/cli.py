@@ -205,6 +205,23 @@ def cmd_plain_usernames(args, cfg: Config, db: Database) -> int:
     return 0
 
 
+def cmd_adopt_staff(args, cfg: Config, db: Database) -> int:
+    """Staff made without the registry, such as the first admin (ADR 0038)."""
+    cfg.require_directory()
+    registry = _registry(cfg, db)
+    try:
+        missing = registry.adopt_staff(args.apply)
+    finally:
+        registry.dir.close()
+    for a in missing:
+        print(f"  {a.username:<21} {a.role}{', account admin' if a.accounts else ''}")
+    if not missing:
+        print("Every staff account is in the registry.")
+    elif not args.apply:
+        print(f"\nDry run: nothing was changed. Add --apply to take in {len(missing)} accounts.")
+    return 0
+
+
 HOMES_BATCH = 100  # folders per script run in `homes`, so a long run shows its progress
 
 
@@ -322,6 +339,10 @@ def build_parser() -> argparse.ArgumentParser:
     plain = sub.add_parser("plain-usernames", help="rename accounts like 26-1409 to 1409 (dry run unless --apply)")
     plain.add_argument("--apply", action="store_true", help="make the changes")
     plain.set_defaults(func=cmd_plain_usernames)
+
+    adopt = sub.add_parser("adopt-staff", help="take staff accounts made without the registry into it (dry run unless --apply)")
+    adopt.add_argument("--apply", action="store_true", help="make the changes")
+    adopt.set_defaults(func=cmd_adopt_staff)
 
     sub.add_parser("serve", help="run the web service for the dashboard's Accounts section").set_defaults(
         func=cmd_serve)

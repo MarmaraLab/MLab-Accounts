@@ -33,6 +33,7 @@ class Person:
     role: str | None = None      # admin, teacher, or None: no lab PC role
     accounts: bool = False       # an account admin (ADR 0010)
     active: bool = True          # not disabled
+    student: bool = False        # an account in the students' OU
     must_change: bool = False    # their password is a temporary one, to be changed at the next sign-in
 
     @property
@@ -129,6 +130,7 @@ class LdapDirectory:
         return Person(_text(user, "sAMAccountName") or account, _text(user, "displayName") or account,
                       ADMIN if ADMIN in grants else TEACHER if TEACHER in grants else None, ACCOUNTS in grants,
                       active=not int(_text(user, "userAccountControl") or 0) & _DISABLED,
+                      student=in_ou(user["dn"], self.s.students_ou, self.s.base_dn()),
                       must_change=_text(user, "pwdLastSet") == "0")
 
     def staff(self, accounts: bool = False) -> list[Person]:
@@ -159,6 +161,10 @@ class LdapDirectory:
         except (LDAPException, OSError) as e:
             raise DirectoryError(f"can't read the directory: {e}") from e
         return sorted(people.values(), key=lambda p: p.name.casefold())
+
+
+def in_ou(dn: str, ou: str, base: str) -> bool:
+    return dn.casefold().endswith(f",{ou},{base}".casefold())
 
 
 def _entries(conn) -> list[dict]:

@@ -54,7 +54,6 @@ def apps(settings: Settings, role: str | None, accounts: bool, public: bool, hom
         out.append(App(PANEL, "Panel", "layout-dashboard", page("/")))
         if files:
             out.append(App(FILES, "Dosyalar", "folder", page("/files/")))
-    if admission.may_use_apps(role):
-        out += [App(a.id, a.title, a.icon, connected.open_address(settings, a, public))
-                for a in settings.connected if a.public_url or not public]
+    out += [App(a.id, a.title, a.icon, connected.open_address(settings, a, public))
+            for a in settings.connected if (a.public_url or not public) and admission.may_use_app(a, role, public)]
     return out

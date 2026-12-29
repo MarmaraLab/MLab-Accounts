@@ -335,11 +335,13 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
         return PlainTextResponse("ok")
 
     def forget_photos() -> None:
-        """Removes the photos (ADR 0026) and pins (ADR 0037) of people who no longer work here."""
+        """Removes the photos (ADR 0026) and pins (ADR 0037) of people who no longer work here. Students keep their pins."""
         try:
             photos, pinners = db.photos(), db.pinners()
             for account in {*photos, *pinners}:
                 person = directory.lookup(account)
+                if account not in photos and person is not None and person.active and person.student:
+                    continue
                 if person is None or not person.active or not person.allowed:
                     if account in photos:
                         db.set_photo(account, None, now())
