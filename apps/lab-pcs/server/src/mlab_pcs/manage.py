@@ -297,6 +297,14 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         response.headers["location"] = authelia_signout(side, f"/?giris={problem}")
         return response
 
+    def once_more(request: Request, side: Settings, path: str, keep: bool) -> Response:
+        """Authelia let them through without asking (Handovers.spend): it forgets them, and they start again."""
+        query = {"next": safe_next(path)} | promise(keep)
+        response = back("/")
+        response.headers["location"] = authelia_signout(side, "/?" + urlencode(query) if at_home(request) else
+                                                        "/api/manage/oidc/start?" + urlencode(query | {"direct": "1"}))
+        return response
+
     def ask_code(side: Settings, path: str, keep: bool) -> Response:
         """Back to the sign-in page, where Authelia still knows who it is. `kod` makes our page ask for the code; the
         sign-in after it comes back here, with `k` if they chose to stay signed in."""
@@ -317,20 +325,22 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         if "giris" in q:
             path = "/?" + urlencode({"giris": q["giris"] if q["giris"] in ("denied", "mfa", "passkey") else "failed"})
         else:
-            path = "/" if "out" in q else "/api/manage/oidc/start?" + urlencode({"next": safe_next(q.get("next"))})
+            path = "/" if "out" in q else "/api/manage/oidc/start?" + urlencode(
+                {"next": safe_next(q.get("next"))} | ({"k": q["k"]} if "k" in q else {}))
         return RedirectResponse(settings.home_url + path, 303, headers={"Cache-Control": "no-store"})
 
     async def oidc_start(request: Request) -> Response:
         """The way in. Someone the start page or the dashboard already knows comes in without a password (ADR 0039), unless
-        `direct`: they've been asked. `quiet`: if nobody knows them, back to the page instead of the sign-in."""
+        `direct`: they've been asked. `quiet`: if nobody knows them, back to the page instead of the sign-in.
+        `again`: they're in, and something takes a passkey used lately."""
         if password_side(request)[1] is None:
             return error("şifreyle giriş kurulmamış", 404)
         q, path = request.query_params, safe_next(request.query_params.get("next"))
         keep = handovers.promised(q.get("k"))
-        if await run_in_threadpool(session_of, request):
+        if "again" not in q and await run_in_threadpool(session_of, request):
             return back(path)
         ask = others(request)
-        if not ask or "direct" in q:
+        if not ask or "direct" in q or "again" in q:
             return await to_authelia(request, path, keep)
         state = handovers.begin(site_of(request), path, ask, "quiet" in q, keep)
         response = RedirectResponse(connected.address(settings, ask[0]) + handover.GIVE + "?" + urlencode({"state": state}), 303,
@@ -412,6 +422,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         except OidcError as e:
             log.warning("Password sign-in failed: %s", e)
             return back("/", "failed")
+        if not handovers.fresh(who.username, who.at):
+            return once_more(request, side, next_path, who.keep)
         verdict = await admission.judge(who, side, db, directory, at_home(request) and admission.students_outside(settings))
         person, limited = verdict.person, verdict.answer == admission.MUST_ADD
         if verdict.answer in (admission.FAILED, admission.UNAVAILABLE):
@@ -430,6 +442,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         if limited and second_factor is None:
             log.warning("Password sign-in refused for %s: no second factor", person.account)
             return refuse(side, "mfa")
+        if not handovers.spend(who.username, who.at):
+            return once_more(request, side, next_path, who.keep)
         token, session = await open_session(request, person, "passkey" if who.passkey else "password and second factor" if who.second_factor else
                                             "password, must turn on a second factor" if limited else "password",
                                             password=True, limited=limited, code=who.second_factor or who.passkey, kept=who.keep)

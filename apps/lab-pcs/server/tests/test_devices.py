@@ -1,6 +1,7 @@
 """Staying signed in, trusted devices and the code asked for again (ADR 0039). Synthetic accounts."""
 
 import dataclasses
+import time
 from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
@@ -356,3 +357,33 @@ def test_a_code_taken_off_counts_no_more(app, world) -> None:  # noqa: F811
     assert web.get("/api/manage/me").json()["strong"] is True
     world.set_second_factor("bt-yonetici", False)
     assert web.get("/api/manage/me").json()["strong"] is False
+
+
+def test_what_authelia_remembers_doesnt_bring_a_removed_device_back(app) -> None:
+    web, other = come_in(app), come_in(app)
+    fakes = {id(f): f for f in app.state.fakes.values()}.values()
+    device = next(d["id"] for d in web.get(DEVICES).json()["devices"] if not d["current"])
+    assert web.delete(f"{DEVICES}/{device}", headers=WRITE).status_code == 200 and me(other) == 401
+    last = max(f.at for f in fakes)
+    for fake in fakes:         # Authelia still knows that browser, and lets it through without asking
+        fake.asks, fake.at = False, last
+    for start in ("/api/manage/oidc/start?next=/", f"{PRINT.url}/_mlab/start?next=/queue"):
+        with pytest.raises(AssertionError, match="never ends"):     # the fake never forgets; the real one does at /logout
+            journey_through_signout(other, start)
+        assert me(other) == 401
+
+
+def journey_through_signout(browser, path) -> None:
+    for _ in range(3):
+        to = journey(browser, path, "ogretmen1").headers["location"]
+        assert urlparse(to).path == "/logout", to
+        path = parse_qs(urlparse(to).query)["rd"][0]
+        assert path.startswith((DASHBOARD, PRINT.url))
+    raise AssertionError("it never ends")
+
+
+def test_nor_does_an_old_sign_in_at_authelia(app) -> None:
+    for fake in app.state.fakes.values():
+        fake.asks, fake.at = False, int(time.time()) - 700
+    browser = at(app, DASHBOARD)
+    assert "/logout?" in journey(browser, "/api/manage/oidc/start?next=/", "ogretmen1").headers["location"] and me(browser) == 401

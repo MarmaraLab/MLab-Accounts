@@ -665,6 +665,13 @@ export function passwordSignIn(quiet = false): void {
   window.location.assign(`${BASE}/oidc/start?${new URLSearchParams({ next, ...(quiet ? { quiet: "1" } : {}) })}`)
 }
 
+/** Signs in again, back to this page: with a passkey, for what takes one used lately (ADR 0039). */
+export function signInAgain(): void {
+  const next = window.location.pathname + window.location.search
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+  window.location.assign(`${BASE}/oidc/start?${new URLSearchParams({ next, again: "1" })}`)
+}
+
 /** The same page at the dashboard's address inside the school, which signs in with Windows (ADR 0036). */
 export function windowsSignIn(school: string, page?: string): void {
   // The address is the server's and always ends before the path, so the path can't lead to another site.

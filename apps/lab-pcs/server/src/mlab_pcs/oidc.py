@@ -59,6 +59,7 @@ class SignedIn:
     second_factor: bool   # Authelia says the user gave a second factor ("mfa" in amr)
     passkey: bool = False   # a passkey, instead of the password (ADR 0039)
     verified: bool = False  # which asked for their finger, face or PIN
+    at: int = 0             # when they gave Authelia the last of it (auth_time)
     keep: bool = False    # they asked to stay signed in on this device
 
 
@@ -135,14 +136,15 @@ class Oidc:
             raise OidcError("userinfo has no preferred_username")
         # RFC 8176: pop is a key, pin what Authelia writes when the device checked who holds it.
         amr = claims.get("amr") if isinstance(claims.get("amr"), list) else []
-        return SignedIn(username, "mfa" in amr, "pop" in amr and "pwd" not in amr, "pin" in amr, flow.keep), flow.next
+        return SignedIn(username, "mfa" in amr, "pop" in amr and "pwd" not in amr, "pin" in amr,
+                        int(claims["auth_time"]), flow.keep), flow.next
 
     async def _check(self, id_token: str, about: dict[str, Any], nonce: str) -> dict[str, Any]:
         registry = jwt.JWTClaimsRegistry(
             now=lambda: int(self.now()), leeway=LEEWAY,
             iss={"essential": True, "value": about["issuer"]},
             aud={"essential": True, "value": self.settings.oidc_client_id},
-            sub={"essential": True}, exp={"essential": True}, iat={"essential": True},
+            sub={"essential": True}, exp={"essential": True}, iat={"essential": True}, auth_time={"essential": True},
             nonce={"essential": True, "value": nonce},
         )
         for fresh in (False, True):  # a key we don't know: Authelia may have rotated them

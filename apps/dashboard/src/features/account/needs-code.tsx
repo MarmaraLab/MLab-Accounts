@@ -2,9 +2,10 @@
 
 import { useState, type FormEvent } from "react"
 import Link from "next/link"
+import { KeyRoundIcon } from "lucide-react"
 import useSWR, { useSWRConfig } from "swr"
 
-import { send, type Me, type OwnAccount } from "@/lib/api"
+import { send, signInAgain, type Me, type OwnAccount } from "@/lib/api"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
@@ -19,14 +20,21 @@ export function NeedsCode({ onDone }: { onDone?: () => void }) {
   const { busy, error, run } = useRequest()
 
   if (!data) return <Skeleton className="h-9 w-full" />
+  const withKey = !!data.passkeys?.length && (
+    <Button type="button" variant="outline" className="self-start" onClick={signInAgain}>
+      <KeyRoundIcon /> Geçiş anahtarıyla gir
+    </Button>
+  )
   if (!data.secondFactor)
     return (
-      <div className="flex flex-col items-start gap-3 text-sm">
-        <p>Önce doğrulama kodunu açın.</p>
-        <Link href="/account/" className={buttonVariants({ size: "sm", variant: "outline" })}>
-          Hesabım
-        </Link>
-      </div>
+      withKey || (
+        <div className="flex flex-col items-start gap-3 text-sm">
+          <p>Önce doğrulama kodunu açın.</p>
+          <Link href="/account/" className={buttonVariants({ size: "sm", variant: "outline" })}>
+            Hesabım
+          </Link>
+        </div>
+      )
     )
 
   function submit(e: FormEvent) {
@@ -48,6 +56,7 @@ export function NeedsCode({ onDone }: { onDone?: () => void }) {
         {busy && <Spinner />}
         Doğrula
       </Button>
+      {withKey}
     </form>
   )
 }

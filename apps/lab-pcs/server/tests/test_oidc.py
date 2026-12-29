@@ -3,6 +3,7 @@
 import base64
 import dataclasses
 import hashlib
+import itertools
 import secrets
 import time
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -24,6 +25,9 @@ ISSUER = "https://auth.example.test:9091"
 SECRET = "s" * 40
 
 
+TIMES = itertools.count(int(time.time()))  # no two sign-ins in the same second
+
+
 class FakeAuthelia:
     """Discovery, keys, a token endpoint that checks the secret and PKCE verifier, and userinfo."""
 
@@ -33,13 +37,16 @@ class FakeAuthelia:
         self.tokens: dict[str, str] = {}
         self.tamper: dict = {}         # claims to change in the next ID token
         self.signer = self.key
+        self.asks, self.at = True, 0
 
     def authorize(self, url: str, username: str, amr: list[str]) -> str:
         """What Authelia does after the password (and second factor): a code for the redirect."""
         q = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
         assert q["response_type"] == "code" and q["code_challenge_method"] == "S256"
         code = secrets.token_urlsafe(16)
-        self.codes[code] = {**q, "username": username, "amr": amr}
+        if self.asks:    # else Authelia still knows them, and lets them through
+            self.at = next(TIMES)
+        self.codes[code] = {**q, "username": username, "amr": amr, "at": self.at}
         return code
 
     def handle(self, request: httpx.Request) -> httpx.Response:
@@ -66,7 +73,7 @@ class FakeAuthelia:
             self.tokens[access] = grant["username"]
             now = int(time.time())
             claims = {"iss": ISSUER, "aud": ["mlab-dashboard"], "sub": f"sub-{grant['username']}", "iat": now,
-                      "exp": now + 300, "nonce": grant["nonce"], "amr": grant["amr"], **self.tamper}
+                      "exp": now + 300, "nonce": grant["nonce"], "auth_time": grant["at"], "amr": grant["amr"], **self.tamper}
             id_token = jwt.encode({"alg": "RS256", "kid": "k1"}, claims, self.signer)
             return httpx.Response(200, json={"access_token": access, "id_token": id_token, "token_type": "bearer"})
         if path == "/api/oidc/userinfo":

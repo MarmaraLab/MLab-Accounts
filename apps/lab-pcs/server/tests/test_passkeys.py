@@ -275,3 +275,15 @@ def test_another_password_ends_them(app, page, directory, world) -> None:  # noq
     assert len(page.keys) == 1 and with_key(app)[1] == "/"       # Authelia's old ones went when this one came
     assert web.post("/api/manage/password", json={"password": "Eski-sifre-1", "new": "yeni-sifre-1"}).status_code == 200
     assert world.passkeys("ogretmen1") == []
+
+
+def test_a_passkey_used_again_opens_what_takes_a_recent_one(app, page, clock) -> None:  # noqa: F811
+    web = come_in(app, keep=True)
+    add(app, web, page)
+    again = "/api/manage/oidc/start?" + "next=/master/&again=1"
+    strong = lambda: web.get("/api/manage/me").json()["strong"]  # noqa: E731
+    assert strong() is False
+    assert journey(web, again, "ogretmen1", KEY).headers["location"] == "/master/" and strong() is True
+    assert journey(web, "/api/manage/oidc/start?next=/x").headers["location"] == "/x"     # else whoever is in isn't asked
+    clock.t += timedelta(hours=13)
+    assert strong() is False

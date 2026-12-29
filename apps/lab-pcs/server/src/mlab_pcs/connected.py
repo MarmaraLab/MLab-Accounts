@@ -87,6 +87,10 @@ def routes(settings: Settings, db: Database, directory: Directory | None, client
         side = dashboard(public)
         return f"{side.oidc_issuer}/logout?" + urlencode({"rd": side.dashboard_url + path})
 
+    def once_more(app: ConnectedApp, public: bool, path: str) -> str:
+        """Authelia let them through without asking (Handovers.spend): it forgets them, and they start again."""
+        return signout(public, f"/api/manage/connected/{app.id}?" + urlencode({"next": path}))
+
     async def check(request: Request) -> Response:
         """For nginx: 204 and who it is, or 401. Never a redirect: nginx decides what the browser gets."""
         found, token = settings.connected_at(request.headers.get("host")), request.cookies.get(COOKIE)
@@ -178,6 +182,8 @@ def routes(settings: Settings, db: Database, directory: Directory | None, client
         except OidcError as e:
             log.warning("Sign-in to %s failed: %s", app.id, e)
             return to(f"{home}/?giris=failed")
+        if not handovers.fresh(who.username, who.at):
+            return to(once_more(app, public, path))
         verdict = await admission.judge(who, side, db, directory, admission.may_use_app(app, admission.STUDENT, public))
         person = verdict.person
         if verdict.answer in (admission.FAILED, admission.UNAVAILABLE):
@@ -189,6 +195,8 @@ def routes(settings: Settings, db: Database, directory: Directory | None, client
             # Staff sign in where the other apps can find them. Authelia has just let them in, so it doesn't ask again;
             # whether a code is needed is settled there.
             return to(at_holder(app, public, path, who.keep))
+        if not handovers.spend(who.username, who.at):
+            return to(once_more(app, public, path))
         token, session = await run_in_threadpool(lambda: devices.open(
             person, app.id, password=True, kept=who.keep, agent=request.headers.get("user-agent"), old=request.cookies.get(COOKIE)))
         log.info("Sign-in to %s: %s (%s)", app.id, session.account, session.role)
