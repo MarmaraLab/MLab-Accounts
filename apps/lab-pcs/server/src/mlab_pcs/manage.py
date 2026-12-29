@@ -302,7 +302,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         query = {"next": safe_next(path)} | promise(keep)
         response = back("/")
         response.headers["location"] = authelia_signout(side, "/?" + urlencode(query) if at_home(request) else
-                                                        "/api/manage/oidc/start?" + urlencode(query | {"direct": "1"}))
+                                                        "/api/manage/oidc/start?" + urlencode(query | {"again": "1"}))
         return response
 
     def ask_code(side: Settings, path: str, keep: bool) -> Response:

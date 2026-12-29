@@ -4,6 +4,7 @@ import dataclasses
 import json
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 import httpx2 as httpx
 import pytest
@@ -287,3 +288,13 @@ def test_a_passkey_used_again_opens_what_takes_a_recent_one(app, page, clock) ->
     assert journey(web, "/api/manage/oidc/start?next=/x").headers["location"] == "/x"     # else whoever is in isn't asked
     clock.t += timedelta(hours=13)
     assert strong() is False
+    # Authelia still knows them and doesn't ask: it's made to, although they're signed in here.
+    fakes = app.state.fakes.values()
+    last = max(f.at for f in fakes)
+    for fake in fakes:
+        fake.asks, fake.at = False, last
+    to = urlparse(journey(web, again, "ogretmen1", KEY).headers["location"])
+    assert to.path == "/logout"
+    for fake in fakes:
+        fake.asks = True
+    assert journey(web, parse_qs(to.query)["rd"][0], "ogretmen1", KEY).headers["location"] == "/master/" and strong() is True
