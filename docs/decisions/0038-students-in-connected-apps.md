@@ -1,6 +1,6 @@
 # 0038: Students in connected apps, and a list of people for them
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-29
 - Builds on ADRs 0028 (connected apps), 0030 (usernames) and 0037 (start page), and changes ADR 0028's "for teachers and lab
   admins" and ADR 0037's "students are refused here" for apps that let students in.

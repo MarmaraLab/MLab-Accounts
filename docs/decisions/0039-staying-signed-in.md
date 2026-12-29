@@ -1,6 +1,6 @@
 # 0039: One sign-in for everything, staying signed in, and passkeys
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-29
 - Builds on ADRs 0009, 0012, 0026, 0028, 0032, 0037 and 0038, and replaces:
   - ADRs 0009 and 0012: the session of one hour, and its `SameSite=Strict` cookie;
