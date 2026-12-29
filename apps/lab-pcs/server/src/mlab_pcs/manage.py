@@ -343,7 +343,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         if not ask or "direct" in q or "again" in q:
             return await to_authelia(request, path, keep)
         state = handovers.begin(site_of(request), path, ask, "quiet" in q, keep)
-        response = RedirectResponse(connected.address(settings, ask[0]) + handover.GIVE + "?" + urlencode({"state": state}), 303,
+        response = RedirectResponse(connected.asking(settings, ask[0], state), 303,
                                     headers={"Cache-Control": "no-store"})
         response.set_cookie(handover.cookie(state), state, max_age=handover.FLOW_SECONDS, path="/", secure=True, httponly=True, samesite="lax")
         return response
@@ -380,7 +380,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             log.info("Not on to %s: %s may not use it", to.name, session.account)
             return back("/", "app")
         elif rest := flow.ask[flow.ask.index(here) + 1:]:
-            url = connected.address(settings, rest[0]) + handover.GIVE + "?" + urlencode({"state": state})
+            url = connected.asking(settings, rest[0], state)
         else:
             url = connected.back_to(settings, to, arrive, state)
         return RedirectResponse(url, 303, headers={"Cache-Control": "no-store"})

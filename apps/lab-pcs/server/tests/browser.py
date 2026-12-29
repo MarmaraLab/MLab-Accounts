@@ -3,7 +3,7 @@
 from urllib.parse import parse_qs, urljoin, urlparse
 
 # What isn't a page: the browser goes on by itself.
-_ON = ("/_mlab/start", "/_mlab/arrive", "/_mlab/callback", "/api/manage/handover", "/api/manage/oidc/", "/api/manage/connected/",
+_ON = ("/_mlab/start", "/_mlab/handover", "/_mlab/arrive", "/_mlab/callback", "/api/manage/handover", "/api/manage/oidc/", "/api/manage/connected/",
        "/api/manage/start-page/return")
 
 

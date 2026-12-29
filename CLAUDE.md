@@ -19,7 +19,7 @@ needs a public entry point. The school network can't be relied on for inbound ac
 
 ## Status
 
-ADRs 0001–0022, 0024–0030 and 0032–0037 are accepted, 0023, 0031 and 0038 are proposed.
+ADRs 0001–0022, 0024–0030 and 0032–0037 are accepted, 0023, 0031, 0038 and 0039 are proposed.
 
 1. **Student identity model**: ADR 0001, with ADR 0030: the username is the school number (item 30);
    class as yearly group membership, no email, word-based slips that must be changed.
@@ -166,6 +166,11 @@ ADRs 0001–0022, 0024–0030 and 0032–0037 are accepted, 0023, 0031 and 0038 
    database refuses one). `GET /api/directory/people` on `mlab-registry serve` lists everyone for apps, by the registry's ID, with a token of its own
    (`MLAB_DIRECTORY_TOKEN`); `mlab-registry adopt-staff` takes in staff it didn't make, such as the first admin.
    Tested in a VM (2026-12-29), not through Cloudflare.
+39. **Staying signed in**: ADR 0039 (proposed). Whoever is signed in to the dashboard or the start page gets into the apps without typing
+   anything (`mlab_pcs/handover.py`: single-use tickets), also after a Windows sign-in. "Bu cihazda oturumum açık kalsın": 30 days
+   from the last use (`MLAB_PCS_KEEP_DAYS`), without a code; else 12 hours. A sign-in is a device (`mlab_pcs/devices.py`, `device` table), listed in
+   Hesabım, and AD is read again hourly. `strong=True` routes need a code or passkey from the last 12 hours. Passkeys (staff only) are
+   Authelia's; the `passkey` table says which ones count.
 
 Each decision gets an ADR in `docs/decisions/`. Keep this section up to date as they land.
 

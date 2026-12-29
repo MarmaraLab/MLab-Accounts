@@ -30,6 +30,7 @@ log = logging.getLogger(__name__)
 PREFIX = "/_mlab"                       # on every app's address; nginx sends it here
 CALLBACK = f"{PREFIX}/callback"
 ARRIVE = f"{PREFIX}/arrive"             # back from the sites that may know them, with a ticket or without
+GIVE_APP = f"{PREFIX}/handover"         # where another app asks (handover.GIVE)
 COOKIE = "__Host-mlab_app"
 FLOW_COOKIE = "__Host-mlab_app_signin"  # binds a sign-in to the browser that started it
 NEXT = "x-mlab-next"                    # where they were going, from nginx: it can't put it in an address safely
@@ -50,6 +51,24 @@ def holders(settings: Settings, public: bool) -> list[Site]:
     """The sites where people sign in, on one side. Students can only at the start page (ADR 0038)."""
     home = [Site(admission.HOME_SITE, True)] if public and settings.home_url else []
     return [*home, Site(admission.PANEL_SITE, public)]
+
+
+def alone(settings: Settings, app: ConnectedApp, public: bool) -> bool:
+    """Whether people sign in at the app itself: where students may come in, but have no start page to do it at."""
+    return admission.may_use_app(app, admission.STUDENT, public) and not (public and settings.home_url)
+
+
+def knowing(settings: Settings, app: ConnectedApp, public: bool) -> list[Site]:
+    """The sites that may know someone on the way to an app. Those where students sign in ask each other."""
+    others = [Site(a.id, public) for a in settings.connected
+              if a.id != app.id and (a.public_url if public else a.url) and alone(settings, a, public)]
+    return holders(settings, public) + (others if alone(settings, app, public) else [])
+
+
+def asking(settings: Settings, site: Site, state: str) -> str:
+    """Where to ask a site whether it knows this browser."""
+    path = GIVE if site.name in (admission.PANEL_SITE, admission.HOME_SITE) else GIVE_APP
+    return address(settings, site) + path + "?" + urlencode({"state": state})
 
 
 def address(settings: Settings, site: Site) -> str:
@@ -109,11 +128,29 @@ def routes(settings: Settings, db: Database, directory: Directory | None, client
         path = safe_next(request.headers.get(NEXT) or request.query_params.get("next"))
         if path.startswith(PREFIX):
             path = "/"
-        ask = holders(settings, public)
+        ask = knowing(settings, app, public)
         state = handovers.begin(Site(app.id, public), path, ask)
-        response = RedirectResponse(address(settings, ask[0]) + GIVE + "?" + urlencode({"state": state}), 303, headers=NO_STORE)
+        response = RedirectResponse(asking(settings, ask[0], state), 303, headers=NO_STORE)
         remember(response, state, cookie(state))
         return response
+
+    async def give(request: Request) -> Response:
+        """Another app asks whether this browser is signed in here, as the dashboard is asked (manage.hand_over)."""
+        if request.headers.get("sec-fetch-dest", "document") != "document":
+            return Response(status_code=403)
+        found, state = settings.connected_at(request.headers.get("host")), request.query_params.get("state", "")
+        here, flow = Site(found[0].id, found[1]) if found else None, handovers.flow(state)
+        if flow is None or here not in flow.ask:
+            return gone()
+        session = await run_in_threadpool(devices.session, request.cookies.get(COOKIE), here.name)
+        if session and admission.may_use_app(found[0], session.role, here.public) and \
+                admission.may_go_on(settings, session, flow.site) == admission.IN:
+            url = back_to(settings, flow.site, ARRIVE, state, handovers.give(state, flow.site, session.device))
+        elif rest := flow.ask[flow.ask.index(here) + 1:]:
+            url = asking(settings, rest[0], state)
+        else:
+            url = back_to(settings, flow.site, ARRIVE, state)
+        return RedirectResponse(url, 303, headers=NO_STORE)
 
     async def arrive(request: Request) -> Response:
         found, q = settings.connected_at(request.headers.get("host")), request.query_params
@@ -138,7 +175,7 @@ def routes(settings: Settings, db: Database, directory: Directory | None, client
     async def sign_in(app: ConnectedApp, public: bool, path: str) -> Response:
         """Nobody knows them: at a site that keeps sign-ins, so that the next app is open too. Where students may come in but
         have no such site, at the app itself."""
-        if not alone(app, public):
+        if not alone(settings, app, public):
             return to(at_holder(app, public, path))
         try:
             url, state = await clients[app.id, public].start(path)
@@ -148,9 +185,6 @@ def routes(settings: Settings, db: Database, directory: Directory | None, client
         response = RedirectResponse(url, 303, headers=NO_STORE)
         remember(response, state)
         return response
-
-    def alone(app: ConnectedApp, public: bool) -> bool:
-        return admission.may_use_app(app, admission.STUDENT, public) and not (public and settings.home_url)
 
     def at_holder(app: ConnectedApp, public: bool, path: str, keep: bool = False) -> str:
         query = {"next": f"/api/manage/connected/{app.id}?" + urlencode({"next": path}), "direct": "1"}
@@ -216,5 +250,5 @@ def routes(settings: Settings, db: Database, directory: Directory | None, client
         return response
 
     return [Route(f"{PREFIX}/check", check, methods=["GET"]), Route(f"{PREFIX}/start", start, methods=["GET"]),
-            Route(ARRIVE, arrive, methods=["GET"]), Route(CALLBACK, callback, methods=["GET"]),
+            Route(ARRIVE, arrive, methods=["GET"]), Route(GIVE_APP, give, methods=["GET"]), Route(CALLBACK, callback, methods=["GET"]),
             Route(f"{PREFIX}/signout", leave, methods=["GET"])]

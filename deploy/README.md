@@ -244,13 +244,17 @@ loopback, so the app's container needs `network_mode: host`. Never give an app `
 
 ADR 0024. The page at `auth.<domain>` is ours, with Authelia behind it. If it ever misbehaves, Authelia's own page
 is at the same address with `/?authelia=1`, and it comes up by itself while the PC server is down. After
-changing Authelia's version, turn a second factor on, sign in with it and turn it off on a test server first: our pages
-use its internal API.
+changing Authelia's version, turn a second factor on, sign in with it and turn it off on a test server first, and do the same
+with a passkey: our pages use its internal API.
 
 A second factor is each person's own choice (ADR 0026), turned on and off in the dashboard under "Hesabım". For a lost
 phone, someone who is both a PC admin and an account admin takes it off under "Sunucu işlemleri"; without one,
 `mlab second-factor off <username>`. To require it: `MLAB_PCS_OIDC_MFA=admins` (or `everyone`) in `deploy/.env`, then
 `bootstrap.sh`. Whoever has none yet adds it at the next sign-in.
+
+Whoever ticks "Bu cihazda oturumum açık kalsın" stays signed in on that device for `MLAB_PCS_KEEP_DAYS` days after its last use
+(ADR 0039), without a password or a code; the others for a working day. For a lost device, its owner takes it off the list in
+"Hesabım", or an admin ends the sessions under "Sunucu işlemleri". `mlab second-factor off` takes someone's passkeys off too.
 
 ## Moving to a new machine
 

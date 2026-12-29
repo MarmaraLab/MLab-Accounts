@@ -45,6 +45,8 @@ the old one `Superseded by NNNN`.
 | 0035 | Wallpapers from the dashboard, for PCs, rooms and kinds of PC    | Accepted |
 | 0036 | Windows sign-in from the dashboard's public address              | Accepted |
 | 0037 | A start page with the apps an account may open                   | Accepted |
+| 0038 | Students in connected apps, and a list of people for them        | Proposed |
+| 0039 | One sign-in for everything, staying signed in, and passkeys      | Proposed |
 
 ## Template
 

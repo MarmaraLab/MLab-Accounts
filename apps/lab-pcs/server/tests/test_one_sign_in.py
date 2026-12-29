@@ -67,7 +67,31 @@ def test_a_student_goes_on_from_the_start_page(app) -> None:  # noqa: F811
     assert browser.get(f"{PANEL}/api/manage/me").status_code == 401
 
 
-def test_inside_a_student_signs_in_at_each_app(app) -> None:  # noqa: F811
+def test_inside_a_student_goes_on_from_app_to_app(app) -> None:  # noqa: F811
+    browser = at(app, CLUBS.url)
+    assert journey(browser, "/_mlab/start", "1409", keep=True).headers["location"] == "/"
+    seen: list[str] = []
+    assert journey(browser, f"{LAB.url}/_mlab/start?next=/x", seen=seen).headers["location"] == "/x" and check(browser, LAB.url) == 204
+    assert [urlparse(u).path for u in seen] == [handover.GIVE, connected.GIVE_APP, connected.ARRIVE, "/x"]
+    assert asked(journey(browser, f"{PRINT.url}/_mlab/start"))     # not theirs, and their apps aren't asked
+    # Only on the way that was started there, and only for a page being opened.
+    state = parse_qs(urlparse(seen[1]).query)["state"][0]
+    assert browser.get(f"{CLUBS.url}{connected.GIVE_APP}?state={state}").status_code == 404
+    assert browser.get(f"{PRINT.url}{connected.GIVE_APP}?state=x").status_code == 404
+    begun = browser.get(f"{LAB.url}/_mlab/start")
+    state = parse_qs(urlparse(begun.headers["location"]).query)["state"][0]
+    assert browser.get(f"{CLUBS.url}{connected.GIVE_APP}?state={state}", headers={"Sec-Fetch-Dest": "image"}).status_code == 403
+    assert browser.get(f"{PRINT.url}{connected.GIVE_APP}?state={state}").status_code == 404
+    # Another browser's flow gets a ticket that only works with that browser's cookie.
+    other = at(app, LAB.url)
+    ticket = browser.get(f"{CLUBS.url}{connected.GIVE_APP}?state={state}").headers["location"]
+    assert "ticket=" in ticket and "giris=failed" in other.get(ticket).headers["location"]
+    # Signing out of one ends the other.
+    assert browser.get(f"{LAB.url}/_mlab/signout").status_code == 303
+    assert (check(browser, CLUBS.url), check(browser, LAB.url)) == (401, 401)
+
+
+def test_inside_a_student_signs_in_at_the_app(app) -> None:  # noqa: F811
     browser = at(app, CLUBS.url)
     first = journey(browser, "/_mlab/start")
     assert urlencode({"redirect_uri": CLUBS.url + connected.CALLBACK}) in first.headers["location"]
