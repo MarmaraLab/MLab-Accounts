@@ -12,8 +12,10 @@ from starlette.testclient import TestClient
 from mlab_pcs.app import create_app
 from mlab_pcs.config import ConnectedApp, Settings, connected_apps
 from mlab_pcs.connected import CALLBACK, COOKIE
+from mlab_pcs.devices import WORKDAY
 from mlab_pcs.oidc import Oidc
 
+from browser import journey
 from test_manage import clock, world  # noqa: F401 (fixtures)
 from test_oidc import ISSUER, FakeAuthelia, authelia, directory, password_settings, password_sign_in  # noqa: F401
 from test_public import AUTH, PANEL
@@ -54,12 +56,16 @@ def logins() -> dict:
 
 @pytest.fixture
 def make(world, auth, directory, clock, authelia, logins):  # noqa: F811
-    def build(settings: Settings):
+    def build(settings: Settings, **more):
         apps = {a.id: a for a in settings.connected}
-        return create_app(settings, world, auth, now=clock, directory=directory,
-                          oidc=Oidc(settings, transport=httpx.MockTransport(authelia.handle)),
-                          app_sign_ins={key: Oidc(settings.app_side(apps[key[0]], key[1]), callback=CALLBACK,
-                                                  transport=httpx.MockTransport(a.handle)) for key, a in logins.items()})
+        outside = AppAuthelia("mlab-dashboard-public", AUTH)
+        app = create_app(settings, world, auth, now=clock, directory=directory,
+                         oidc=Oidc(settings, transport=httpx.MockTransport(authelia.handle)),
+                         public_oidc=Oidc(settings.public_side(), transport=httpx.MockTransport(outside.handle)),
+                         app_sign_ins={key: Oidc(settings.app_side(apps[key[0]], key[1]), callback=CALLBACK,
+                                                 transport=httpx.MockTransport(a.handle)) for key, a in logins.items()}, **more)
+        app.state.fakes = {"mlab-dashboard": authelia, "mlab-dashboard-public": outside} | {a.client: a for a in logins.values()}
+        return app
     return build
 
 
@@ -72,21 +78,19 @@ def at(app, address: str) -> TestClient:
     return TestClient(app, base_url=address, follow_redirects=False)
 
 
-def enter(browser: TestClient, fake: FakeAuthelia, username: str, amr=("pwd",), going="/jobs?status=queued&x=1"):
-    start = browser.get("/_mlab/start", headers={"X-MLab-Next": going})
-    assert start.status_code == 303, start.text
-    code = fake.authorize(start.headers["location"], username, list(amr))
-    state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
-    return browser.get(CALLBACK, params={"code": code, "state": state})
+def enter(browser: TestClient, username: str | None, amr=("pwd",), going="/jobs?status=queued&x=1", **more):
+    """Opens a page of the app, and signs in as `username` if Authelia is asked."""
+    return journey(browser, "/_mlab/start", username, amr, headers={"X-MLab-Next": going}, **more)
 
 
 @pytest.mark.parametrize(("address", "issuer", "public"), [(INSIDE, ISSUER, False), (OUTSIDE, AUTH, True)])
 def test_a_teacher_goes_through_the_door(app, logins, address, issuer, public) -> None:
     browser = at(app, address)
     assert browser.get("/_mlab/check").status_code == 401
-    start = browser.get("/_mlab/start").headers["location"]
-    assert start.startswith(f"{issuer}/api/oidc/authorization?") and urlencode({"redirect_uri": address + CALLBACK}) in start
-    done = enter(browser, logins["print", public], "ogretmen1")
+    start = enter(browser, None).headers["location"]     # they sign in at the dashboard, which other apps then find open
+    assert start.startswith(f"{issuer}/api/oidc/authorization?")
+    assert urlencode({"redirect_uri": (PANEL if public else DASHBOARD) + "/api/manage/oidc/callback"}) in start
+    done = enter(browser, "ogretmen1")
     assert done.status_code == 303 and done.headers["location"] == "/jobs?status=queued&x=1"
     who = browser.get("/_mlab/check")
     assert who.status_code == 204
@@ -96,7 +100,7 @@ def test_a_teacher_goes_through_the_door(app, logins, address, issuer, public) -
 
 def test_a_session_opens_one_app_and_not_the_dashboard(app, logins, authelia) -> None:  # noqa: F811
     browser = at(app, INSIDE)
-    enter(browser, logins["print", False], "ogretmen1")
+    enter(browser, "ogretmen1")
     token = browser.cookies[COOKIE]
     for address, path in ((OTHER.url, "/_mlab/check"), (DASHBOARD, "/api/manage/me")):
         for name in (COOKIE, "mlab_pcs_session"):
@@ -107,48 +111,49 @@ def test_a_session_opens_one_app_and_not_the_dashboard(app, logins, authelia) ->
     assert browser.get("/_mlab/check", headers={"Cookie": f"{COOKIE}={mine}"}).status_code == 401
 
 
-def test_it_ends_after_an_hour_and_with_the_accounts_other_sessions(app, logins, clock, world) -> None:  # noqa: F811
+def test_it_ends_after_a_working_day_and_with_the_accounts_other_sign_ins(app, logins, clock, world) -> None:  # noqa: F811
     browser = at(app, INSIDE)
-    enter(browser, logins["print", False], "ogretmen1")
-    clock.t += timedelta(minutes=59)
+    enter(browser, "ogretmen1")
+    clock.t += WORKDAY - timedelta(minutes=1)
     assert browser.get("/_mlab/check").status_code == 204
-    clock.t += timedelta(minutes=2)
+    clock.t += timedelta(minutes=1)
     assert browser.get("/_mlab/check").status_code == 401
-    enter(browser, logins["print", False], "ogretmen1")
-    world.end_other_web_sessions("ogretmen1")   # a new password, or an admin in Sunucu işlemleri
+    enter(browser, "ogretmen1")
+    world.end_devices("ogretmen1")   # a new password, or an admin in Sunucu işlemleri
     assert browser.get("/_mlab/check").status_code == 401
 
 
 def test_students_and_account_admins_stay_out(app, logins) -> None:
-    for account in ("26-101", "hesap-yonetici"):
+    signed_out = f"{ISSUER}/logout?" + urlencode({"rd": f"{DASHBOARD}/?giris=denied"})
+    for account, answer in (("26-101", signed_out), ("hesap-yonetici", "/?giris=app")):   # the second stays in the dashboard
         browser = at(app, INSIDE)
-        refused = enter(browser, logins["print", False], account)
-        assert refused.headers["location"] == f"{ISSUER}/logout?" + urlencode({"rd": f"{DASHBOARD}/?giris=denied"})
+        assert enter(browser, account).headers["location"] == answer
         assert browser.get("/_mlab/check").status_code == 401
 
 
 def test_a_second_factor_turned_on_is_needed_here_too(app, logins, world, authelia) -> None:  # noqa: F811
     world.set_second_factor("ogretmen1", True)
     browser = at(app, OUTSIDE)
-    asked = enter(browser, logins["print", True], "ogretmen1").headers["location"]
+    asked = enter(browser, "ogretmen1").headers["location"]     # by the dashboard, where they sign in
     assert asked.startswith(f"{AUTH}/?") and browser.get("/_mlab/check").status_code == 401
     back = parse_qs(urlparse(asked).query)["next"][0]
-    onward = at(app, PANEL).get(back)     # the dashboard's address, once the code is given
-    assert onward.headers["location"] == f"{OUTSIDE}/_mlab/start?" + urlencode({"next": "/jobs?status=queued&x=1"})
-    enter(browser, logins["print", True], "ogretmen1", amr=("pwd", "otp", "mfa"))
+    # Our page goes on to the dashboard once the code is given, and that to the page they wanted.
+    done = journey(browser, f"{PANEL}/api/manage/oidc/start?" + urlencode({"next": back}), "ogretmen1", ("pwd", "otp", "mfa"))
+    assert done.headers["location"] == "/jobs?status=queued&x=1"
     assert browser.get("/_mlab/check").status_code == 204
 
 
 def test_who_must_add_a_second_factor_does_it_in_the_dashboard(make, connected, logins) -> None:
-    browser = at(make(dataclasses.replace(connected, oidc_mfa="everyone")), INSIDE)
-    assert enter(browser, logins["print", False], "ogretmen1").headers["location"] == (
-        f"{DASHBOARD}/api/manage/oidc/start?" + urlencode({"next": "/account/"}))
+    browser = at(make(dataclasses.replace(connected, oidc_mfa="everyone"), second_factor=object()), INSIDE)
+    assert enter(browser, "ogretmen1").headers["location"] == "/account/"
+    assert browser.get(f"{DASHBOARD}/api/manage/me").json()["mustAddSecondFactor"] is True
+    assert enter(browser, None).headers["location"] == "/account/"    # and again, until they have one
     assert browser.get("/_mlab/check").status_code == 401
 
 
 def test_signing_out_ends_the_dashboard_too(app, logins, authelia) -> None:  # noqa: F811
     browser, panel = at(app, INSIDE), at(app, DASHBOARD)
-    enter(browser, logins["print", False], "ogretmen1")
+    enter(browser, "ogretmen1")
     password_sign_in(panel, authelia, "ogretmen1")
     assert browser.get("/_mlab/signout", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
     assert browser.get("/_mlab/check").status_code == 204
@@ -156,7 +161,7 @@ def test_signing_out_ends_the_dashboard_too(app, logins, authelia) -> None:  # n
     assert out.headers["location"] == f"{ISSUER}/logout?" + urlencode({"rd": f"{DASHBOARD}/"})
     assert browser.get("/_mlab/check").status_code == 401 and panel.get("/api/manage/me").status_code == 401
     # And the other way round.
-    enter(browser, logins["print", False], "ogretmen1")
+    enter(browser, "ogretmen1")
     password_sign_in(panel, authelia, "ogretmen1")
     assert panel.post("/api/manage/logout", headers={"X-MLab-Dashboard": "1"}).status_code == 200
     assert browser.get("/_mlab/check").status_code == 401
@@ -164,7 +169,7 @@ def test_signing_out_ends_the_dashboard_too(app, logins, authelia) -> None:  # n
 
 def test_only_paths_on_the_app_are_returned_to(app, logins) -> None:
     for going in ("https://evil.example/", "//evil.example", "/\\evil.example", "/_mlab/signout"):
-        assert enter(at(app, INSIDE), logins["print", False], "ogretmen1", going=going).headers["location"] == "/"
+        assert enter(at(app, INSIDE), "ogretmen1", going=going).headers["location"] == "/"
 
 
 def test_nothing_else_answers_at_an_apps_address(app) -> None:

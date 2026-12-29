@@ -121,6 +121,7 @@ def test_schema_7_rooms_get_keys(settings: Settings, keyed: Settings, auth) -> N
         conn.execute("DROP TABLE remote_command")   # schema 19 (ADR 0032)
         conn.execute("ALTER TABLE change DROP COLUMN message")
         before_updates(conn)
+        conn.execute("DROP TABLE device")            # schema 24 (ADR 0039)
         conn.execute("DROP TABLE web_session")       # as it was: later columns, and a rebuild in schema 23 (ADR 0038)
         conn.execute("CREATE TABLE web_session (id_hash TEXT PRIMARY KEY, account TEXT NOT NULL, name TEXT NOT NULL, role TEXT "
                      "CHECK (role IN ('admin', 'teacher')), accounts INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, "
@@ -130,6 +131,6 @@ def test_schema_7_rooms_get_keys(settings: Settings, keyed: Settings, auth) -> N
     db = Database(settings.db_path)
     assert db.room("lab-1").veyon_key is None
     with db.connect() as conn:
-        assert tuple(conn.execute("SELECT * FROM web_session").fetchone()) == ("h", "bt-yonetici", "A", "admin", 1, "a", "b", 1, 0, "", 0)
+        assert conn.execute("SELECT count(*) FROM web_session").fetchone()[0] == 0   # everyone signs in again (ADR 0039)
     create_app(dataclasses.replace(keyed, db_path=settings.db_path), db, auth, now=lambda: T0)
     assert db.room("lab-1").veyon_key.startswith("-----BEGIN PRIVATE KEY-----")

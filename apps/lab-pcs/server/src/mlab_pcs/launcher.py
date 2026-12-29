@@ -9,17 +9,17 @@ from dataclasses import asdict, dataclass
 from typing import Any
 from urllib.parse import urlencode
 
-from mlab_pcs import admission, connected
+from mlab_pcs import admission, connected, handover
 from mlab_pcs.config import Settings
 
 PAGE = "/ana/"                      # the page's own path; at its public address it's at /
-SESSION = "-home"                   # its sessions, among the connected apps'; no app can have this name
+SESSION = admission.HOME_SITE       # its sessions, among the connected apps'
 RETURN = "/api/manage/start-page/return"
 PANEL, FILES = "panel", "files"     # no connected app can have these names either (Settings.dashboard_problems)
 
 _PATHS = {"/", PAGE, "/icon.svg", "/api/manage/login", "/api/manage/logout", "/api/manage/me", "/api/manage/oidc/start",
-          "/api/manage/oidc/callback", "/api/manage/start-page", "/api/manage/start-page/pins"}
-_UNDER = ("/_next/static/", "/api/manage/photos/")
+          "/api/manage/oidc/callback", handover.ARRIVE, handover.GIVE, "/api/manage/start-page", "/api/manage/start-page/pins"}
+_UNDER = ("/_next/static/", "/api/manage/photos/", "/api/manage/connected/")
 
 
 def serves(path: str) -> bool:
@@ -38,10 +38,10 @@ class App:
         return asdict(self)
 
 
-def at_panel(settings: Settings, path: str) -> str:
-    """A page of the dashboard, from the start page's address: through the sign-in, which lets whoever just signed in
-    here straight through."""
-    return f"{settings.public_url}/api/manage/oidc/start?" + urlencode({"next": path})
+def at_panel(settings: Settings, path: str, **more: str) -> str:
+    """A page of the dashboard, from the start page's address: through the sign-in, which lets whoever is signed
+    in here straight through (ADR 0039)."""
+    return f"{settings.public_url}/api/manage/oidc/start?" + urlencode({"next": path} | more)
 
 
 def apps(settings: Settings, role: str | None, accounts: bool, public: bool, home: bool, files: bool) -> list[App]:

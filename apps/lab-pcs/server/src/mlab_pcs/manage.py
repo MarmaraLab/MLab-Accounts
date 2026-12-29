@@ -3,8 +3,8 @@
 Sign-in is HTTP Negotiate with the user's own Kerberos ticket, at /api/manage/login. Devices
 without one can sign in with a password through Authelia, at /api/manage/oidc/... (ADR 0012).
 Either way the user's role comes from their AD groups, read by this server. Then a session cookie
-(HttpOnly, Secure, SameSite=Strict) holds a random ID whose hash is in the database. Requests that change something must also carry
-`X-MLab-Dashboard: 1`, which a form on another site can't send.
+(HttpOnly, Secure, SameSite=Lax) holds a random ID whose hash is in the database; how long it lasts is in devices.py (ADR 0039).
+Requests that change something must also carry `X-MLab-Dashboard: 1`, which a form or link on another site can't send.
 
 Teachers see only the rooms an admin gave them, and the activity log of those rooms for today.
 Every change is recorded with who made it; every read of the activity log is too. Room actions
@@ -14,14 +14,12 @@ Every change is recorded with who made it; every read of the activity log is too
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import itertools
 import json
 import logging
 import re
-import secrets
 import threading
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -35,11 +33,13 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from mlab_pcs import actions, admission, agentconfig, catalog, codes, connected, files, launcher, photos, raid, remote, secondfactor, veyonkeys, wallpapers, winget, winupdates
+from mlab_pcs import actions, admission, agentconfig, catalog, codes, connected, files, handover, launcher, photos, raid, remote, secondfactor, veyonkeys, wallpapers, winget, winupdates
 from mlab_pcs.accounts import Changes, Proxy
 from mlab_pcs.auth import Authenticator
 from mlab_pcs.config import ACTIVITY_KINDS, ROLE_NAMES, UPDATE_MODES, Settings, activity_kinds, activity_text, valid_room
-from mlab_pcs.db import MESSAGE_DAYS, Database, Message, Pc, Room, SharedFile, Wallpaper, WebSession, iso
+from mlab_pcs.db import MESSAGE_DAYS, Database, Message, Pc, Room, SharedFile, Wallpaper, WebSession, iso, parse_iso
+from mlab_pcs.devices import COOKIE_AGE, Devices
+from mlab_pcs.handover import Handovers, Site
 from mlab_pcs.oidc import Oidc, OidcError, safe_next
 from mlab_pcs.passwords import MAX_LENGTH, MIN_LENGTH, Limiter, Passwords, Refused, Unavailable, WrongPassword
 from mlab_pcs.screens import Screens, ScreenError, VeyonKey, key_for
@@ -49,7 +49,6 @@ log = logging.getLogger(__name__)
 
 COOKIE = "mlab_pcs_session"
 FLOW_COOKIE = "mlab_pcs_signin"   # binds a password sign-in to the browser that started it (ADR 0012)
-SESSION_LIFETIME = timedelta(hours=1)
 WRITE_HEADER = "x-mlab-dashboard"
 MAX_ACTIVITY = 2000
 WRONG_PASSWORD_SECONDS = 1.0
@@ -125,13 +124,14 @@ class Jobs:
 
 
 def routes(settings: Settings, db: Database, authenticator: Authenticator, directory: Directory | None,
-           now: Callable[[], datetime], registry_transport: Any = None,
-           oidc: Oidc | None = None, screens: Screens | None = None,
+           now: Callable[[], datetime], devices: Devices, handovers: Handovers, sign_ins: Sequence[Oidc] = (),
+           registry_transport: Any = None, oidc: Oidc | None = None, screens: Screens | None = None,
            public_oidc: Oidc | None = None, passwords: Passwords | None = None,
            shelf: files.Shelf | None = None,
            second_factor: secondfactor.SecondFactor | None = None,
            gallery: wallpapers.Gallery | None = None,
            home_oidc: Oidc | None = None) -> tuple[list[Route], Jobs]:
+    """sign_ins: every client of Authelia, the connected apps' too: the sign-in page's choice to stay signed in is for one of theirs."""
     pictures = gallery or wallpapers.Gallery(db)
     jobs = Jobs(now)
     limiter = Limiter()
@@ -153,15 +153,24 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
 
     def session_of(request: Request) -> WebSession | None:
         # The start page's sessions are its own: a cookie from there doesn't open the dashboard, nor the other way round.
-        token = request.cookies.get(COOKIE)
-        return db.web_session(_hash(token), now(), launcher.SESSION if at_home(request) else "") if token else None
+        return devices.session(request.cookies.get(COOKIE), site_of(request).name)
+
+    def site_of(request: Request) -> Site:
+        if at_home(request):
+            return Site(admission.HOME_SITE, True)
+        return Site(admission.PANEL_SITE, settings.is_public(request.headers.get("host")))
+
+    def others(request: Request) -> list[Site]:
+        """The other sites that may know this browser."""
+        here = site_of(request)
+        return [site for site in connected.holders(settings, here.public) if site != here]
 
     def guard(handler: Handler, admin: bool = False, write: bool = False,
               lab: bool = True, master: bool = False,
               limited: bool = False, strong: bool = False, student: bool = False) -> Callable[[Request], Awaitable[Response]]:
         """lab: needs a lab PC role (teacher or admin); account admins without one get only /me and Accounts. master:
         needs both kinds of admin. limited: also for someone who must turn a second factor on first (ADR 0026).
-        strong: only in a session that used a second factor (ADR 0032). student: also for students, who have a session on
+        strong: only where a second factor was given in the last hours (ADRs 0032, 0039). student: also for students, who have a session on
         the start page only (ADR 0038)."""
         async def wrapped(request: Request) -> Response:
             if write and request.headers.get(WRITE_HEADER) != "1":
@@ -180,7 +189,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             if admin and session.role != ADMIN:
                 return error("bunu yalnızca yöneticiler yapabilir", 403)
             if strong and not session.strong:
-                return error("bunun için şifre ve doğrulama koduyla giriş yapın", 403, code="strong")
+                return error("bunun için doğrulama kodunu girin", 403, code="strong")
             response = await handler(request, session)
             response.headers.setdefault("Cache-Control", "no-store")
             return response
@@ -225,7 +234,10 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             return error("panel kurulmamış (MLAB_PCS_ADMINS, MLAB_PCS_TEACHERS veya MLAB_PCS_ACCOUNT_ADMINS)", 503)
         if settings.is_public(request.headers.get("host")):
             # The inside address, where a school PC's browser signs them in with Windows (ADR 0036).
-            return error("şifrenizle giriş yapın", 401, password=password_side(request)[1] is not None, school=settings.dashboard_url or None)
+            # elsewhere: they may be signed in at the start page, or the other way round (ADR 0039).
+            password = password_side(request)[1] is not None
+            return error("şifrenizle giriş yapın", 401, password=password, school=settings.dashboard_url or None,
+                         elsewhere=password and bool(others(request)))
         auth = await run_in_threadpool(authenticator.authenticate, request.headers.get("authorization"))
         if auth.principal is None:
             return error("okul bilgisayarında okul hesabınızla Windows'a giriş yapın", 401,
@@ -246,25 +258,19 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
 
         token, session = await open_session(request, person, "Windows", password=False)
         response = JSONResponse(await run_in_threadpool(me, session), headers={**mutual, "Cache-Control": "no-store"})
-        set_session_cookie(response, token)
+        set_session_cookie(response, token, session.kept)
         return response
 
-    async def open_session(request: Request, person: Person, how: str, password: bool,
-                           limited: bool = False, strong: bool = False) -> tuple[str, WebSession]:
-        if old := request.cookies.get(COOKIE):
-            await run_in_threadpool(db.end_web_session, _hash(old))
-        token = secrets.token_urlsafe(32)
-        start = now()
-        await run_in_threadpool(db.add_web_session, _hash(token), person.account, person.name, person.role, start,
-                                start + SESSION_LIFETIME, person.accounts, password, limited, launcher.SESSION if at_home(request) else "", strong)
+    async def open_session(request: Request, person: Person, how: str, **more: bool) -> tuple[str, WebSession]:
+        opened = await run_in_threadpool(lambda: devices.open(
+            person, site_of(request).name, agent=request.headers.get("user-agent"), old=request.cookies.get(COOKIE), **more))
         log.info("Dashboard sign-in: %s (%s), %s", person.account,
                  ", ".join(filter(None, (person.role, "account admin" if person.accounts else None))), how)
-        return token, WebSession(person.account, person.name, person.role, iso(start + SESSION_LIFETIME),
-                                 person.accounts, password, limited, strong)
+        return opened
 
-    def set_session_cookie(response: Response, token: str) -> None:
-        response.set_cookie(COOKIE, token, max_age=int(SESSION_LIFETIME.total_seconds()), path="/", secure=True,
-                            httponly=True, samesite="strict")
+    def set_session_cookie(response: Response, token: str, kept: bool) -> None:
+        # Lax: a link to a page here from elsewhere, or from a connected app, should find them signed in. Changes need WRITE_HEADER.
+        response.set_cookie(COOKIE, token, max_age=COOKIE_AGE if kept else None, path="/", secure=True, httponly=True, samesite="lax")
 
     # --- Password sign-in through Authelia (ADR 0012) --------------------------------------
 
@@ -291,12 +297,16 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         response.headers["location"] = authelia_signout(side, f"/?giris={problem}")
         return response
 
-    def ask_code(side: Settings, path: str) -> Response:
+    def ask_code(side: Settings, path: str, keep: bool) -> Response:
         """Back to the sign-in page, where Authelia still knows who it is. `kod` makes our page ask for the code; the
-        sign-in after it comes back here."""
+        sign-in after it comes back here, with `k` if they chose to stay signed in."""
         response = back("/")
-        response.headers["location"] = f"{side.oidc_issuer}/?" + urlencode({"kod": "1", "next": path})
+        response.headers["location"] = f"{side.oidc_issuer}/?" + urlencode({"kod": "1", "next": path} | promise(keep))
         return response
+
+    def promise(keep: bool) -> dict[str, str]:
+        word = handovers.promise(keep)
+        return {"k": word} if word else {}
 
     async def return_home(request: Request) -> Response:
         """From the dashboard's public address to the start page (ADR 0037): after Authelia's sign-out page, or after the
@@ -307,15 +317,30 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         if "giris" in q:
             path = "/?" + urlencode({"giris": q["giris"] if q["giris"] in ("denied", "mfa") else "failed"})
         else:
-            path = "/" if "out" in q else "/api/manage/oidc/start?next=/"
+            path = "/" if "out" in q else "/api/manage/oidc/start?" + urlencode({"next": safe_next(q.get("next"))})
         return RedirectResponse(settings.home_url + path, 303, headers={"Cache-Control": "no-store"})
 
     async def oidc_start(request: Request) -> Response:
-        _, oidc = password_side(request)
-        if oidc is None:
+        """The way in. Someone the start page or the dashboard already knows comes in without a password (ADR 0039), unless
+        `direct`: they've been asked. `quiet`: if nobody knows them, back to the page instead of the sign-in."""
+        if password_side(request)[1] is None:
             return error("şifreyle giriş kurulmamış", 404)
+        q, path = request.query_params, safe_next(request.query_params.get("next"))
+        keep = handovers.promised(q.get("k"))
+        if await run_in_threadpool(session_of, request):
+            return back(path)
+        ask = others(request)
+        if not ask or "direct" in q:
+            return await to_authelia(request, path, keep)
+        state = handovers.begin(site_of(request), path, ask, "quiet" in q, keep)
+        response = RedirectResponse(connected.address(settings, ask[0]) + handover.GIVE + "?" + urlencode({"state": state}), 303,
+                                    headers={"Cache-Control": "no-store"})
+        response.set_cookie(handover.cookie(state), state, max_age=handover.FLOW_SECONDS, path="/", secure=True, httponly=True, samesite="lax")
+        return response
+
+    async def to_authelia(request: Request, path: str, keep: bool) -> Response:
         try:
-            url, state = await oidc.start(request.query_params.get("next"))
+            url, state = await password_side(request)[1].start(path, keep)
         except OidcError as e:
             log.error("Password sign-in: Authelia can't be reached: %s", e)
             return back("/", "unavailable")
@@ -323,6 +348,52 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         # Lax, not Strict: the browser comes back from Authelia's address, and must bring it.
         response.set_cookie(FLOW_COOKIE, state, max_age=600, path="/api/manage/oidc", secure=True, httponly=True,
                             samesite="lax")
+        return response
+
+    async def hand_over(request: Request) -> Response:
+        """Another site of ours asks whether this browser is signed in here (handover.py)."""
+        if request.headers.get("sec-fetch-dest", "document") != "document":
+            return Response(status_code=403)    # only a page being opened, not a part of one
+        here, state = site_of(request), request.query_params.get("state", "")
+        flow = handovers.flow(state)
+        if flow is None or here not in flow.ask:
+            return back("/", "failed")
+        to, session = flow.site, await run_in_threadpool(session_of, request)
+        app = to.name not in (admission.PANEL_SITE, admission.HOME_SITE)
+        arrive = connected.ARRIVE if app else handover.ARRIVE
+        answer = admission.may_go_on(settings, session, to) if session else None
+        if answer == admission.MUST_ADD:
+            return back("/account/")
+        if answer == admission.IN:
+            url = connected.back_to(settings, to, arrive, state, handovers.give(state, to, session.device))
+        elif answer == admission.DENIED and app:
+            log.info("Not on to %s: %s may not use it", to.name, session.account)
+            return back("/", "app")
+        elif rest := flow.ask[flow.ask.index(here) + 1:]:
+            url = connected.address(settings, rest[0]) + handover.GIVE + "?" + urlencode({"state": state})
+        else:
+            url = connected.back_to(settings, to, arrive, state)
+        return RedirectResponse(url, 303, headers={"Cache-Control": "no-store"})
+
+    async def arrive(request: Request) -> Response:
+        """Back from the sites that were asked, with a ticket if one of them knows this browser."""
+        q, here = request.query_params, site_of(request)
+        state = q.get("state", "")
+        flow = handovers.finish(state, request.cookies.get(handover.cookie(state)), here)
+        device = handovers.take(q.get("ticket", ""), state, here)
+        if flow is None:
+            log.warning("Coming in from another site failed: not this browser's, or too late")
+            return back("/", "failed")
+        if given := await run_in_threadpool(devices.hand_on, device, here.name) if device else None:
+            token, session = given
+            log.info("Dashboard sign-in: %s (%s), from the other site", session.account, session.role)
+            response = back(flow.next)
+            set_session_cookie(response, token, session.kept)
+        elif flow.quiet:
+            response = back(flow.next + ("&" if "?" in flow.next else "?") + "giris=none")
+        else:
+            response = await to_authelia(request, flow.next, flow.keep)
+        response.delete_cookie(handover.cookie(state), path="/", secure=True, httponly=True, samesite="lax")
         return response
 
     async def oidc_callback(request: Request) -> Response:
@@ -348,41 +419,36 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         if verdict.answer == admission.DENIED or person is None:
             return refuse(side, "denied")
         if verdict.answer == admission.CODE:
-            return ask_code(side, launcher.RETURN if at_home(request) else safe_next(next_path))
+            path = safe_next(next_path)
+            return ask_code(side, launcher.RETURN + "?" + urlencode({"next": path}) if at_home(request) else path, who.keep)
         if limited and at_home(request):    # turned on in the dashboard
             response = back("/")
-            response.headers["location"] = launcher.at_panel(settings, "/account/")
+            response.headers["location"] = launcher.at_panel(settings, "/account/", direct="1", **promise(who.keep))
             return response
         if limited and second_factor is None:
             log.warning("Password sign-in refused for %s: no second factor", person.account)
             return refuse(side, "mfa")
-        token, _ = await open_session(request, person, "password and second factor" if who.second_factor else
-                                      "password, must turn on a second factor" if limited else "password",
-                                      password=True, limited=limited, strong=who.second_factor)
+        token, session = await open_session(request, person, "password and second factor" if who.second_factor else
+                                            "password, must turn on a second factor" if limited else "password",
+                                            password=True, limited=limited, code=who.second_factor, kept=who.keep)
         response = back(safe_next(next_path))
-        set_session_cookie(response, token)
+        set_session_cookie(response, token, session.kept)
         return response
 
     async def logout(request: Request) -> Response:
         result: dict[str, Any] = {"ok": True}
         side, oidc = password_side(request)
-        if token := request.cookies.get(COOKIE):
-            session = await run_in_threadpool(session_of, request)
-            await run_in_threadpool(db.end_web_session, _hash(token))
-            if session and session.password and oidc is not None:
+        if session := await run_in_threadpool(session_of, request):
+            await run_in_threadpool(devices.leave, session)
+            if session.password and oidc is not None:
                 # Without this, the next person on a borrowed laptop would get straight back in.
                 result["signout"] = authelia_signout(side, "/")
-            if session and at_home(request):    # on a borrowed computer, the dashboard may be open in the next tab
-                await run_in_threadpool(db.end_other_web_sessions, session.account)
-            elif session:
-                await run_in_threadpool(db.end_app_sessions, session.account)
         response = JSONResponse(result)
-        response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="strict")
+        response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="lax")
         return response
 
     async def open_app(request: Request) -> Response:
-        """To a connected app (ADR 0028), from the menu and after the sign-in page asked for a code. The app's own
-        sign-in decides whether they may come in."""
+        """To a connected app (ADR 0028), from the menu and after a sign-in here. The app's own way in decides whether they may come in."""
         public = settings.is_public(request.headers.get("host"))
         app = next((a for a in settings.connected if a.id == request.path_params["id"]), None)
         if app is None or (public and not app.public_url):
@@ -428,14 +494,26 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         side, oidc = password_side(request)
         origins = [_origin(side.oidc_issuer)] if oidc is not None else []
         origins += [a.public_url if side is not settings else a.url for a in settings.connected]
+        origins += [settings.home_url] if side is not settings else []    # it's asked who they are (ADR 0039)
         return JSONResponse({"origins": [o for o in origins if o]})
 
     # --- Changing one's own password (ADR 0024) --------------------------------------------
 
     async def signin_info(request: Request) -> Response:
-        """For the sign-in page, which is at Authelia's address: where the dashboard is."""
+        """For the sign-in page, which is at Authelia's address: where the dashboard is, and for how many days it can
+        offer to stay signed in (0: not at all)."""
         side, _ = password_side(request)
-        return JSONResponse({"dashboard": side.dashboard_url}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"dashboard": side.dashboard_url, "keepDays": settings.keep_days}, headers={"Cache-Control": "no-store"})
+
+    async def stay_signed_in(request: Request) -> Response:
+        """The sign-in page's checkbox (ADR 0039), for the sign-in Authelia is about to send back here."""
+        if request.headers.get(WRITE_HEADER) != "1":
+            return error(f"changes need the {WRITE_HEADER} header", 403)
+        body = await _body(request) or {}
+        state, keep = body.get("state"), body.get("keep")
+        if not isinstance(state, str) or not isinstance(keep, bool):
+            return error("state ve keep gerekli", 400)
+        return JSONResponse({"ok": any([client.keep(state, keep and settings.keep_days > 0) for client in sign_ins])})
 
     async def temporary_password(request: Request) -> Response:
         """For the sign-in page: replaces a temporary password, which Authelia can't sign in with. Without
@@ -463,12 +541,57 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         response = await change_password(session.account, await _body(request) or {}, lambda person: None,
                                          wrong="şu anki şifre yanlış")
         if response.status_code == 200:
-            await end_others(request, session)
+            await run_in_threadpool(end_others, session)
+            await run_in_threadpool(new_password, session)
         return response
 
-    async def end_others(request: Request, session: WebSession) -> None:
-        """After a change that keeps someone out, whoever is already in goes too."""
-        await run_in_threadpool(db.end_other_web_sessions, session.account, _hash(request.cookies.get(COOKIE, "")))
+    def new_password(session: WebSession) -> None:
+        """This device stays, though the password isn't the one it signed in with any more."""
+        db.new_password(session.device)
+        try:
+            devices.check(session.account)
+        except DirectoryError as e:    # the next look brings its date
+            log.warning("Reading %s after a new password: %s", session.account, e)
+
+    def end_others(session: WebSession) -> int:
+        """After a change that keeps someone out, whoever is already in goes too: every other device."""
+        return db.end_devices(session.account, session.device)
+
+    # --- One's devices (ADR 0039) ----------------------------------------------------------
+
+    def device_list(session: WebSession) -> Response:
+        return JSONResponse({"devices": [
+            {"id": d.id, "label": d.label, "usedAt": d.used_at, "kept": d.kept, "current": d.id == session.device}
+            for d in db.devices(session.account) if parse_iso(d.expires_at) > now()]})
+
+    async def list_devices(request: Request, session: WebSession) -> Response:
+        return await run_in_threadpool(device_list, session)
+
+    async def remove_device(request: Request, session: WebSession) -> Response:
+        if not await run_in_threadpool(db.end_device, request.path_params["id"], session.account):
+            return error("böyle bir cihaz yok", 404)
+        return await run_in_threadpool(device_list, session)
+
+    async def remove_devices(request: Request, session: WebSession) -> Response:
+        """All but this one."""
+        await run_in_threadpool(end_others, session)
+        return await run_in_threadpool(device_list, session)
+
+    async def give_code(request: Request, session: WebSession) -> Response:
+        """For what needs a code given recently: in place, without signing in again."""
+        async def step(password: str, body: dict[str, Any]) -> Response:
+            if not await run_in_threadpool(db.second_factor, session.account):
+                return error("önce Hesabım sayfasından doğrulama kodunu açın", 409, code="none")
+            if not _is_code(code := body.get("code")):
+                raise secondfactor.WrongCode
+            if refusal := may_try(session):
+                return refusal
+            await second_factor.check(session.account, password, code)
+            limiter.right(session.account)
+            await run_in_threadpool(db.gave_code, session.device, now())
+            fresh = await run_in_threadpool(session_of, request)
+            return JSONResponse(await run_in_threadpool(me, fresh or session))
+        return await second_factor_step(request, session, step)
 
     # --- One's own account (ADR 0026) ------------------------------------------------------
 
@@ -508,7 +631,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
                 return error("doğrulama kodu zaten açık", 409)
             if refusal := may_try(session):
                 return refusal
-            secret, uri = await second_factor.begin(_hash(request.cookies.get(COOKIE, "")), session.account, password)
+            secret, uri = await second_factor.begin(session.device, session.account, password)
             limiter.right(session.account)
             svg = segno.make(uri, error="m").svg_data_uri(omitsize=True, border=2, light="#fff")
             return JSONResponse({"secret": secret, "uri": uri, "svg": svg})
@@ -520,12 +643,12 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
                 raise secondfactor.WrongCode
             if refusal := may_try(session):
                 return refusal
-            if not await second_factor.confirm(_hash(request.cookies.get(COOKIE, "")), session.account, code):
+            if not await second_factor.confirm(session.device, session.account, code):
                 return error("süre doldu; baştan başlayın", 409, code="expired")
             limiter.right(session.account)
             await run_in_threadpool(db.set_second_factor, session.account, True)
-            await run_in_threadpool(db.lift_limit, _hash(request.cookies.get(COOKIE, "")))
-            await end_others(request, session)
+            await run_in_threadpool(db.gave_code, session.device, now())
+            await run_in_threadpool(end_others, session)
             await run_in_threadpool(changed, session, "second factor on", "")
             return JSONResponse({"ok": True})
         return await second_factor_step(request, session, step)
@@ -584,18 +707,17 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             if not db.second_factor(account):
                 return False
             db.set_second_factor(account, False)
-            db.end_other_web_sessions(account)
+            db.end_devices(account)
             changed(session, "second factor taken off", account)
             return True
         return JSONResponse({"ok": True}) if await run_in_threadpool(take_off) else \
             error("bu hesapta doğrulama kodu açık değil", 409)
 
     async def end_sessions(request: Request, session: WebSession) -> Response:
-        """Ends someone's dashboard sessions; one's own, except this one."""
+        """Ends someone's sign-ins on every device; one's own, except this one."""
         account = request.path_params["account"]
         own = account.lower() == session.account.lower()
-        ended = await run_in_threadpool(db.end_other_web_sessions, account,
-                                        _hash(request.cookies.get(COOKIE, "")) if own else "")
+        ended = await run_in_threadpool(db.end_devices, account, session.device if own else "")
         if ended:
             await run_in_threadpool(changed, session, "sessions ended", f"{account}: {ended}")
         return JSONResponse({"ended": ended})
@@ -1597,8 +1719,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
     async def change_accounts(request: Request, session: WebSession) -> Response:
         response = await proxy(request, session)
         if response.status_code < 300 and directory is not None:
-            # A student who was disabled or got a new password is out of the connected apps at once (ADR 0038).
-            response.background = BackgroundTask(connected.end_lost_students, db, directory)
+            # Whoever was disabled or got a new password is out at once, on every device (ADRs 0038, 0039).
+            response.background = BackgroundTask(devices.sweep)
         return response
 
     p = "/api/manage"
@@ -1607,6 +1729,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/logout", logout, methods=["POST"]),
         Route(f"{p}/oidc/start", oidc_start, methods=["GET"]),
         Route(f"{p}/oidc/callback", oidc_callback, methods=["GET"]),
+        Route(handover.ARRIVE, arrive, methods=["GET"]),
+        Route(handover.GIVE, hand_over, methods=["GET"]),
         Route(f"{p}/me", guard(whoami, lab=False, limited=True, student=True), methods=["GET"]),
         Route(f"{p}/connected/{{id}}", open_app, methods=["GET"]),
         Route(f"{p}/app", app_info, methods=["GET"]),
@@ -1616,11 +1740,15 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/server", guard(server_state, admin=True), methods=["GET"]),
         Route(f"{p}/password", guard(own_password, write=True, lab=False, limited=True), methods=["POST"]),
         Route(f"{p}/account", guard(own_account, lab=False, limited=True), methods=["GET"]),
+        Route(f"{p}/account/code", guard(give_code, write=True, lab=False), methods=["POST"]),
+        Route(f"{p}/account/devices", guard(list_devices, lab=False), methods=["GET"]),
+        Route(f"{p}/account/devices", guard(remove_devices, write=True, lab=False), methods=["DELETE"]),
+        Route(f"{p}/account/devices/{{id}}", guard(remove_device, write=True, lab=False), methods=["DELETE"]),
         Route(f"{p}/account/second-factor", guard(begin_second_factor, write=True, lab=False, limited=True), methods=["POST"]),
         Route(f"{p}/account/second-factor", guard(confirm_second_factor, write=True, lab=False, limited=True), methods=["PUT"]),
         Route(f"{p}/account/second-factor", guard(remove_second_factor, write=True, lab=False), methods=["DELETE"]),
         Route(f"{p}/master/accounts", guard(master_accounts, master=True), methods=["GET"]),
-        Route(f"{p}/master/accounts/{{account}}/second-factor", guard(take_off_second_factor, master=True, write=True),
+        Route(f"{p}/master/accounts/{{account}}/second-factor", guard(take_off_second_factor, master=True, strong=True, write=True),
               methods=["DELETE"]),
         Route(f"{p}/master/accounts/{{account}}/sessions", guard(end_sessions, master=True, write=True), methods=["DELETE"]),
         Route(f"{p}/account/photo", guard(set_photo, write=True, lab=False), methods=["PUT"]),
@@ -1629,6 +1757,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/photos/{{account}}", guard(read_photo, lab=False), methods=["GET"]),
         # The only two the proxy in front of Authelia passes on (deploy/web/nginx.conf).
         Route("/api/signin/info", signin_info, methods=["GET"]),
+        Route("/api/signin/keep", stay_signed_in, methods=["POST"]),
         Route("/api/signin/password", temporary_password, methods=["POST"]),
         Route(f"{p}/teacher-app", guard(teacher_app, lab=False), methods=["GET"]),
         Route(f"{p}/pcs", guard(list_pcs), methods=["GET"]),
@@ -1695,10 +1824,6 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route("/api/accounts/{path:path}", guard(proxy, lab=False), methods=["GET"]),
         Route("/api/accounts/{path:path}", guard(change_accounts, lab=False, write=True), methods=["POST", "PATCH", "PUT", "DELETE"]),
     ], jobs
-
-
-def _hash(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()
 
 
 def _is_code(code: object) -> bool:

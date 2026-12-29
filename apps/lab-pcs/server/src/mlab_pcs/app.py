@@ -34,7 +34,9 @@ from mlab_pcs import actions, agentconfig, catalog, connected, launcher, manage,
 from mlab_pcs.accounts import Changes
 from mlab_pcs.auth import Authenticator, computer_name
 from mlab_pcs.config import Settings, activity_kinds
+from mlab_pcs.devices import Devices
 from mlab_pcs.files import Shelf
+from mlab_pcs.handover import Handovers
 from mlab_pcs.oidc import Oidc
 from mlab_pcs.passwords import KerberosPasswords, Passwords
 from mlab_pcs.screens import Screens
@@ -268,6 +270,8 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
                screens: Screens | None = None, public_oidc: Oidc | None = None,
                passwords: Passwords | None = None, second_factor: SecondFactor | None = None,
                app_sign_ins: dict[tuple[str, bool], Oidc] | None = None, home_oidc: Oidc | None = None) -> Starlette:
+    devices = Devices(db, directory, now, settings.keep_days)
+
     async def authenticate(request: Request) -> tuple[str, str, dict[str, str]] | Response:
         """(PC name, principal, mutual-auth headers) for a computer of our realm, or the refusal."""
         auth = await run_in_threadpool(authenticator.authenticate, request.headers.get("authorization"))
@@ -402,11 +406,21 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
                     await run_in_threadpool(finish_changes)
                 await asyncio.sleep(3600)
 
-        task = asyncio.create_task(prune())
+        async def keep_checking() -> None:
+            """Whether everyone signed in may still be (ADR 0039)."""
+            while True:
+                try:
+                    await run_in_threadpool(devices.round)
+                except Exception:  # noqa: BLE001 - it must go on: nobody would be signed out any more
+                    log.exception("Checking who's still allowed in")
+                await asyncio.sleep(60)
+
+        tasks = [asyncio.create_task(prune()), asyncio.create_task(keep_checking())]
         try:
             yield
         finally:
-            task.cancel()
+            for task in tasks:
+                task.cancel()
             if screens is not None:
                 await screens.aclose()
 
@@ -427,13 +441,16 @@ def create_app(settings: Settings, db: Database, authenticator: Authenticator,
     shelf = Shelf(Path(settings.files_dir), settings.files_max_gb * 1024**3, db) if settings.files_dir else None
     account_changes = Changes(settings, db, registry_transport)
     gallery = Gallery(db)
-    dashboard_routes, jobs = manage.routes(settings, db, authenticator, directory, now, registry_transport, oidc,
-                                           screens, public_oidc, passwords, shelf, second_factor, gallery, home_oidc)
+    app_sign_ins = app_sign_ins or connected.sign_ins(settings)
+    handovers = Handovers()
+    clients = [client for client in (oidc, public_oidc, home_oidc, *app_sign_ins.values()) if client is not None]
+    dashboard_routes, jobs = manage.routes(settings, db, authenticator, directory, now, devices, handovers, clients,
+                                           registry_transport, oidc, screens, public_oidc, passwords, shelf, second_factor, gallery, home_oidc)
     routes = [Route("/api/agent/checkin", checkin, methods=["POST"]),
               Route("/api/agent/wallpaper", wallpaper, methods=["GET"]),
               Route("/api/agent/apps/{sha256}", installer, methods=["GET"]),
               Route("/healthz", healthz, methods=["GET"]),
-              *connected.routes(settings, db, directory, now, app_sign_ins or connected.sign_ins(settings)),
+              *connected.routes(settings, db, directory, app_sign_ins, devices, handovers),
               *dashboard_routes]
     if settings.dashboard_dir:
         routes.append(Mount("/", StaticFiles(directory=settings.dashboard_dir, html=True), name="dashboard"))

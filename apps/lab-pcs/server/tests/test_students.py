@@ -1,7 +1,6 @@
 """Students in connected apps and on the start page (ADR 0038), against a fake Authelia. Synthetic accounts."""
 
 import dataclasses
-import sqlite3
 from datetime import timedelta
 from urllib.parse import urlencode
 
@@ -11,6 +10,7 @@ import pytest
 from mlab_pcs.app import create_app
 from mlab_pcs.config import ConnectedApp, Settings, connected_apps
 from mlab_pcs.connected import CALLBACK, COOKIE
+from mlab_pcs.devices import Devices
 from mlab_pcs.oidc import Oidc
 from mlab_pcs.staff import Person, in_ou
 
@@ -52,10 +52,12 @@ def make(world, auth, directory, clock, authelia, logins):  # noqa: F811
     def build(s: Settings, **more):
         def client(side: Settings, fake, **k) -> Oidc:
             return Oidc(side, transport=httpx.MockTransport(fake.handle), **k)
-        return create_app(s, world, auth, now=clock, directory=directory, oidc=client(s, authelia),
+        app = create_app(s, world, auth, now=clock, directory=directory, oidc=client(s, authelia),
                           public_oidc=client(s.public_side(), logins["public"]), home_oidc=client(s.home_side(), logins["home"]),
                           app_sign_ins={key: client(s.app_side(APPS[key[0]], key[1]), logins[key], callback=CALLBACK) for key in fakes()},
                           **more)
+        app.state.fakes = {"mlab-dashboard": authelia} | {f.client: f for f in logins.values()}
+        return app
     return build
 
 
@@ -72,47 +74,48 @@ def address(a: ConnectedApp, public: bool) -> str:
                                                          ("lab", True, False), ("print", False, False), ("print", True, False)])
 def test_a_student_gets_in_where_the_app_lets_them(app, logins, name, public, allowed) -> None:
     browser = at(app, address(APPS[name], public))
-    done = enter(browser, logins[name, public], "1409", going="/")
+    done = enter(browser, "1409", going="/")
     check = browser.get("/_mlab/check")
     if allowed:
         assert done.headers["location"] == "/" and check.status_code == 204
         assert (check.headers["x-mlab-user"], check.headers["x-mlab-role"]) == ("1409", "student")
     else:
         panel, issuer = (PANEL, AUTH) if public else (DASHBOARD, ISSUER)
-        assert done.headers["location"] == f"{issuer}/logout?" + urlencode({"rd": f"{panel}/?giris=denied"})
+        # Outside they sign in at the start page, which has other apps for them; inside at the app.
+        assert done.headers["location"] == ("/?giris=app" if public else f"{issuer}/logout?" + urlencode({"rd": f"{panel}/?giris=denied"}))
         assert check.status_code == 401
 
 
 def test_staff_are_as_before_there(app, logins, world) -> None:  # noqa: F811
     for account, role in (("ogretmen1", "teacher"), ("bt-yonetici", "admin")):
         browser = at(app, CLUBS.public_url)
-        enter(browser, logins["clubs", True], account)
+        enter(browser, account)
         assert browser.get("/_mlab/check").headers["x-mlab-role"] == role
     world.set_second_factor("ogretmen1", True)
     browser = at(app, CLUBS.url)
-    assert "kod=1" in enter(browser, logins["clubs", False], "ogretmen1").headers["location"]
+    assert "kod=1" in enter(browser, "ogretmen1").headers["location"]
     for account in ("hesap-yonetici", "misafir", "yok"):
         browser = at(app, CLUBS.url)
-        assert "denied" in enter(browser, logins["clubs", False], account).headers["location"]
+        assert "denied" in enter(browser, account).headers["location"]
         assert browser.get("/_mlab/check").status_code == 401
 
 
 def test_required_second_factors_are_for_staff(make, settings_, logins) -> None:
-    app = make(dataclasses.replace(settings_, oidc_mfa="everyone"))
+    app = make(dataclasses.replace(settings_, oidc_mfa="everyone"), second_factor=object())
     student, teacher = at(app, CLUBS.url), at(app, CLUBS.url)
-    assert enter(student, logins["clubs", False], "1409", going="/").headers["location"] == "/"
-    assert "/account/" in enter(teacher, logins["clubs", False], "ogretmen1").headers["location"].replace("%2F", "/")
+    assert enter(student, "1409", going="/").headers["location"] == "/"
+    assert "/account/" in enter(teacher, "ogretmen1").headers["location"].replace("%2F", "/")
 
 
 def test_someone_in_the_students_ou_who_is_staff_is_staff(app, logins, directory, world) -> None:  # noqa: F811
     directory.people["1409"] = Person("1409", "A", "teacher", student=True)
     world.set_second_factor("1409", True)
-    assert "kod=1" in enter(at(app, CLUBS.url), logins["clubs", False], "1409").headers["location"]
+    assert "kod=1" in enter(at(app, CLUBS.url), "1409").headers["location"]
 
 
 def test_a_students_session_opens_nothing_else(app, logins, authelia) -> None:  # noqa: F811
     browser = at(app, LAB.url)
-    enter(browser, logins["lab", False], "1409")
+    enter(browser, "1409")
     token = browser.cookies[COOKIE]
     everywhere = [(LAB.public_url, "/_mlab/check"), (PRINT.url, "/_mlab/check"), (CLUBS.url, "/_mlab/check"),
                   (DASHBOARD, "/api/manage/me"), (PANEL, "/api/manage/me"), (HOME, START), (DASHBOARD, "/api/accounts/students")]
@@ -127,14 +130,17 @@ def test_a_students_session_opens_nothing_else(app, logins, authelia) -> None:  
 
 
 def test_the_database_has_no_student_on_the_dashboard(world) -> None:  # noqa: F811
-    with pytest.raises(sqlite3.IntegrityError):
-        world.add_web_session("h", "1409", "A", "student", T0, T0 + timedelta(hours=1))
-    world.add_web_session("h", "1409", "A", "student", T0, T0 + timedelta(hours=1), app="clubs")
+    devices = Devices(world, None, lambda: T0)
+    student = Person("1409", "A", "student", student=True)
+    with pytest.raises(ValueError):
+        devices.open(student, "", password=True)
+    token, session = devices.open(student, "clubs", password=True)
+    assert devices.session(token, "clubs") and not devices.session(token, "") and devices.hand_on(session.device, "") is None
 
 
 def test_changing_the_setting_counts_for_open_sessions(make, settings_, logins) -> None:
     browser = at(make(settings_), CLUBS.public_url)
-    enter(browser, logins["clubs", True], "1409")
+    enter(browser, "1409")
     token = browser.cookies[COOKIE]
     closed = make(dataclasses.replace(settings_, connected=(dataclasses.replace(CLUBS, students="inside"), LAB, PRINT)))
     assert at(closed, CLUBS.public_url).get("/_mlab/check", headers={"Cookie": f"{COOKIE}={token}"}).status_code == 401
@@ -144,13 +150,13 @@ def test_changing_the_setting_counts_for_open_sessions(make, settings_, logins) 
 def test_signing_out_leads_back_to_the_app(app, logins) -> None:
     for where, public, panel in ((CLUBS.url, False, DASHBOARD), (CLUBS.public_url, True, PANEL)):
         browser = at(app, where)
-        enter(browser, logins["clubs", public], "1409")
+        enter(browser, "1409")
         out = browser.get("/_mlab/signout").headers["location"]
         assert out.endswith(urlencode({"rd": f"{panel}/api/manage/connected/clubs"}))
         assert at(app, panel).get("/api/manage/connected/clubs").headers["location"].startswith(where)
         assert browser.get("/_mlab/check").status_code == 401
     staff_only = at(app, PRINT.url)
-    enter(staff_only, logins["print", False], "ogretmen1")
+    enter(staff_only, "ogretmen1")
     assert staff_only.get("/_mlab/signout").headers["location"].endswith(urlencode({"rd": f"{DASHBOARD}/"}))
 
 
@@ -158,7 +164,7 @@ def test_signing_out_leads_back_to_the_app(app, logins) -> None:
 def test_a_disabled_student_or_one_with_a_temporary_password_stays_out(app, logins, directory, change) -> None:  # noqa: F811
     directory.people["1409"] = dataclasses.replace(directory.people["1409"], **change)
     browser = at(app, CLUBS.url)
-    assert "denied" in enter(browser, logins["clubs", False], "1409").headers["location"]
+    assert "denied" in enter(browser, "1409").headers["location"]
 
 
 def test_disabling_a_student_ends_their_sessions_at_once(make, settings_, logins, directory) -> None:  # noqa: F811
@@ -168,9 +174,9 @@ def test_disabling_a_student_ends_their_sessions_at_once(make, settings_, logins
                registry_transport=httpx.MockTransport(registry))
     browser, friend, teacher = at(app, CLUBS.url), at(app, CLUBS.url), at(app, CLUBS.url)
     directory.people["663"] = Person("663", "Can Deneme", student=True)
-    enter(browser, logins["clubs", False], "1409")
-    enter(friend, logins["clubs", False], "663")
-    enter(teacher, logins["clubs", False], "ogretmen1")
+    enter(browser, "1409")
+    enter(friend, "663")
+    enter(teacher, "ogretmen1")
     directory.people["1409"] = dataclasses.replace(directory.people["1409"], active=False)
     office = at(app, DASHBOARD)
     office.get("/api/manage/login", headers={"Authorization": "Negotiate bt-yonetici@AD.MLAB.TEST"})
@@ -181,7 +187,7 @@ def test_disabling_a_student_ends_their_sessions_at_once(make, settings_, logins
 def test_a_renamed_or_deleted_student_is_out_everywhere(app, logins, world, clock) -> None:  # noqa: F811
     for n, new in enumerate(("1500", None)):
         browser, home = at(app, CLUBS.url), at(app, HOME)
-        enter(browser, logins["clubs", False], "1409")
+        enter(browser, "1409")
         password_sign_in(home, logins["home"], "1409", next_path="/")
         world.change_account(f"old{n}", clock() - timedelta(minutes=1), "1409", new)   # the number's holder before them
         assert browser.get("/_mlab/check").status_code == 204

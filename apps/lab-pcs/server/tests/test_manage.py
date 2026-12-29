@@ -15,7 +15,8 @@ from mlab_pcs import catalog, codes, winget
 from mlab_pcs.app import create_app
 from mlab_pcs.config import Settings
 from mlab_pcs.db import Activity, App, Database, Event, InstalledApp, iso
-from mlab_pcs.manage import COOKIE, SESSION_LIFETIME
+from mlab_pcs.devices import WORKDAY
+from mlab_pcs.manage import COOKIE
 from mlab_pcs.staff import Person
 
 from conftest import REALM, T0
@@ -31,12 +32,17 @@ class FakeDirectory:
             "25-1409": Person("25-1409", "25-1409", None),
         }
         self.down = False
+        self.asked: list[str] = []
 
     def lookup(self, account: str) -> Person | None:
+        self.asked.append(account)
         if self.down:
             from mlab_pcs.staff import DirectoryError
             raise DirectoryError("DC unreachable")
         return self.people.get(account.lower())
+
+    def states(self, accounts: list[str]) -> dict[str, Person]:
+        return {a.lower(): person for a in accounts if (person := self.lookup(a))}
 
     def staff(self, accounts: bool = False) -> list[Person]:
         return [p for p in self.people.values() if p.role or (accounts and p.accounts)]
@@ -94,7 +100,7 @@ def sign_in(client: TestClient, account: str):
 WRITE = {"X-MLab-Dashboard": "1"}
 
 
-def test_sign_in_asks_for_kerberos_and_sets_a_strict_cookie(client: TestClient) -> None:
+def test_sign_in_asks_for_kerberos_and_sets_a_cookie(client: TestClient) -> None:
     r = client.get("/api/manage/login")
     assert r.status_code == 401 and r.headers["www-authenticate"] == "Negotiate"
     assert client.get("/api/manage/me").status_code == 401  # no challenge outside /login
@@ -108,7 +114,7 @@ def test_sign_in_asks_for_kerberos_and_sets_a_strict_cookie(client: TestClient) 
                         "updates": False, "files": False, "apps": [], "photo": None, "master": False,
                         "mustAddSecondFactor": False, "remote": False, "strong": False}
     cookie = r.headers["set-cookie"]
-    assert all(flag in cookie for flag in ("HttpOnly", "Secure", "SameSite=strict", "Max-Age=3600"))
+    assert all(flag in cookie for flag in ("HttpOnly", "Secure", "SameSite=lax")) and "Max-Age" not in cookie   # until the browser closes
     assert r.headers["www-authenticate"] == "Negotiate bXV0dWFs"  # mutual authentication
     assert client.get("/api/manage/me").json()["account"] == "ogretmen1"
     assert client.get("/api/manage/login").json()["account"] == "ogretmen1"  # the cookie, without a new ticket
@@ -139,7 +145,9 @@ def test_without_groups_the_dashboard_is_off(settings: Settings, world: Database
 
 def test_sessions_expire_and_end_at_sign_out(client: TestClient, clock: Clock, world: Database) -> None:
     sign_in(client, "ogretmen1")
-    clock.t = T0 + SESSION_LIFETIME + timedelta(seconds=1)
+    clock.t = T0 + WORKDAY - timedelta(seconds=1)
+    assert client.get("/api/manage/me").status_code == 200
+    clock.t = T0 + WORKDAY
     assert client.get("/api/manage/me").status_code == 401
     sign_in(client, "ogretmen1")
     assert client.get("/api/manage/me").status_code == 200

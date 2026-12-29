@@ -13,13 +13,17 @@ from dataclasses import dataclass, replace
 from starlette.concurrency import run_in_threadpool
 
 from mlab_pcs.config import EVERYWHERE, INSIDE, ConnectedApp, Settings
-from mlab_pcs.db import Database
+from mlab_pcs.db import Database, WebSession
+from mlab_pcs.handover import Site
 from mlab_pcs.oidc import SignedIn
 from mlab_pcs.staff import ADMIN, TEACHER, Directory, DirectoryError, Person
 
 log = logging.getLogger(__name__)
 
 STUDENT = "student"   # in sessions for connected apps and the start page only: the database refuses it for the dashboard
+
+PANEL_SITE = ""        # a session's `app` for the dashboard, and
+HOME_SITE = "-home"    # for the start page; no connected app can have this name
 
 ACCOUNT = re.compile(r"^[^\"/\\\[\]:;|=,+*?<>@\s]{1,64}$")
 
@@ -61,6 +65,20 @@ def as_student(person: Person | None) -> Person | None:
     if person is None or not person.student or person.allowed or not person.active or person.must_change:
         return None
     return replace(person, role=STUDENT)
+
+
+def may_go_on(settings: Settings, session: WebSession, site: Site) -> str:
+    """Whether someone signed in at the dashboard or the start page gets into another site without signing in again
+    (ADR 0039): IN, DENIED, or MUST_ADD. By the rules a sign-in there would meet. The second factor was asked for when
+    this sign-in began, or it was Windows', which has never needed one."""
+    if session.limited:
+        return MUST_ADD
+    if site.name == PANEL_SITE:
+        return IN if may_use_panel(session.role, session.accounts) else DENIED
+    if site.name == HOME_SITE:
+        return IN if may_use_panel(session.role, session.accounts) or (session.role == STUDENT and students_outside(settings)) else DENIED
+    app = next((a for a in settings.connected if a.id == site.name), None)
+    return IN if app is not None and may_use_app(app, session.role, site.public) else DENIED
 
 
 async def judge(who: SignedIn, side: Settings, db: Database, directory: Directory,

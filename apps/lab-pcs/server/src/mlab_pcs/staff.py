@@ -23,6 +23,7 @@ ACCOUNTS = "accounts"   # account admins (ADR 0010): not a lab PC role, a right 
 
 # LDAP_MATCHING_RULE_IN_CHAIN: members of a group, nested ones included.
 _IN_CHAIN = "1.2.840.113556.1.4.1941"
+_STATE = ["sAMAccountName", "displayName", "pwdLastSet", "userAccountControl"]
 _DISABLED = 0x2   # userAccountControl: ACCOUNTDISABLE
 
 
@@ -35,6 +36,7 @@ class Person:
     active: bool = True          # not disabled
     student: bool = False        # an account in the students' OU
     must_change: bool = False    # their password is a temporary one, to be changed at the next sign-in
+    password_set: str = ""       # AD's pwdLastSet, to notice another password by; empty: not known
 
     @property
     def allowed(self) -> bool:
@@ -44,6 +46,10 @@ class Person:
 class Directory(Protocol):
     def lookup(self, account: str) -> Person | None:
         """The account, with its role and account rights; None if there's no such user."""
+
+    def states(self, accounts: list[str]) -> dict[str, Person]:
+        """Those of these accounts that exist, by name in lower case, without their roles: whether they're active and when
+        their password was set. In one go, unlike `lookup`."""
 
     def staff(self, accounts: bool = False) -> list[Person]:
         """Everyone in the admin and teacher groups; `accounts`: and in the account admins'."""
@@ -115,7 +121,7 @@ class LdapDirectory:
                 groups = self._groups(conn)
                 conn.search(self.s.base_dn(), f"(&(objectCategory=person)(objectClass=user)"
                             f"(sAMAccountName={escape_filter_chars(account)}))",
-                            attributes=["sAMAccountName", "displayName", "pwdLastSet", "userAccountControl"])
+                            attributes=_STATE)
                 if not (users := _entries(conn)):
                     return None
                 user = users[0]
@@ -127,11 +133,37 @@ class LdapDirectory:
         except (LDAPException, OSError) as e:
             raise DirectoryError(f"can't read the directory: {e}") from e
         grants = set().union(*(groups[sid][0] for sid in sids if sid in groups))
+        return replace(self._person(user, account), role=ADMIN if ADMIN in grants else TEACHER if TEACHER in grants else None,
+                       accounts=ACCOUNTS in grants)
+
+    def _person(self, user: dict, account: str = "") -> Person:
+        """Without roles, which take their groups."""
         return Person(_text(user, "sAMAccountName") or account, _text(user, "displayName") or account,
-                      ADMIN if ADMIN in grants else TEACHER if TEACHER in grants else None, ACCOUNTS in grants,
                       active=not int(_text(user, "userAccountControl") or 0) & _DISABLED,
                       student=in_ou(user["dn"], self.s.students_ou, self.s.base_dn()),
-                      must_change=_text(user, "pwdLastSet") == "0")
+                      must_change=_text(user, "pwdLastSet") == "0", password_set=_text(user, "pwdLastSet"))
+
+    def states(self, accounts: list[str]) -> dict[str, Person]:
+        from ldap3.core.exceptions import LDAPException
+        from ldap3.utils.conv import escape_filter_chars
+
+        found: dict[str, Person] = {}
+        if not accounts:
+            return found
+        try:
+            conn = self._connect()
+            try:
+                for start in range(0, len(accounts), 100):
+                    names = "".join(f"(sAMAccountName={escape_filter_chars(a)})" for a in accounts[start:start + 100])
+                    conn.search(self.s.base_dn(), f"(&(objectCategory=person)(objectClass=user)(|{names}))", attributes=_STATE)
+                    for user in _entries(conn):
+                        person = self._person(user)
+                        found[person.account.lower()] = person
+            finally:
+                conn.unbind()
+        except (LDAPException, OSError) as e:
+            raise DirectoryError(f"can't read the directory: {e}") from e
+        return found
 
     def staff(self, accounts: bool = False) -> list[Person]:
         from ldap3.core.exceptions import LDAPException

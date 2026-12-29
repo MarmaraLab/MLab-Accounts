@@ -15,6 +15,7 @@ from mlab_pcs.connected import CALLBACK
 from mlab_pcs.oidc import Oidc
 
 from conftest import T0
+from browser import journey
 from test_connected import DASHBOARD, INSIDE, OTHER, OUTSIDE, PRINT, AppAuthelia, at, enter
 from test_manage import clock, world  # noqa: F401 (fixtures)
 from test_oidc import FakeAuthelia, authelia, directory, password_settings, password_sign_in  # noqa: F401
@@ -51,12 +52,14 @@ def door() -> AppAuthelia:
 
 @pytest.fixture
 def make(world, auth, directory, clock, authelia, outside, door):  # noqa: F811
-    def build(s: Settings):
+    def build(s: Settings, **extra):
         def client(side: Settings, fake: FakeAuthelia, **more) -> Oidc:
             return Oidc(side, transport=httpx.MockTransport(fake.handle), **more)
-        return create_app(s, world, auth, now=clock, directory=directory, oidc=client(s, authelia),
-                          public_oidc=client(s.public_side(), outside["public"]), home_oidc=client(s.home_side(), outside["home"]),
-                          app_sign_ins={("print", True): client(s.app_side(PRINT, True), door, callback=CALLBACK)})
+        app = create_app(s, world, auth, now=clock, directory=directory, oidc=client(s, authelia),
+                         public_oidc=client(s.public_side(), outside["public"]), home_oidc=client(s.home_side(), outside["home"]),
+                         app_sign_ins={("print", True): client(s.app_side(PRINT, True), door, callback=CALLBACK)}, **extra)
+        app.state.fakes = {"mlab-dashboard": authelia, door.client: door} | {f.client: f for f in outside.values()}
+        return app
     return build
 
 
@@ -74,13 +77,13 @@ def test_signing_in_there_and_what_it_lists(home, outside) -> None:
     login = home.get("/api/manage/login", headers={"Authorization": "Negotiate ogretmen1@AD.MLAB.TEST"})
     assert login.status_code == 401 and "www-authenticate" not in login.headers     # no Windows sign-in from outside
     assert login.json()["password"] is True and login.json()["school"] == DASHBOARD
-    q = parse_qs(urlparse(home.get("/api/manage/oidc/start").headers["location"]).query)
+    q = parse_qs(urlparse(journey(home, "/api/manage/oidc/start").headers["location"]).query)
     assert q["redirect_uri"] == [f"{HOME}/api/manage/oidc/callback"] and q["client_id"] == ["mlab-dashboard-home"]
 
     done = password_sign_in(home, outside["home"], "ogretmen1", next_path="/")
     assert done.headers["location"] == "/"
     cookie = next(c for c in done.headers.get_list("set-cookie") if c.startswith("mlab_pcs_session="))
-    assert "domain" not in cookie.lower() and "samesite=strict" in cookie.lower()   # for this one host
+    assert "domain" not in cookie.lower() and "samesite=lax" in cookie.lower()   # for this one host
     assert home.get(START).json() == {
         "apps": [{"id": "panel", "title": "Panel", "icon": "layout-dashboard", "url": through("/")},
                  {"id": "files", "title": "Dosyalar", "icon": "folder", "url": through("/files/")},
@@ -106,7 +109,7 @@ def test_what_is_listed_lets_them_in_and_nothing_else_does(app, home, outside, d
     listed = {a["id"] for a in home.get(START).json()["apps"]}
     panel, print_app = at(app, PANEL), at(app, OUTSIDE)
     password_sign_in(panel, outside["public"], account)
-    enter(print_app, door, account)
+    enter(print_app, account)
     opens = {"panel": panel.get("/api/manage/me"), "files": panel.get("/api/manage/files"), "print": print_app.get("/_mlab/check")}
     assert listed == {name for name, answer in opens.items() if answer.status_code < 300}
 
@@ -122,8 +125,8 @@ def test_students_dont_get_in(home, outside) -> None:
 
 def test_the_way_back_from_authelia_leads_nowhere_else(app, home, started, make) -> None:
     panel = at(app, PANEL)
-    for query, to in (("giris=denied", "/?giris=denied"), ("out", "/"), ("", "/api/manage/oidc/start?next=/"),
-                      ("giris=//evil.example", "/?giris=failed"), ("next=https://evil.example", "/api/manage/oidc/start?next=/")):
+    for query, to in (("giris=denied", "/?giris=denied"), ("out", "/"), ("", "/api/manage/oidc/start?next=%2F"),
+                      ("giris=//evil.example", "/?giris=failed"), ("next=https://evil.example", "/api/manage/oidc/start?next=%2F")):
         assert panel.get(f"{START}/return?{query}").headers["location"] == HOME + to
     assert home.get(f"{START}/return").status_code == 404
     assert at(make(dataclasses.replace(started, home_url="")), PANEL).get(f"{START}/return").status_code == 404
@@ -132,15 +135,16 @@ def test_the_way_back_from_authelia_leads_nowhere_else(app, home, started, make)
 def test_the_code_is_asked_for_there_too(home, outside, world) -> None:  # noqa: F811
     world.set_second_factor("ogretmen1", True)
     refused = password_sign_in(home, outside["home"], "ogretmen1")
-    assert refused.headers["location"] == f"{AUTH}/?" + urlencode({"kod": "1", "next": f"{START}/return"})
+    assert refused.headers["location"] == f"{AUTH}/?" + urlencode({"kod": "1", "next": f"{START}/return?next=%2Faccounts%2F"})
     assert home.get(START).status_code == 401
     password_sign_in(home, outside["home"], "ogretmen1", amr=("pwd", "otp", "mfa"))
     assert home.get(START).status_code == 200
 
 
 def test_whoever_must_add_a_code_does_it_in_the_dashboard(make, started, outside) -> None:
-    home = at(make(dataclasses.replace(started, oidc_mfa="everyone")), HOME)
-    assert password_sign_in(home, outside["home"], "ogretmen1").headers["location"] == through("/account/")
+    home = at(make(dataclasses.replace(started, oidc_mfa="everyone"), second_factor=object()), HOME)
+    assert password_sign_in(home, outside["home"], "ogretmen1").headers["location"] == "/account/"
+    assert home.get(f"{PANEL}/api/manage/me").json()["mustAddSecondFactor"] is True
     assert home.get(START).status_code == 401
 
 
@@ -205,7 +209,7 @@ def test_pins_go_when_someone_no_longer_works_here(make, started, world, directo
 def test_nothing_but_the_page_is_at_its_address(app, home) -> None:
     assert home.get("/").text == "start" and home.get("/_next/static/index.html").text == "asset"
     assert "frame-ancestors 'none'" in home.get("/").headers["content-security-policy"]
-    for path in ("/rooms/", "/index.html", "/api/manage/pcs", "/api/manage/files", "/api/manage/account", "/api/manage/connected/print",
+    for path in ("/rooms/", "/index.html", "/api/manage/pcs", "/api/manage/files", "/api/manage/account", "/api/manage/connected/none",
                  "/api/accounts/students", "/api/agent/wallpaper", "/api/signin/info", "/healthz", "/f/x/y", "/_mlab/check",
                  f"{HOME}//rooms/", "/_next/static/../../rooms/", "/_next/static/%2e%2e/%2e%2e/rooms/index.html"):
         assert home.get(path).status_code == 404, path

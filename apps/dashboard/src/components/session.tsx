@@ -20,6 +20,7 @@ type State =
 const PROBLEMS: Record<string, { title: string; text: string }> = {
   mfa: { title: "Doğrulama kodu gerekli", text: "Şifreden sonra telefonunuzdaki kodu da girin." },
   denied: { title: "Bu hesapla girilemez", text: "Yalnızca öğretmenler ve yöneticiler girebilir." },
+  app: { title: "Bu uygulamaya girilemez", text: "Hesabınıza açık değil." },
   cancelled: { title: "Giriş yapılmadı", text: "Giriş iptal edildi." },
   unavailable: { title: "Şu an giriş yapılamıyor", text: "Biraz sonra tekrar deneyin." },
   failed: { title: "Giriş tamamlanamadı", text: "Tekrar deneyin." },
@@ -49,13 +50,15 @@ export function SessionGate({ children, inside }: { children: ReactNode; inside?
   const [state, setState] = useState<State>({ status: "loading" })
   const { mutate } = useSWRConfig()
 
-  const start = useCallback(async () => {
+  const start = useCallback(async (asked = false) => {
     setState({ status: "loading" })
     try {
       const me = await signIn()
       await mutate("/me", me, { revalidate: false })
       setState({ status: "in" })
     } catch (error) {
+      // Signed in at another of our sites? It comes back here either way (ADR 0039).
+      if (!asked && error instanceof ApiError && error.elsewhere) return passwordSignIn(true)
       setState({ status: "failed", error })
     }
   }, [mutate])
@@ -69,11 +72,15 @@ export function SessionGate({ children, inside }: { children: ReactNode; inside?
 
   useEffect(() => {
     // Back from a password sign-in that didn't finish: say why, and take the code out of the address.
-    const problem = new URLSearchParams(window.location.search).get("giris")
+    const query = new URLSearchParams(window.location.search)
+    const problem = query.get("giris")
     if (problem) {
-      window.history.replaceState(null, "", window.location.pathname)
+      query.delete("giris")
+      window.history.replaceState(null, "", window.location.pathname + (query.size ? `?${query}` : ""))
+      // Nobody is signed in at the other sites either.
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setState({ status: "returned", problem })
+      if (problem === "none") void start(true)
+      else setState({ status: "returned", problem })
       return
     }
     // Sign in once the page has loaded in the browser.
@@ -88,21 +95,25 @@ export function SessionGate({ children, inside }: { children: ReactNode; inside?
           <Spinner /> Giriş yapılıyor…
         </div>
       ) : state.status === "signed-out" ? (
-        <Gate icon={<LogInIcon />} title="Çıkış yaptınız" action="Yeniden giriş yap" onAction={start}>
+        <Gate icon={<LogInIcon />} title="Çıkış yaptınız" action="Yeniden giriş yap" onAction={() => void start()}>
           Okul bilgisayarında Windows hesabınız kullanılır.
+        </Gate>
+      ) : state.status === "returned" && state.problem === "app" ? (
+        <Gate icon={<LockKeyholeIcon />} title={PROBLEMS.app.title} action="Devam" onAction={() => void start()}>
+          {PROBLEMS.app.text}
         </Gate>
       ) : state.status === "returned" ? (
         <Gate
           icon={<KeyRoundIcon />}
           title={(PROBLEMS[state.problem] ?? PROBLEMS.failed).title}
           action={state.problem === "denied" ? "Başka hesapla giriş" : "Şifreyle giriş"}
-          onAction={passwordSignIn}
-          alt={{ label: "Tekrar dene", onClick: start }}
+          onAction={() => passwordSignIn()}
+          alt={{ label: "Tekrar dene", onClick: () => void start() }}
         >
           {(PROBLEMS[state.problem] ?? PROBLEMS.failed).text}
         </Gate>
       ) : (
-        <Failure error={state.error} retry={start} inside={inside} />
+        <Failure error={state.error} retry={() => void start()} inside={inside} />
       )}
     </div>
   )
@@ -118,7 +129,7 @@ function Failure({ error, retry, inside }: { error: unknown; retry: () => void; 
         icon={<LogInIcon />}
         title="Giriş yapın"
         action="Şifreyle giriş"
-        onAction={passwordSignIn}
+        onAction={() => passwordSignIn()}
         alt={school ? { label: "Windows hesabımla gir", onClick: () => windowsSignIn(school, inside) } : { label: "Tekrar dene", onClick: retry }}
       >
         {school ? "Windows hesabıyla giriş yalnızca okul bilgisayarlarında çalışır." : "Okul bilgisayarında giriş otomatiktir."}
@@ -137,7 +148,7 @@ function Failure({ error, retry, inside }: { error: unknown; retry: () => void; 
         title="Bu hesapla girilemez"
         action="Tekrar dene"
         onAction={retry}
-        alt={password ? { label: "Başka hesapla giriş", onClick: passwordSignIn } : undefined}
+        alt={password ? { label: "Başka hesapla giriş", onClick: () => passwordSignIn() } : undefined}
       >
         {error instanceof Error ? error.message : ""}
       </Gate>

@@ -600,6 +600,8 @@ export class ApiError extends Error {
     readonly received: number | null = null,
     /** From outside: the dashboard's address inside the school, where Windows signs people in (ADR 0036). */
     readonly school: string | null = null,
+    /** From outside: another of our sites may know this browser (ADR 0039). */
+    readonly elsewhere = false,
   ) {
     super(message)
   }
@@ -626,12 +628,15 @@ export async function signOut(): Promise<void> {
   }
 }
 
-/** Goes to Authelia to sign in with a username and password, then back to this page (ADR 0012). */
-export function passwordSignIn(): void {
+/**
+ * Goes to Authelia to sign in with a username and password, then back to this page (ADR 0012). Someone signed in at another
+ * of our sites comes back signed in, without Authelia (ADR 0039); `quiet`: only that, else back with ?giris=none.
+ */
+export function passwordSignIn(quiet = false): void {
   const next = window.location.pathname + window.location.search
   // A server route, not a page of this app: the browser must really load it to go on to Authelia.
   // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-  window.location.assign(`${BASE}/oidc/start?${new URLSearchParams({ next })}`)
+  window.location.assign(`${BASE}/oidc/start?${new URLSearchParams({ next, ...(quiet ? { quiet: "1" } : {}) })}`)
 }
 
 /** The same page at the dashboard's address inside the school, which signs in with Windows (ADR 0036). */
@@ -641,8 +646,8 @@ export function windowsSignIn(school: string, page?: string): void {
 }
 
 /**
- * Calls the API: paths are under /api/manage unless they start with /api/. A session lasts an
- * hour: on 401 it signs in again (without asking, on a school PC) and retries once.
+ * Calls the API: paths are under /api/manage unless they start with /api/. When the
+ * session is over (401) it signs in again (without asking, on a school PC) and retries once.
  */
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const url = path.startsWith("/api/") ? path : `${BASE}${path}`
@@ -762,7 +767,7 @@ async function parse<T>(res: Response): Promise<T> {
     // A file that can't be read comes back with each problem listed.
     const details = Array.isArray(body.errors) ? `: ${body.errors.slice(0, 5).join("; ")}` : ""
     throw new ApiError(res.status, (body.error ?? `${res.status} ${res.statusText}`) + details, body.password === true,
-      typeof body.received === "number" ? body.received : null, typeof body.school === "string" ? body.school : null)
+      typeof body.received === "number" ? body.received : null, typeof body.school === "string" ? body.school : null, body.elsewhere === true)
   }
   return body as T
 }

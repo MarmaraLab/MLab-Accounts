@@ -218,6 +218,7 @@ class Settings:
     oidc_client_secret: str = ""
     oidc_ca_file: str = ""
     oidc_mfa: str = "off"
+    keep_days: int = 30          # how long a device stays signed in without being used, if its user asked for that (ADR 0039)
     oidc_notice_file: str = ""
     # The same dashboard from outside the school (ADR 0022): its public address, and Authelia's.
     public_url: str = ""
@@ -312,6 +313,7 @@ class Settings:
             oidc_client_secret=e("MLAB_PCS_OIDC_CLIENT_SECRET", ""),
             oidc_ca_file=e("MLAB_PCS_OIDC_CA_FILE", "").strip(),
             oidc_mfa=e("MLAB_PCS_OIDC_MFA", "off").strip().lower() or "off",
+            keep_days=int(e("MLAB_PCS_KEEP_DAYS", "").strip() or 30),
             oidc_notice_file=e("MLAB_PCS_OIDC_NOTICE_FILE", "").strip(),
             public_url=e("MLAB_PCS_PUBLIC_URL", "").strip().rstrip("/").lower(),
             public_issuer=e("MLAB_PCS_PUBLIC_OIDC_ISSUER", "").strip().rstrip("/"),
@@ -550,6 +552,8 @@ class Settings:
                 errors.append(f"MLAB_PCS_OIDC_CA_FILE: no such file: {self.oidc_ca_file}")
             if self.oidc_mfa not in ("admins", "everyone", "off"):
                 errors.append("MLAB_PCS_OIDC_MFA must be admins, everyone or off")
+            if not 0 <= self.keep_days <= 90:
+                errors.append("MLAB_PCS_KEEP_DAYS must be 0-90 (0: nobody stays signed in)")
             if not self.dashboard_on:
                 errors.append("MLAB_PCS_OIDC_ISSUER needs the dashboard's groups (MLAB_PCS_ADMINS, ...)")
         if self.public_url or self.public_issuer:

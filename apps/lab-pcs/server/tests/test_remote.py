@@ -12,7 +12,8 @@ from mlab_pcs import cli, remote
 from mlab_pcs.app import create_app, handle_checkin, parse_report
 from mlab_pcs.config import Settings
 from mlab_pcs.db import iso, utc_now
-from mlab_pcs.manage import COOKIE, _hash
+from mlab_pcs.devices import hashed
+from mlab_pcs.manage import COOKIE
 
 from conftest import REALM, T0
 from test_manage import WRITE, clock, directory, sign_in, world  # noqa: F401 (fixtures)
@@ -38,8 +39,10 @@ def admin(on, world, auth, directory, clock) -> TestClient:
 
 
 def strengthen(db, client) -> None:
+    """As if they had just given a code."""
     with db.connect() as conn:
-        conn.execute("UPDATE web_session SET strong = 1 WHERE id_hash = ?", (_hash(client.cookies[COOKIE]),))
+        conn.execute("UPDATE device SET code_at = used_at WHERE id = (SELECT device FROM web_session WHERE id_hash = ?)",
+                     (hashed(client.cookies[COOKIE]),))
 
 
 def checkin(settings, db, now, pc=PC, version="0.15.0", **body):

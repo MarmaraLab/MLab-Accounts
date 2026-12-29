@@ -17,6 +17,7 @@ from mlab_pcs.config import Settings
 from mlab_pcs.oidc import Oidc, safe_next
 from mlab_pcs.staff import Person
 
+from browser import journey
 from test_manage import FakeDirectory, client, clock, world  # noqa: F401 (fixtures)
 
 ISSUER = "https://auth.example.test:9091"
@@ -106,12 +107,8 @@ def test_the_teacher_program_may_open_authelia(web: TestClient) -> None:
     assert web.get("/api/manage/app").json() == {"origins": [ISSUER]}  # no session needed
 
 
-def password_sign_in(web: TestClient, authelia: FakeAuthelia, username: str, amr=("pwd",), next_path="/accounts/"):
-    start = web.get("/api/manage/oidc/start", params={"next": next_path})
-    assert start.status_code == 303
-    code = authelia.authorize(start.headers["location"], username, list(amr))
-    state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
-    return web.get("/api/manage/oidc/callback", params={"code": code, "state": state})
+def password_sign_in(web: TestClient, authelia: FakeAuthelia, username: str, amr=("pwd",), next_path="/accounts/", keep=None):
+    return journey(web, "/api/manage/oidc/start?" + urlencode({"next": next_path, "direct": "1"}), username, amr, authelia, keep)
 
 
 def asked_for_a_code(path: str = "/accounts/") -> str:
@@ -137,7 +134,7 @@ def test_a_teacher_signs_in_with_a_password_and_lands_where_they_were(web: TestC
     code = authelia.authorize(start.headers["location"], "ogretmen1", ["pwd"])
     done = web.get("/api/manage/oidc/callback", params={"code": code, "state": q["state"][0]})
     assert done.status_code == 303 and done.headers["location"] == "/rooms/"
-    assert "SameSite=strict" in done.headers["set-cookie"]
+    assert "SameSite=lax" in done.headers["set-cookie"]
     me = web.get("/api/manage/me").json()
     assert (me["account"], me["role"]) == ("ogretmen1", "teacher")
 

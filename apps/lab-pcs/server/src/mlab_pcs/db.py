@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -352,6 +352,34 @@ INSERT INTO web_session (id_hash, account, name, role, accounts, created_at, exp
     SELECT id_hash, account, name, role, accounts, created_at, expires_at, password, limited, app, strong FROM web_session_22;
 DROP TABLE web_session_22
 """,
+    23: """
+DROP TABLE web_session;
+CREATE TABLE device (                         -- a sign-in in one browser (ADR 0039), rebuilt from what sessions had: everyone signs in once more
+    id           TEXT PRIMARY KEY,
+    account      TEXT NOT NULL COLLATE NOCASE,
+    name         TEXT NOT NULL,
+    role         TEXT CHECK (role IN ('admin', 'teacher', 'student')),   -- NULL: only manages accounts
+    accounts     INTEGER NOT NULL DEFAULT 0,
+    label        TEXT NOT NULL,               -- the browser and system
+    kept         INTEGER NOT NULL DEFAULT 0,  -- 1: stays signed in
+    password     INTEGER NOT NULL DEFAULT 0,  -- 1: through Authelia, so signing out ends its session too
+    limited      INTEGER NOT NULL DEFAULT 0,  -- 1: must turn a second factor on before anything else
+    created_at   TEXT NOT NULL,
+    used_at      TEXT NOT NULL,
+    expires_at   TEXT NOT NULL,
+    code_at      TEXT,                        -- when a second factor was last given here
+    password_set TEXT NOT NULL DEFAULT '',    -- AD's pwdLastSet then: another value ends the sign-in
+    checked_at   TEXT NOT NULL                -- when AD was last asked about them
+);
+CREATE INDEX device_account ON device (account);
+CREATE TABLE web_session (                    -- a device's cookie for one site: it holds the ID, this table its hash
+    id_hash    TEXT PRIMARY KEY,
+    device     TEXT NOT NULL REFERENCES device (id) ON DELETE CASCADE,
+    app        TEXT NOT NULL,                 -- empty for the dashboard, or the start page or a connected app
+    created_at TEXT NOT NULL
+);
+CREATE INDEX web_session_device ON web_session (device)
+""",
 }
 
 
@@ -479,16 +507,43 @@ class ActivityLookup:
     rows: int
 
 
+STRONG = timedelta(hours=12)                 # how long a second factor counts for what needs one (ADR 0039)
+
+
 @dataclass(frozen=True)
-class WebSession:
+class Device:
+    """A sign-in in one browser (ADR 0039)."""
+    id: str
     account: str
     name: str
-    role: str | None                         # admin, teacher, or None: no lab PC role
+    role: str | None
+    accounts: bool
+    label: str
+    kept: bool
+    password: bool
+    limited: bool
+    created_at: str
+    used_at: str
     expires_at: str
-    accounts: bool = False                   # an account admin (ADR 0010)
-    password: bool = False                   # signed in with a password through Authelia (ADR 0012)
-    limited: bool = False                    # must turn a second factor on before anything else (ADR 0026)
-    strong: bool = False                     # signed in with a second factor, or turned one on in this session
+    code_at: str | None
+    password_set: str
+    checked_at: str
+
+
+@dataclass(frozen=True)
+class WebSession:
+    """A device's cookie at one site, with whose device it is."""
+    account: str
+    name: str
+    role: str | None                         # admin, teacher, student, or None: no lab PC role
+    accounts: bool                           # an account admin (ADR 0010)
+    password: bool                           # signed in with a password through Authelia (ADR 0012)
+    limited: bool                            # must turn a second factor on before anything else (ADR 0026)
+    strong: bool                             # gave a second factor within STRONG
+    device: str
+    kept: bool
+    used_at: str
+    checked_at: str
 
     @property
     def master(self) -> bool:
@@ -886,7 +941,7 @@ class Database:
                              (new_username, username, iso(at)))
                 conn.execute("UPDATE change SET by = ? WHERE by = ? COLLATE NOCASE AND at <= ?", (new_username, username, iso(at)))
             # In connected apps and on the start page (ADR 0038): under the new name they sign in again.
-            conn.execute("DELETE FROM web_session WHERE account = ? COLLATE NOCASE AND created_at <= ?", (username, iso(at)))
+            conn.execute("DELETE FROM device WHERE account = ? AND created_at <= ?", (username, iso(at)))
         return True
 
     def changed_accounts(self) -> list[str]:
@@ -976,7 +1031,7 @@ class Database:
             conn.execute("DELETE FROM account_change WHERE at < ?", (iso(before),))
             conn.execute("DELETE FROM activity_lookup WHERE at < ?", (iso(now - timedelta(days=LOOKUP_DAYS)),))
             conn.execute("DELETE FROM change WHERE at < ?", (iso(now - timedelta(days=LOOKUP_DAYS)),))
-            conn.execute("DELETE FROM web_session WHERE expires_at < ?", (iso(now),))
+            conn.execute("DELETE FROM device WHERE expires_at < ?", (iso(now),))
         return removed
 
     # --- Dashboard (ADR 0009) ------------------------------------------------------------
@@ -1168,50 +1223,93 @@ class Database:
             rows = conn.execute("SELECT room FROM room_teacher WHERE account = ? ORDER BY room", (account,)).fetchall()
         return [row[0] for row in rows]
 
-    def add_web_session(self, id_hash: str, account: str, name: str, role: str | None, now: datetime,
-                        expires: datetime, accounts: bool = False, password: bool = False, limited: bool = False,
-                        app: str = "", strong: bool = False) -> None:
-        """app: the connected app it's for (ADR 0028), or the start page (ADR 0037); empty: the dashboard."""
+    def put_device(self, d: Device) -> None:
         with self.connect() as conn:
-            conn.execute("INSERT INTO web_session (id_hash, account, name, role, accounts, password, limited, app, created_at, "
-                         "expires_at, strong) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                         (id_hash, account, name, role, int(accounts), int(password), int(limited), app, iso(now),
-                          iso(expires), int(strong)))
+            fields = d.__dict__
+            conn.execute(f"INSERT INTO device ({', '.join(fields)}) VALUES ({', '.join('?' * len(fields))}) ON CONFLICT (id) DO UPDATE SET "
+                         + ", ".join(f"{name} = excluded.{name}" for name in fields if name != "id"), tuple(fields.values()))
+
+    def device(self, device: str) -> Device | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM device WHERE id = ?", (device,)).fetchone()
+        return _device(row) if row else None
+
+    def devices(self, account: str | None = None) -> list[Device]:
+        """One account's, or everyone's; the last used first."""
+        with self.connect() as conn:
+            return [_device(row) for row in conn.execute(
+                "SELECT * FROM device WHERE ?1 IS NULL OR account = ?1 ORDER BY used_at DESC, created_at DESC", (account,))]
+
+    def add_web_session(self, id_hash: str, device: str, app: str, now: datetime) -> bool:
+        """app: the connected app it's for (ADR 0028), or the start page (ADR 0037); empty: the dashboard. The device's
+        older cookie for the same site ends. False: there's no such device."""
+        with self.connect() as conn:
+            if not conn.execute("SELECT 1 FROM device WHERE id = ?", (device,)).fetchone():
+                return False
+            conn.execute("DELETE FROM web_session WHERE device = ? AND app = ?", (device, app))
+            conn.execute("INSERT INTO web_session (id_hash, device, app, created_at) VALUES (?, ?, ?, ?)", (id_hash, device, app, iso(now)))
+        return True
 
     def web_session(self, id_hash: str, now: datetime, app: str = "") -> WebSession | None:
         with self.connect() as conn:
-            row = conn.execute("SELECT account, name, role, expires_at, accounts, password, limited, strong FROM web_session "
-                               "WHERE id_hash = ? AND expires_at > ? AND app = ?", (id_hash, iso(now), app)).fetchone()
-        return WebSession(*row[:4], *map(bool, row[4:])) if row else None
+            row = conn.execute(
+                "SELECT d.*, s.app FROM web_session s JOIN device d ON d.id = s.device WHERE s.id_hash = ? AND s.app = ? "
+                "AND d.expires_at > ? AND (d.role IS NOT 'student' OR s.app != '')",   # students have none for the dashboard (ADR 0038)
+                (id_hash, app, iso(now))).fetchone()
+        if row is None:
+            return None
+        return WebSession(row["account"], row["name"], row["role"], bool(row["accounts"]), bool(row["password"]), bool(row["limited"]),
+                          bool(row["code_at"]) and row["code_at"] > iso(now - STRONG), row["id"], bool(row["kept"]), row["used_at"],
+                          row["checked_at"])
 
     def end_web_session(self, id_hash: str) -> None:
         with self.connect() as conn:
             conn.execute("DELETE FROM web_session WHERE id_hash = ?", (id_hash,))
 
-    def accounts_with_role(self, role: str) -> list[str]:
-        """Who has a session with that role."""
+    def end_device(self, device: str, account: str | None = None) -> bool:
+        """account: only if it's theirs."""
         with self.connect() as conn:
-            return [account for account, in conn.execute("SELECT DISTINCT account FROM web_session WHERE role = ?", (role,))]
+            return conn.execute("DELETE FROM device WHERE id = ?1 AND (?2 IS NULL OR account = ?2)", (device, account)).rowcount > 0
 
-    def end_app_sessions(self, account: str) -> None:
-        """Those in connected apps (ADR 0028) and on the start page (ADR 0037)."""
+    def end_devices(self, account: str, keep: str = "", kept_too: bool = True) -> int:
+        """Ends an account's sign-ins, but for one. kept_too: also those that were to stay signed in."""
         with self.connect() as conn:
-            conn.execute("DELETE FROM web_session WHERE account = ? COLLATE NOCASE AND app != ''", (account,))
+            return conn.execute("DELETE FROM device WHERE account = ? AND id != ? AND (? OR NOT kept)", (account, keep, kept_too)).rowcount
 
-    def lift_limit(self, id_hash: str) -> None:
+    def touch_device(self, device: str, now: datetime, expires: datetime | None) -> None:
         with self.connect() as conn:
-            conn.execute("UPDATE web_session SET limited = 0, strong = 1 WHERE id_hash = ?", (id_hash,))
+            conn.execute("UPDATE device SET used_at = ?, expires_at = coalesce(?, expires_at) WHERE id = ?",
+                         (iso(now), expires and iso(expires), device))
+
+    def checked_device(self, device: str, name: str, role: str | None, accounts: bool, password_set: str, now: datetime) -> None:
+        with self.connect() as conn:
+            conn.execute("UPDATE device SET name = ?, role = ?, accounts = ?, password_set = ?, checked_at = ? WHERE id = ?",
+                         (name, role, int(accounts), password_set, iso(now), device))
+
+    def accounts_to_check(self, before: datetime, limit: int) -> list[str]:
+        with self.connect() as conn:
+            return [account for account, in conn.execute(
+                "SELECT account FROM device WHERE checked_at <= ? GROUP BY account ORDER BY min(checked_at) LIMIT ?", (iso(before), limit))]
+
+    def prune_devices(self, now: datetime) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM device WHERE expires_at <= ?", (iso(now),))
+
+    def gave_code(self, device: str, now: datetime) -> None:
+        """A second factor was given in this sign-in, or turned on in it."""
+        with self.connect() as conn:
+            conn.execute("UPDATE device SET limited = 0, code_at = ? WHERE id = ?", (iso(now), device))
+
+    def new_password(self, device: str) -> None:
+        """Its owner changed the password there. AD's new date isn't known yet: the next look at AD brings it."""
+        with self.connect() as conn:
+            conn.execute("UPDATE device SET password_set = '' WHERE id = ?", (device,))
 
     def web_sessions(self, now: datetime) -> dict[str, int]:
-        """How many sessions each account has open; accounts in lower case."""
+        """On how many devices each account is signed in; accounts in lower case."""
         with self.connect() as conn:
-            return dict(conn.execute("SELECT LOWER(account), COUNT(*) FROM web_session WHERE expires_at > ? GROUP BY 1",
+            return dict(conn.execute("SELECT LOWER(account), COUNT(*) FROM device WHERE expires_at > ? GROUP BY 1",
                                      (iso(now),)).fetchall())
-
-    def end_other_web_sessions(self, account: str, keep_hash: str = "") -> int:
-        with self.connect() as conn:
-            return conn.execute("DELETE FROM web_session WHERE account = ? COLLATE NOCASE AND id_hash != ?",
-                                (account, keep_hash)).rowcount
 
     # --- The start page's pins (ADR 0037) ------------------------------------------------------
 
@@ -1246,7 +1344,7 @@ class Database:
             conn.execute("INSERT INTO profile (account, second_factor, decided) VALUES (?, ?, 1) ON CONFLICT (account) "
                          "DO UPDATE SET second_factor = excluded.second_factor, decided = 1", (account, int(on)))
             if not on:
-                conn.execute("UPDATE web_session SET strong = 0 WHERE account = ? COLLATE NOCASE", (account,))
+                conn.execute("UPDATE device SET code_at = NULL WHERE account = ?", (account,))
 
     def found_second_factor(self, account: str) -> bool:
         """Authelia has one for this account. It counts unless someone has set it here: an admin who takes a lost
@@ -1438,6 +1536,10 @@ class Database:
                                   (pc, pc)):
                 out.setdefault(r["pc"], []).append(InstalledApp(r["key"], r["name"], r["version"], r["publisher"]))
         return out
+
+
+def _device(row: sqlite3.Row) -> Device:
+    return Device(**{k: bool(row[k]) if k in ("accounts", "kept", "password", "limited") else row[k] for k in row.keys()})
 
 
 def _remote(row: sqlite3.Row) -> RemoteCommand:

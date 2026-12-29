@@ -94,6 +94,14 @@ class SecondFactor:
         await self._leave(waiting.visit)
         return True
 
+    async def check(self, account: str, password: str, code: str) -> None:
+        """Whether both are right now, for something that takes a code given recently (ADR 0039)."""
+        visit = await self._sign_in(account, password)
+        ok, _ = await self._ask(visit, "POST", "/api/secondfactor/totp", {"token": code})
+        await self._leave(visit)
+        if not ok:
+            raise WrongCode
+
     async def remove(self, account: str, password: str, code: str) -> None:
         """Turns it off, with the password and a code: someone who only has the password can't."""
         visit = await self._sign_in(account, password)

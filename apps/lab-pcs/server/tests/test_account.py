@@ -20,6 +20,7 @@ from mlab_pcs.secondfactor import WAIT, SecondFactor
 from mlab_pcs.staff import Person
 
 from test_manage import clock, sign_in, world  # noqa: F401 (fixtures)
+from test_remote import strengthen
 from test_oidc import (  # noqa: F401
     ISSUER, FakeAuthelia, FakeDirectory, directory, password_settings, password_sign_in,
 )
@@ -285,9 +286,11 @@ def staffed(password_settings, world, auth, clock, directory, page):  # noqa: F8
     app = create_app(s, world, auth, now=clock, directory=directory, passwords=FakePasswords(),
                      second_factor=SecondFactor(s, transport=httpx.MockTransport(page.handle)))
 
-    def client(account: str) -> TestClient:
+    def client(account: str, code: bool = False) -> TestClient:
         web = TestClient(app, base_url="https://pcs.example.test:8443", headers=WRITE)
         assert sign_in(web, account).status_code == 200
+        if code:
+            strengthen(world, web)
         return web
     return client
 
@@ -315,6 +318,8 @@ def test_a_lost_phones_code_is_taken_off_with_the_admins_password(staffed, world
     world.set_second_factor("ogretmen1", True)
     teacher, web = staffed("ogretmen1"), staffed("bt-yonetici")
     off = lambda account, **body: web.request("DELETE", f"{MASTER}/{account}/second-factor", json=body)  # noqa: E731
+    assert code_of(off("ogretmen1", password="yonetici-1234")) == (403, "strong")   # and a code given recently (ADR 0039)
+    strengthen(world, web)
     assert code_of(off("ogretmen1")) == (403, "wrong") and code_of(off("ogretmen1", password="yanlis")) == (403, "wrong")
     assert world.second_factor("ogretmen1") and teacher.get("/api/manage/me").status_code == 200
     assert off("Ogretmen1", password="yonetici-1234").status_code == 200
@@ -326,7 +331,7 @@ def test_a_lost_phones_code_is_taken_off_with_the_admins_password(staffed, world
 
 def test_wrong_passwords_there_are_limited(staffed, world) -> None:  # noqa: F811
     world.set_second_factor("ogretmen1", True)
-    web = staffed("bt-yonetici")
+    web = staffed("bt-yonetici", code=True)
     tries = [web.request("DELETE", f"{MASTER}/ogretmen1/second-factor", json={"password": "yanlis"}).status_code
              for _ in range(6)]
     assert tries == [403] * 5 + [429]
@@ -360,7 +365,7 @@ def test_whoever_must_have_one_gets_nothing_else_until_then(password_settings, w
         path = getattr(route, "path", "")
         if path.startswith(("/api/manage/", "/api/accounts")) and "GET" in (route.methods or ()) and path not in allowed \
                 and not path.startswith(("/api/manage/oidc", "/api/manage/login", "/api/manage/app",
-                                         "/api/manage/start-page/return",
+                                         "/api/manage/start-page/return", "/api/manage/handover",
                                          "/api/manage/connected")):   # only redirects: the other address asks
             address = path.replace(":path", "").replace(":int", "")
             for name in ("{path}", "{id}", "{app}", "{name}", "{account}", "{room}", "{pc}", "{kb}", "{host}"):

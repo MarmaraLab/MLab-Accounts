@@ -1,18 +1,15 @@
 """The door to other apps on this server that have no accounts of their own (ADR 0028).
 
 nginx (deploy/web) asks `/_mlab/check` before every request to an app and passes on who it is, in headers it sets
-itself. Whoever isn't signed in goes through the same sign-in as the dashboard's (ADR 0012), at the app's own address
-and with a client of its own in Authelia: already signed in there, nobody types a password again.
+itself. Whoever has no session there is looked for at the dashboard and the start page first, and gets in without a
+password if they're signed in at one of them (ADR 0039). If not, they sign in there and come back.
 
 A session here is for one app only: the dashboard's cookie doesn't open an app, nor an app's the dashboard."""
 
 from __future__ import annotations
 
-import hashlib
 import logging
-import secrets
-from collections.abc import Callable, Mapping
-from datetime import datetime, timedelta
+from collections.abc import Mapping
 from urllib.parse import quote, urlencode
 
 from starlette.concurrency import run_in_threadpool
@@ -23,16 +20,18 @@ from starlette.routing import Route
 from mlab_pcs import admission
 from mlab_pcs.config import ConnectedApp, Settings
 from mlab_pcs.db import Database
+from mlab_pcs.devices import COOKIE_AGE, Devices
+from mlab_pcs.handover import FLOW_SECONDS, GIVE, Handovers, Site, cookie
 from mlab_pcs.oidc import Oidc, OidcError, safe_next
-from mlab_pcs.staff import Directory, DirectoryError
+from mlab_pcs.staff import Directory
 
 log = logging.getLogger(__name__)
 
 PREFIX = "/_mlab"                       # on every app's address; nginx sends it here
 CALLBACK = f"{PREFIX}/callback"
+ARRIVE = f"{PREFIX}/arrive"             # back from the sites that may know them, with a ticket or without
 COOKIE = "__Host-mlab_app"
 FLOW_COOKIE = "__Host-mlab_app_signin"  # binds a sign-in to the browser that started it
-LIFETIME = timedelta(hours=1)           # then roles are read again; Authelia still knows them, so nobody notices
 NEXT = "x-mlab-next"                    # where they were going, from nginx: it can't put it in an address safely
 NO_STORE = {"Cache-Control": "no-store"}
 
@@ -47,22 +46,27 @@ def open_address(settings: Settings, app: ConnectedApp, public: bool, path: str 
     return f"{settings.app_side(app, public).dashboard_url}{PREFIX}/start?" + urlencode({"next": safe_next(path)})
 
 
-def end_lost_students(db: Database, directory: Directory) -> None:
-    """Ends the sessions, the start page's included, of students who couldn't sign in again now (ADR 0038): disabled, or with a new temporary password."""
-    try:
-        for account in db.accounts_with_role(admission.STUDENT):
-            if admission.as_student(directory.lookup(account)) is None:
-                db.end_app_sessions(account)
-                log.info("Ended %s's sessions: they can't sign in now", account)
-    except DirectoryError as e:   # they end within the hour anyway
-        log.warning("Checking students' sessions: %s", e)
+def holders(settings: Settings, public: bool) -> list[Site]:
+    """The sites where people sign in, on one side. Students can only at the start page (ADR 0038)."""
+    home = [Site(admission.HOME_SITE, True)] if public and settings.home_url else []
+    return [*home, Site(admission.PANEL_SITE, public)]
 
 
-def routes(settings: Settings, db: Database, directory: Directory | None, now: Callable[[], datetime],
-           clients: Mapping[tuple[str, bool], Oidc]) -> list[Route]:
+def address(settings: Settings, site: Site) -> str:
+    if site.name == admission.HOME_SITE:
+        return settings.home_url
+    if site.name == admission.PANEL_SITE:
+        return settings.public_url if site.public else settings.dashboard_url
+    app = next(a for a in settings.connected if a.id == site.name)
+    return app.public_url if site.public else app.url
 
-    def hashed(token: str) -> str:
-        return hashlib.sha256(token.encode()).hexdigest()
+
+def back_to(settings: Settings, site: Site, arrive: str, state: str, ticket: str | None = None) -> str:
+    return address(settings, site) + arrive + "?" + urlencode({"state": state} | ({"ticket": ticket} if ticket else {}))
+
+
+def routes(settings: Settings, db: Database, directory: Directory | None, clients: Mapping[tuple[str, bool], Oidc],
+           devices: Devices, handovers: Handovers) -> list[Route]:
 
     def dashboard(public: bool) -> Settings:
         return settings.public_side() if public else settings
@@ -86,7 +90,7 @@ def routes(settings: Settings, db: Database, directory: Directory | None, now: C
     async def check(request: Request) -> Response:
         """For nginx: 204 and who it is, or 401. Never a redirect: nginx decides what the browser gets."""
         found, token = settings.connected_at(request.headers.get("host")), request.cookies.get(COOKIE)
-        session = await run_in_threadpool(db.web_session, hashed(token), now(), found[0].id) if found and token else None
+        session = await run_in_threadpool(devices.session, token, found[0].id) if found else None
         # The rule again: a cookie copied from the inside address mustn't let a student in at the public one.
         if session is None or not admission.may_use_app(found[0], session.role, found[1]):
             return Response(status_code=401, headers=NO_STORE)
@@ -101,13 +105,62 @@ def routes(settings: Settings, db: Database, directory: Directory | None, now: C
         path = safe_next(request.headers.get(NEXT) or request.query_params.get("next"))
         if path.startswith(PREFIX):
             path = "/"
+        ask = holders(settings, public)
+        state = handovers.begin(Site(app.id, public), path, ask)
+        response = RedirectResponse(address(settings, ask[0]) + GIVE + "?" + urlencode({"state": state}), 303, headers=NO_STORE)
+        remember(response, state, cookie(state))
+        return response
+
+    async def arrive(request: Request) -> Response:
+        found, q = settings.connected_at(request.headers.get("host")), request.query_params
+        if found is None:
+            return gone()
+        (app, public), site, state = found, Site(found[0].id, found[1]), q.get("state", "")
+        flow = handovers.finish(state, request.cookies.get(cookie(state)), site)
+        device = handovers.take(q.get("ticket", ""), state, site)
+        if flow is None:
+            log.warning("Going on to %s failed: not this browser's, or too late", app.id)
+            return to(f"{dashboard(public).dashboard_url}/?giris=failed")
+        given = await run_in_threadpool(devices.hand_on, device, app.id) if device else None
+        if given is None:
+            response = await sign_in(app, public, flow.next)
+        else:
+            token, session = given
+            log.info("On to %s: %s (%s)", app.id, session.account, session.role)
+            response = enter(flow.next, token, session.kept)
+        response.delete_cookie(cookie(state), path="/", secure=True, httponly=True, samesite="lax")
+        return response
+
+    async def sign_in(app: ConnectedApp, public: bool, path: str) -> Response:
+        """Nobody knows them: at a site that keeps sign-ins, so that the next app is open too. Where students may come in but
+        have no such site, at the app itself."""
+        if not alone(app, public):
+            return to(at_holder(app, public, path))
         try:
             url, state = await clients[app.id, public].start(path)
         except OidcError as e:
             log.error("Sign-in to %s: Authelia can't be reached: %s", app.id, e)
             return to(f"{dashboard(public).dashboard_url}/?giris=unavailable")
         response = RedirectResponse(url, 303, headers=NO_STORE)
-        response.set_cookie(FLOW_COOKIE, state, max_age=600, path="/", secure=True, httponly=True, samesite="lax")
+        remember(response, state)
+        return response
+
+    def alone(app: ConnectedApp, public: bool) -> bool:
+        return admission.may_use_app(app, admission.STUDENT, public) and not (public and settings.home_url)
+
+    def at_holder(app: ConnectedApp, public: bool, path: str, keep: bool = False) -> str:
+        query = {"next": f"/api/manage/connected/{app.id}?" + urlencode({"next": path}), "direct": "1"}
+        if word := handovers.promise(keep):
+            query["k"] = word
+        return address(settings, holders(settings, public)[0]) + "/api/manage/oidc/start?" + urlencode(query)
+
+    def remember(response: Response, state: str, name: str = FLOW_COOKIE) -> None:
+        response.set_cookie(name, state, max_age=FLOW_SECONDS, path="/", secure=True, httponly=True, samesite="lax")
+
+    def enter(path: str, token: str, kept: bool) -> Response:
+        response = to(path)
+        # Lax: a link to the app from elsewhere, such as an email, should open it.
+        response.set_cookie(COOKIE, token, max_age=COOKIE_AGE if kept else None, path="/", secure=True, httponly=True, samesite="lax")
         return response
 
     async def callback(request: Request) -> Response:
@@ -129,41 +182,31 @@ def routes(settings: Settings, db: Database, directory: Directory | None, now: C
         person = verdict.person
         if verdict.answer in (admission.FAILED, admission.UNAVAILABLE):
             return to(f"{home}/?giris={verdict.answer}")
-        if verdict.answer == admission.CODE:
-            # Our sign-in page asks for the code and goes on to the dashboard's address, which sends them back here.
-            again = f"/api/manage/connected/{app.id}?" + urlencode({"next": path})
-            return to(f"{side.oidc_issuer}/?" + urlencode({"kod": "1", "next": again}))
-        if verdict.answer == admission.MUST_ADD:
-            return to(f"{home}/api/manage/oidc/start?" + urlencode({"next": "/account/"}))
         if person is None or not admission.may_use_app(app, person.role, public):
             log.info("Sign-in to %s refused for %s", app.id, who.username)
             return to(signout(public, "/?giris=denied"))
-        if old := request.cookies.get(COOKIE):
-            await run_in_threadpool(db.end_web_session, hashed(old))
-        token, begin = secrets.token_urlsafe(32), now()
-        await run_in_threadpool(db.add_web_session, hashed(token), person.account, person.name, person.role, begin,
-                                begin + LIFETIME, person.accounts, True, False, app.id)
-        log.info("Sign-in to %s: %s (%s)", app.id, person.account, person.role)
-        response = to(path)
-        # Lax: a link to the app from elsewhere, such as an email, should open it.
-        response.set_cookie(COOKIE, token, max_age=int(LIFETIME.total_seconds()), path="/", secure=True, httponly=True,
-                            samesite="lax")
-        return response
+        if person.role != admission.STUDENT:
+            # Staff sign in where the other apps can find them. Authelia has just let them in, so it doesn't ask again;
+            # whether a code is needed is settled there.
+            return to(at_holder(app, public, path, who.keep))
+        token, session = await run_in_threadpool(lambda: devices.open(
+            person, app.id, password=True, kept=who.keep, agent=request.headers.get("user-agent"), old=request.cookies.get(COOKIE)))
+        log.info("Sign-in to %s: %s (%s)", app.id, session.account, session.role)
+        return enter(path, token, session.kept)
 
     async def leave(request: Request) -> Response:
-        """Signs out everywhere: on a borrowed computer, the dashboard may be open in the next tab."""
+        """Signs this browser out of everything: on a borrowed computer, the dashboard may be open in the next tab."""
         found = settings.connected_at(request.headers.get("host"))
         if found is None:
             return gone()
         if request.headers.get("sec-fetch-site", "same-origin") != "same-origin":
             return Response(status_code=403)   # another site's link shouldn't sign anyone out
-        if token := request.cookies.get(COOKIE):
-            session = await run_in_threadpool(db.web_session, hashed(token), now(), found[0].id)
-            if session:
-                await run_in_threadpool(db.end_other_web_sessions, session.account)
+        if session := await run_in_threadpool(devices.session, request.cookies.get(COOKIE), found[0].id):
+            await run_in_threadpool(devices.leave, session)
         response = to(signout(found[1], left(*found)))
         response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="lax")
         return response
 
     return [Route(f"{PREFIX}/check", check, methods=["GET"]), Route(f"{PREFIX}/start", start, methods=["GET"]),
-            Route(CALLBACK, callback, methods=["GET"]), Route(f"{PREFIX}/signout", leave, methods=["GET"])]
+            Route(ARRIVE, arrive, methods=["GET"]), Route(CALLBACK, callback, methods=["GET"]),
+            Route(f"{PREFIX}/signout", leave, methods=["GET"])]

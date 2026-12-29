@@ -44,18 +44,20 @@ class OidcError(Exception):
     """A sign-in that can't finish. The message is for the log, not the user."""
 
 
-@dataclass(frozen=True)
+@dataclass
 class Flow:
     nonce: str
     verifier: str
     next: str
     expires: float
+    keep: bool = False   # stay signed in on this device (ADR 0039)
 
 
 @dataclass(frozen=True)
 class SignedIn:
     username: str
     second_factor: bool   # Authelia says the user gave a second factor ("mfa" in amr)
+    keep: bool = False    # they asked to stay signed in on this device
 
 
 def safe_next(path: str | None) -> str:
@@ -78,7 +80,7 @@ class Oidc:
 
     # --- Starting -------------------------------------------------------------------------
 
-    async def start(self, next_path: str | None) -> tuple[str, str]:
+    async def start(self, next_path: str | None, keep: bool = False) -> tuple[str, str]:
         """The address to send the browser to, and the state to bind to it with a cookie."""
         about = await self._about()
         moment = self.now()
@@ -87,7 +89,7 @@ class Oidc:
         while len(self.flows) >= MAX_FLOWS:
             del self.flows[next(iter(self.flows))]
         state, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(3))
-        self.flows[state] = Flow(nonce, verifier, safe_next(next_path), moment + FLOW_SECONDS)
+        self.flows[state] = Flow(nonce, verifier, safe_next(next_path), moment + FLOW_SECONDS, keep)
         # RFC 7636 4.2: the S256 challenge is base64url(SHA-256(verifier)), without padding.
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
         query = urlencode({
@@ -96,6 +98,13 @@ class Oidc:
             "code_challenge": challenge, "code_challenge_method": "S256",
         })
         return f"{about['authorization_endpoint']}?{query}", state
+
+    def keep(self, state: str, keep: bool) -> bool:
+        """The sign-in page's choice to stay signed in, for a sign-in under way. False: it isn't one of these."""
+        if (flow := self.flows.get(state)) is None:
+            return False
+        flow.keep = keep
+        return True
 
     # --- Finishing ------------------------------------------------------------------------
 
@@ -123,7 +132,7 @@ class Oidc:
         if not isinstance(username, str) or not username:
             raise OidcError("userinfo has no preferred_username")
         amr = claims.get("amr") or []
-        return SignedIn(username, isinstance(amr, list) and "mfa" in amr), flow.next
+        return SignedIn(username, isinstance(amr, list) and "mfa" in amr, flow.keep), flow.next
 
     async def _check(self, id_token: str, about: dict[str, Any], nonce: str) -> dict[str, Any]:
         registry = jwt.JWTClaimsRegistry(

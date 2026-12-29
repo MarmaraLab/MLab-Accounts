@@ -47,7 +47,7 @@ export function NeedsCode() {
     <div className="flex flex-col items-start gap-3 text-sm">
       <p>Doğrulama koduyla giriş gerekli.</p>
       <div className="flex gap-2">
-        <Button size="sm" onClick={passwordSignIn}>Şifre ve kodla gir</Button>
+        <Button size="sm" onClick={() => passwordSignIn()}>Şifre ve kodla gir</Button>
         <Link href="/account/" className={buttonVariants({ size: "sm", variant: "outline" })}>Hesabım</Link>
       </div>
     </div>
