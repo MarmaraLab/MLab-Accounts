@@ -94,10 +94,30 @@ export async function temporaryPassword(username: string, password: string, next
   return { ok: false, code: answer?.code ?? "unavailable", message: answer?.error ?? "" }
 }
 
-/** The dashboard's own way in, which comes back here only if something is still missing. */
-export async function dashboardStart(path: string | null = null): Promise<string> {
+/** Where the dashboard is, and for how many days a device can stay signed in (0: not offered). */
+export async function info(): Promise<{ dashboard: string; keepDays: number }> {
   const res = await request("/api/signin/info")
   const answer = await res.json().catch(() => null)
   if (!res.ok || typeof answer?.dashboard !== "string") throw new SignInError("unavailable")
-  return `${answer.dashboard}/api/manage/oidc/start${path ? `?${new URLSearchParams({ next: path })}` : ""}`
+  return { dashboard: answer.dashboard, keepDays: Number(answer.keepDays) || 0 }
+}
+
+/**
+ * This device is to stay signed in (ADR 0039): tells the PC server for the sign-in that `redirect` finishes, or gets a word
+ * for the one that's still to start. Not worth stopping a sign-in for, so it never throws.
+ */
+export async function stay(redirect: string | null): Promise<string | null> {
+  try {
+    const state = redirect && new URL(redirect, window.location.href).searchParams.get("state")
+    const res = await request("/api/signin/keep", { keep: true, ...(state ? { state } : {}) }, { "X-MLab-Dashboard": "1" })
+    return (await res.json()).k ?? null
+  } catch {
+    return null
+  }
+}
+
+/** The dashboard's own way in, which comes back here only if something is still missing. `k`: from `stay`. */
+export async function dashboardStart(path: string | null, k: string | null): Promise<string> {
+  const query = new URLSearchParams({ ...(path ? { next: path } : {}), ...(k ? { k } : {}) })
+  return `${(await info()).dashboard}/api/manage/oidc/start${query.size ? `?${query}` : ""}`
 }

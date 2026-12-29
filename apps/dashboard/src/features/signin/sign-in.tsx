@@ -6,11 +6,13 @@ import Image from "next/image"
 import {
   dashboardStart,
   factors,
+  info,
   leave,
   level,
   sendCode,
   sendPassword,
   SignInError,
+  stay,
   temporaryPassword,
   type Flow,
   type Problem,
@@ -18,6 +20,7 @@ import {
 import { CodeInput } from "@/components/code-input"
 import { PasswordInput } from "@/components/password-input"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -69,12 +72,14 @@ export function SignIn() {
   const [password, setPassword] = useState("")
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [keep, setKeep] = useState(false)
+  const [offered, setOffered] = useState(false)
 
   /**
    * After a right password or code: on to the app, or to the dashboard if no app asked. The dashboard knows who
    * needs a code, not Authelia, and sends them back here with ?kod=1 for it (ADR 0026).
    */
-  const next = useCallback(async (redirect: string | null, waiting: Flow) => {
+  const next = useCallback(async (redirect: string | null, waiting: Flow, keep: boolean) => {
     const query = new URLSearchParams(window.location.search)
     if ((await level()) === 1 && (query.has("kod") || (!redirect && waiting.flow))) {
       const has = await factors()
@@ -82,7 +87,9 @@ export function SignIn() {
       if (has.key) return autheliaPage("/2fa/webauthn")
       return setStep("none")
     }
-    go(redirect ?? (await dashboardStart(query.get("next"))))
+    // `k`: they chose to stay signed in before the code was asked for.
+    const k = keep ? (query.get("k") ?? (await stay(redirect))) : null
+    go(redirect ?? (await dashboardStart(query.get("next"), k)))
   }, [])
 
   useEffect(() => {
@@ -94,10 +101,13 @@ export function SignIn() {
     const waiting = flowOf(query)
     void (async () => {
       try {
-        const now = await level()
+        // Without the PC server the password still works, for the apps that ask Authelia by themselves.
+        const [now, days] = await Promise.all([level(), info().then((i) => i.keepDays, () => 0)])
         setFlow(waiting)
+        setOffered(days > 0)
+        setKeep(query.has("k"))
         if (now === 0) setStep("password")
-        else await next(null, waiting)
+        else await next(null, waiting, query.has("k"))
       } catch {
         setStep("down")
       }
@@ -120,7 +130,7 @@ export function SignIn() {
     event.preventDefault()
     void run(async () => {
       try {
-        await next(await sendPassword(username.trim(), password, flow), flow)
+        await next(await sendPassword(username.trim(), password, flow), flow, keep)
         return false
       } catch (e) {
         if (problemOf(e) !== "wrong") throw e
@@ -143,7 +153,7 @@ export function SignIn() {
       }
       setPassword(value)
       try {
-        await next(await sendPassword(username.trim(), value, flow), flow)
+        await next(await sendPassword(username.trim(), value, flow), flow, keep)
       } catch (e) {
         // The new password is set; only the sign-in after it failed.
         setPassword("")
@@ -156,7 +166,7 @@ export function SignIn() {
   const checkCode = (code: string) =>
     run(async () => {
       try {
-        await next(await sendCode(code, flow), flow)
+        await next(await sendCode(code, flow), flow, keep)
       } catch (e) {
         if (problemOf(e) !== "wrong") throw e
         if ((await level()) === 0) {
@@ -220,6 +230,12 @@ export function SignIn() {
                   onChange={(e) => setPassword(e.target.value)}
                 />
               </div>
+              {offered && (
+                <Label className="font-normal">
+                  <Checkbox checked={keep} onCheckedChange={(on) => setKeep(on === true)} />
+                  Bu cihazda oturumum açık kalsın
+                </Label>
+              )}
               <Problem text={error} />
               <Submit busy={busy}>Giriş yap</Submit>
             </form>

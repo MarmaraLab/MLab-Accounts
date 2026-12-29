@@ -37,9 +37,9 @@ export interface Me {
   master: boolean
   /** Must turn a second factor on first; the server refuses everything else. */
   mustAddSecondFactor: boolean
-  /** Commands to PCs and temporary SSH (ADR 0032); usable only in a strong session. */
+  /** Commands to PCs and temporary SSH (ADR 0032); usable only while `strong`. */
   remote: boolean
-  /** Signed in with a second factor. */
+  /** A second factor was given on this device in the last hours (ADR 0039). */
   strong: boolean
 }
 
@@ -50,7 +50,7 @@ export interface MasterAccount {
   role: Role | null
   accounts: boolean
   secondFactor: boolean
-  /** Open dashboard sessions. */
+  /** The devices they're signed in on. */
   sessions: number
 }
 
@@ -74,6 +74,17 @@ export interface OwnAccount {
   password: boolean
   /** Whether a password sign-in needs a code; null when the server has no password sign-in. */
   secondFactor: boolean | null
+}
+
+/** A browser one is signed in in (ADR 0039). */
+export interface Device {
+  id: string
+  /** Its browser and system. */
+  label: string
+  usedAt: string
+  /** Stays signed in. */
+  kept: boolean
+  current: boolean
 }
 
 export interface NewSecondFactor {
@@ -602,6 +613,8 @@ export class ApiError extends Error {
     readonly school: string | null = null,
     /** From outside: another of our sites may know this browser (ADR 0039). */
     readonly elsewhere = false,
+    /** Which of the server's reasons it is, where a page acts on it. */
+    readonly code: string | null = null,
   ) {
     super(message)
   }
@@ -767,7 +780,7 @@ async function parse<T>(res: Response): Promise<T> {
     // A file that can't be read comes back with each problem listed.
     const details = Array.isArray(body.errors) ? `: ${body.errors.slice(0, 5).join("; ")}` : ""
     throw new ApiError(res.status, (body.error ?? `${res.status} ${res.statusText}`) + details, body.password === true,
-      typeof body.received === "number" ? body.received : null, typeof body.school === "string" ? body.school : null, body.elsewhere === true)
+      typeof body.received === "number" ? body.received : null, typeof body.school === "string" ? body.school : null, body.elsewhere === true, typeof body.code === "string" ? body.code : null)
   }
   return body as T
 }

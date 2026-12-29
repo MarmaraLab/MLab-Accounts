@@ -112,7 +112,7 @@ function TurnOff({ onClose, onChanged }: Props) {
   )
 }
 
-function useRequest() {
+export function useRequest() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   async function run(work: () => Promise<void>) {
@@ -167,7 +167,7 @@ function Form(props: {
   )
 }
 
-function PasswordField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+export function PasswordField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   return (
     <div className="grid gap-2">
       <Label htmlFor="factor-password">Şifreniz</Label>
@@ -184,7 +184,7 @@ function PasswordField({ value, onChange }: { value: string; onChange: (value: s
   )
 }
 
-function CodeField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+export function CodeField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   return (
     <div className="grid gap-2">
       <Label htmlFor="factor-code">Uygulamadaki 6 haneli kod</Label>

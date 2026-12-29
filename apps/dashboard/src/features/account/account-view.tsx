@@ -14,10 +14,11 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { Devices } from "@/features/account/devices"
 import { SecondFactorDialog } from "@/features/account/second-factor"
 import { squarePhoto } from "@/features/account/photo"
 
-/** One's own photo, password and second factor (ADR 0026). */
+/** One's own photo, password, second factor (ADR 0026) and devices (ADR 0039). */
 export function AccountView() {
   const me = useMe()
   const { data, error, mutate } = useSWR<OwnAccount>("/account")
@@ -59,6 +60,7 @@ export function AccountView() {
           </>
         )}
       </div>
+      <Devices />
       <OwnPasswordDialog open={open === "password"} onClose={() => setOpen(null)} />
       <SecondFactorDialog
         open={open === "second-factor"}

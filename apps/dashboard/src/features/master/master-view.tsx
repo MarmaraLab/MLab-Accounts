@@ -22,6 +22,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { NeedsCode } from "@/features/account/needs-code"
 import { Confirm } from "@/features/accounts/shared"
 
 const REQUIRED = { off: "Kod isteğe bağlı", admins: "Kod yöneticilere zorunlu", everyone: "Kod herkese zorunlu" }
@@ -99,7 +100,15 @@ export function MasterView() {
       {me.accounts.on && <HomesCard />}
       <Dialog open={taking !== null} onOpenChange={(open) => !open && setTaking(null)}>
         <DialogContent className="sm:max-w-sm">
-          {taking && <TakeOff member={taking} onClose={() => setTaking(null)} onDone={() => void mutate()} />}
+          {taking && !me.strong && (
+            <>
+              <DialogHeader>
+                <DialogTitle>{taking.name} için doğrulama kodunu kapat</DialogTitle>
+              </DialogHeader>
+              <NeedsCode />
+            </>
+          )}
+          {taking && me.strong && <TakeOff member={taking} onClose={() => setTaking(null)} onDone={() => void mutate()} />}
         </DialogContent>
       </Dialog>
       <Confirm

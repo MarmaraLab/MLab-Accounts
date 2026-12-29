@@ -15,7 +15,7 @@ from mlab_pcs.db import iso, utc_now
 from mlab_pcs.devices import hashed
 from mlab_pcs.manage import COOKIE
 
-from conftest import REALM, T0
+from conftest import REALM
 from test_manage import WRITE, clock, directory, sign_in, world  # noqa: F401 (fixtures)
 
 KEY = "ssh-ed25519 " + "A" * 68

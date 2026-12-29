@@ -1,21 +1,21 @@
 "use client"
 
 import { useState } from "react"
-import Link from "next/link"
 import useSWR from "swr"
 import { toast } from "sonner"
 import { CopyIcon } from "lucide-react"
 
-import { passwordSignIn, send, type Pc, type RemoteCommand, type RemoteSsh, type RemoteState } from "@/lib/api"
+import { ApiError, send, type Pc, type RemoteCommand, type RemoteSsh, type RemoteState } from "@/lib/api"
 import { formatClock, formatTime } from "@/lib/format"
 import { useMe } from "@/components/session"
 import { SimpleSelect } from "@/components/simple-select"
 import { LoadError, TableSkeleton } from "@/components/states"
 import { Badge } from "@/components/ui/badge"
-import { Button, buttonVariants } from "@/components/ui/button"
+import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
 import { Textarea } from "@/components/ui/textarea"
+import { NeedsCode } from "@/features/account/needs-code"
 
 const KEY = "mlab-ssh-public-key"
 const LIMITS = [
@@ -41,28 +41,14 @@ function failed(title: string, e: unknown) {
   toast.error(title, { description: e instanceof Error ? e.message : undefined })
 }
 
-/** What takes a session with a second factor, in one without. */
-export function NeedsCode() {
-  return (
-    <div className="flex flex-col items-start gap-3 text-sm">
-      <p>Doğrulama koduyla giriş gerekli.</p>
-      <div className="flex gap-2">
-        <Button size="sm" onClick={() => passwordSignIn()}>Şifre ve kodla gir</Button>
-        <Link href="/account/" className={buttonVariants({ size: "sm", variant: "outline" })}>Hesabım</Link>
-      </div>
-    </div>
-  )
-}
-
-/** Commands to one PC and temporary SSH (ADR 0032), for admins who signed in with a code. */
+/** Commands to one PC and temporary SSH (ADR 0032), for admins who gave a code in the last hours. */
 export function Remote({ pc }: { pc: Pc }) {
   const me = useMe()
   const path = `/pcs/${encodeURIComponent(pc.name)}`
   const { data, error, mutate } = useSWR<RemoteState>(me.strong ? `${path}/remote` : null, {
     refreshInterval: refreshAfter,
   })
-  if (!me.strong)
-    return <NeedsCode />
+  if (!me.strong || (error instanceof ApiError && error.code === "strong")) return <NeedsCode />
   if (error) return <LoadError error={error} />
   if (!data) return <TableSkeleton rows={3} />
   return (

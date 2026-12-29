@@ -15,7 +15,7 @@ import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogT
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Spinner } from "@/components/ui/spinner"
-import { NeedsCode } from "@/features/pcs/remote"
+import { NeedsCode } from "@/features/account/needs-code"
 
 const PATH = "/pc-admins"
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
@@ -96,7 +96,7 @@ export function PcAdmins({ pc }: { pc: Pc }) {
           <DialogHeader>
             <DialogTitle>Windows yöneticileri</DialogTitle>
           </DialogHeader>
-          <NeedsCode />
+          <NeedsCode onDone={() => setAsking(false)} />
         </DialogContent>
       </Dialog>
     </div>

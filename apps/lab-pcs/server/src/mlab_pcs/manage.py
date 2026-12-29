@@ -43,7 +43,7 @@ from mlab_pcs.handover import Handovers, Site
 from mlab_pcs.oidc import Oidc, OidcError, safe_next
 from mlab_pcs.passwords import MAX_LENGTH, MIN_LENGTH, Limiter, Passwords, Refused, Unavailable, WrongPassword
 from mlab_pcs.screens import Screens, ScreenError, VeyonKey, key_for
-from mlab_pcs.staff import ADMIN, TEACHER, Directory, DirectoryError, Person
+from mlab_pcs.staff import ADMIN, Directory, DirectoryError, Person
 
 log = logging.getLogger(__name__)
 
@@ -506,11 +506,14 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         return JSONResponse({"dashboard": side.dashboard_url, "keepDays": settings.keep_days}, headers={"Cache-Control": "no-store"})
 
     async def stay_signed_in(request: Request) -> Response:
-        """The sign-in page's checkbox (ADR 0039), for the sign-in Authelia is about to send back here."""
+        """The sign-in page's checkbox (ADR 0039), for the sign-in Authelia is about to send back here. Without a state there's
+        none yet: the answer's `k` goes to the one that will start."""
         if request.headers.get(WRITE_HEADER) != "1":
             return error(f"changes need the {WRITE_HEADER} header", 403)
         body = await _body(request) or {}
         state, keep = body.get("state"), body.get("keep")
+        if state is None and keep is True:
+            return JSONResponse(promise(settings.keep_days > 0))
         if not isinstance(state, str) or not isinstance(keep, bool):
             return error("state ve keep gerekli", 400)
         return JSONResponse({"ok": any([client.keep(state, keep and settings.keep_days > 0) for client in sign_ins])})

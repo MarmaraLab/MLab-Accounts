@@ -49,6 +49,14 @@ export function useSignOut() {
 export function SessionGate({ children, inside }: { children: ReactNode; inside?: string }) {
   const [state, setState] = useState<State>({ status: "loading" })
   const { mutate } = useSWRConfig()
+  // A page can stay open for weeks (ADR 0039): their roles may change meanwhile, or this device may be signed out from another.
+  useSWR<Me>(state.status === "in" ? "/me" : null, fetcher, {
+    refreshInterval: 10 * 60 * 1000,
+    revalidateOnMount: false,
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 401) setState({ status: "failed", error })
+    },
+  })
 
   const start = useCallback(async (asked = false) => {
     setState({ status: "loading" })
