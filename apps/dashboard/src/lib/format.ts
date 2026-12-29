@@ -14,6 +14,12 @@ export function formatTime(iso: string | null | undefined): string {
   return iso ? dateTime.format(new Date(iso)) : "—"
 }
 
+const dateOnly = new Intl.DateTimeFormat("tr-TR", { day: "numeric", month: "long", year: "numeric" })
+
+export function formatDate(iso: string): string {
+  return dateOnly.format(new Date(iso))
+}
+
 export function formatClock(iso: string): string {
   return timeOnly.format(new Date(iso))
 }

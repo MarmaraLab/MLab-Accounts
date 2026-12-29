@@ -20,6 +20,7 @@ type State =
 const PROBLEMS: Record<string, { title: string; text: string }> = {
   mfa: { title: "Doğrulama kodu gerekli", text: "Şifreden sonra telefonunuzdaki kodu da girin." },
   denied: { title: "Bu hesapla girilemez", text: "Yalnızca öğretmenler ve yöneticiler girebilir." },
+  passkey: { title: "Geçiş anahtarı geçersiz", text: "Şifrenizle girip Hesabım sayfasından yenisini ekleyin." },
   app: { title: "Bu uygulamaya girilemez", text: "Hesabınıza açık değil." },
   cancelled: { title: "Giriş yapılmadı", text: "Giriş iptal edildi." },
   unavailable: { title: "Şu an giriş yapılamıyor", text: "Biraz sonra tekrar deneyin." },

@@ -38,7 +38,7 @@ from mlab_pcs.accounts import Changes, Proxy
 from mlab_pcs.auth import Authenticator
 from mlab_pcs.config import ACTIVITY_KINDS, ROLE_NAMES, UPDATE_MODES, Settings, activity_kinds, activity_text, valid_room
 from mlab_pcs.db import MESSAGE_DAYS, Database, Message, Pc, Room, SharedFile, Wallpaper, WebSession, iso, parse_iso
-from mlab_pcs.devices import COOKIE_AGE, Devices
+from mlab_pcs.devices import COOKIE_AGE, Devices, label
 from mlab_pcs.handover import Handovers, Site
 from mlab_pcs.oidc import Oidc, OidcError, safe_next
 from mlab_pcs.passwords import MAX_LENGTH, MIN_LENGTH, Limiter, Passwords, Refused, Unavailable, WrongPassword
@@ -315,7 +315,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             return error("böyle bir sayfa yok", 404)
         q = request.query_params
         if "giris" in q:
-            path = "/?" + urlencode({"giris": q["giris"] if q["giris"] in ("denied", "mfa") else "failed"})
+            path = "/?" + urlencode({"giris": q["giris"] if q["giris"] in ("denied", "mfa", "passkey") else "failed"})
         else:
             path = "/" if "out" in q else "/api/manage/oidc/start?" + urlencode({"next": safe_next(q.get("next"))})
         return RedirectResponse(settings.home_url + path, 303, headers={"Cache-Control": "no-store"})
@@ -416,6 +416,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         person, limited = verdict.person, verdict.answer == admission.MUST_ADD
         if verdict.answer in (admission.FAILED, admission.UNAVAILABLE):
             return back("/", verdict.answer)
+        if verdict.answer == admission.PASSKEY:
+            return refuse(side, "passkey")
         if verdict.answer == admission.DENIED or person is None:
             return refuse(side, "denied")
         if verdict.answer == admission.CODE:
@@ -428,9 +430,9 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         if limited and second_factor is None:
             log.warning("Password sign-in refused for %s: no second factor", person.account)
             return refuse(side, "mfa")
-        token, session = await open_session(request, person, "password and second factor" if who.second_factor else
+        token, session = await open_session(request, person, "passkey" if who.passkey else "password and second factor" if who.second_factor else
                                             "password, must turn on a second factor" if limited else "password",
-                                            password=True, limited=limited, code=who.second_factor, kept=who.keep)
+                                            password=True, limited=limited, code=who.second_factor or who.passkey, kept=who.keep)
         response = back(safe_next(next_path))
         set_session_cookie(response, token, session.kept)
         return response
@@ -501,9 +503,10 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
 
     async def signin_info(request: Request) -> Response:
         """For the sign-in page, which is at Authelia's address: where the dashboard is, and for how many days it can
-        offer to stay signed in (0: not at all)."""
+        offer to stay signed in (0: not at all). passkeys: whether anyone can have one."""
         side, _ = password_side(request)
-        return JSONResponse({"dashboard": side.dashboard_url, "keepDays": settings.keep_days}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"dashboard": side.dashboard_url, "keepDays": settings.keep_days, "passkeys": second_factor is not None},
+                            headers={"Cache-Control": "no-store"})
 
     async def stay_signed_in(request: Request) -> Response:
         """The sign-in page's checkbox (ADR 0039), for the sign-in Authelia is about to send back here. Without a state there's
@@ -551,6 +554,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
     def new_password(session: WebSession) -> None:
         """This device stays, though the password isn't the one it signed in with any more."""
         db.new_password(session.device)
+        db.remove_passkeys(session.account)
         try:
             devices.check(session.account)
         except DirectoryError as e:    # the next look brings its date
@@ -599,12 +603,17 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
     # --- One's own account (ADR 0026) ------------------------------------------------------
 
     async def own_account(request: Request, session: WebSession) -> Response:
-        return JSONResponse({"password": passwords is not None, "secondFactor": None if second_factor is None else
-                             await run_in_threadpool(db.second_factor, session.account)})
+        return JSONResponse(await run_in_threadpool(account_state, session))
+
+    def account_state(session: WebSession) -> dict[str, Any]:
+        on = second_factor is not None
+        return {"password": passwords is not None, "secondFactor": db.second_factor(session.account) if on else None,
+                "passkeys": [{"id": k.id, "name": k.name, "public": k.public, "createdAt": k.created_at}
+                             for k in db.passkeys(session.account)] if on else None}
 
     async def second_factor_step(request: Request, session: WebSession,
                                  step: Callable[[str, dict[str, Any]], Awaitable[Response]]) -> Response:
-        """What the three requests below have in common: `step` gets the password, and its failures become answers."""
+        """What the requests below have in common: `step` gets the password, and its failures become answers."""
         body = await _body(request) or {}
         password = body.get("password", "")
         if second_factor is None:
@@ -617,7 +626,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             return error("şifre yanlış", 403, code="wrong")
         except secondfactor.WrongCode:
             return error("kod yanlış ya da daha önce kullanıldı; yeni kodu bekleyin", 403, code="code")
-        except secondfactor.Unavailable as e:
+        except (secondfactor.Unavailable, DirectoryError) as e:
             log.error("Second factor for %s: %s", session.account, e)
             return error("şu an yapılamıyor; biraz sonra tekrar deneyin", 503, code="unavailable")
 
@@ -669,6 +678,96 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             return JSONResponse({"ok": True})
         return await second_factor_step(request, session, step)
 
+    # --- Passkeys (ADR 0039) -------------------------------------------------------------------
+
+    async def begin_passkey(request: Request, session: WebSession) -> Response:
+        """Where the browser goes on: the sign-in page, whose address the passkey will be for. It takes the code too from
+        whoever has one, or the password alone could make something that stands for both."""
+        async def step(password: str, body: dict[str, Any]) -> Response:
+            has_code = await run_in_threadpool(db.second_factor, session.account)
+            if has_code and not _is_code(body.get("code")):
+                raise secondfactor.WrongCode
+            if refusal := may_try(session):
+                return refusal
+            public, person = site_of(request).public, await run_in_threadpool(directory.lookup, session.account)
+            if person is None or not person.allowed:
+                return error("hesap bulunamadı", 403)
+            await run_in_threadpool(db.end_old_passkeys, session.account, person.password_set)
+            have = await run_in_threadpool(db.passkeys, session.account)
+            name = new_name(label(request.headers.get("user-agent")), {k.name for k in have})
+            ticket = await second_factor.begin_passkey(session.account, password, body["code"] if has_code else None,
+                                                       person.password_set, session.device, name, public, {k.kid for k in have if k.public == public})
+            limiter.right(session.account)
+            # After #: it isn't sent to a server, nor kept in one's log.
+            return JSONResponse({"url": f"{password_side(request)[0].oidc_issuer}/#anahtar={ticket}"})
+        return await second_factor_step(request, session, step)
+
+    async def make_passkey(request: Request) -> Response:
+        """For the sign-in page: whose passkey a ticket is for, and with `begin` what the browser needs to make it."""
+        body, new = await passkey_ticket(request)
+        if new is None:
+            return error("süre doldu; Hesabım sayfasından yeniden başlayın", 409, code="expired")
+        answer: dict[str, Any] = {"account": new.account}
+        if body.get("begin") is True:
+            try:
+                answer["options"] = await second_factor.passkey_options(new)
+            except secondfactor.Unavailable as e:
+                log.error("Passkey for %s: %s", new.account, e)
+                return error("şu an yapılamıyor; biraz sonra tekrar deneyin", 503, code="unavailable")
+        return JSONResponse(answer, headers={"Cache-Control": "no-store"})
+
+    async def finish_passkey(request: Request) -> Response:
+        body, new = await passkey_ticket(request)
+        if new is None or await run_in_threadpool(db.device, new.device) is None:    # signed out meanwhile
+            return error("süre doldu; Hesabım sayfasından yeniden başlayın", 409, code="expired")
+        if not isinstance(body.get("response"), dict):
+            return error("response gerekli", 400)
+        try:
+            kid = await second_factor.finish_passkey(body["ticket"], body["response"])
+        except secondfactor.Unavailable as e:
+            log.error("Passkey for %s: %s", new.account, e)
+            return error("şu an yapılamıyor; biraz sonra tekrar deneyin", 503, code="unavailable")
+        if kid is None:
+            return error("geçiş anahtarı eklenemedi", 400, code="refused")
+        try:
+            person = await run_in_threadpool(directory.lookup, new.account)
+        except DirectoryError as e:
+            log.error("Passkey for %s: %s", new.account, e)
+            return error("şu an yapılamıyor; biraz sonra tekrar deneyin", 503, code="unavailable")
+        # A password changed since the dialog has ended the sign-in that asked, noticed or not.
+        if person is None or not person.allowed or person.must_change or person.password_set != new.password_set:
+            return error("süre doldu; Hesabım sayfasından yeniden başlayın", 409, code="expired")
+
+        def store() -> None:
+            db.add_passkey(new.account, new.public, new.name, kid, person.password_set, now())
+            db.log_change(now(), new.account, "passkey added", new.name)
+        await run_in_threadpool(store)
+        return JSONResponse({"ok": True})
+
+    async def passkey_ticket(request: Request) -> tuple[dict[str, Any], secondfactor.NewPasskey | None]:
+        body = await _body(request) or {}
+        ticket = body.get("ticket")
+        if second_factor is None or request.headers.get(WRITE_HEADER) != "1" or not isinstance(ticket, str):
+            return body, None
+        return body, second_factor.new_passkey(ticket)
+
+    async def remove_passkey(request: Request, session: WebSession) -> Response:
+        async def step(password: str, body: dict[str, Any]) -> Response:
+            key = next((k for k in await run_in_threadpool(db.passkeys, session.account) if k.id == request.path_params["id"]), None)
+            if key is None:
+                return error("böyle bir geçiş anahtarı yok", 404)
+            if refusal := may_try(session):
+                return refusal
+            await second_factor.remove_passkey(session.account, password, key.public, key.kid)
+            limiter.right(session.account)
+
+            def forget() -> dict[str, Any]:
+                db.remove_passkeys(session.account, key.id)
+                changed(session, "passkey removed", key.name)
+                return account_state(session)
+            return JSONResponse(await run_in_threadpool(forget))
+        return await second_factor_step(request, session, step)
+
     # --- What else takes a shell on the server (ADR 0026) ------------------------------------
 
     async def master_accounts(request: Request, session: WebSession) -> Response:
@@ -678,15 +777,16 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
             return error(str(e), 503)
 
         def collect() -> list[dict[str, Any]]:
-            factors, open_now = {a.lower() for a in db.second_factors()}, db.web_sessions(now())
+            factors, open_now, keys = {a.lower() for a in db.second_factors()}, db.web_sessions(now()), db.passkey_accounts()
             return [{"account": p.account, "name": p.name, "role": p.role, "accounts": p.accounts,
-                     "secondFactor": p.account.lower() in factors, "sessions": open_now.get(p.account.lower(), 0)}
+                     "secondFactor": p.account.lower() in factors, "passkey": p.account.lower() in keys, "sessions": open_now.get(p.account.lower(), 0)}
                     for p in people]
         return JSONResponse({"accounts": await run_in_threadpool(collect), "secondFactorFor": settings.oidc_mfa})
 
     async def take_off_second_factor(request: Request, session: WebSession) -> Response:
-        """For a lost phone. It takes the admin's own password, so that a page left open isn't enough. Authelia keeps the
-        old secret, which nothing asks for any more; turning it on again replaces it."""
+        """For a lost phone: the code and the passkeys. It takes the admin's own password, so that a page left open isn't
+        enough. Authelia keeps the old secret, which nothing asks for any more; turning it on again replaces it. It keeps the
+        passkeys too, which count no more (admission.judge); adding one again clears them there."""
         account = request.path_params["account"]
         password = (await _body(request) or {}).get("password")
         if account.lower() == session.account.lower():
@@ -707,7 +807,7 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         limiter.right(session.account)
 
         def take_off() -> bool:
-            if not db.second_factor(account):
+            if not db.remove_passkeys(account) and not db.second_factor(account):
                 return False
             db.set_second_factor(account, False)
             db.end_devices(account)
@@ -1747,6 +1847,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route(f"{p}/account/devices", guard(list_devices, lab=False), methods=["GET"]),
         Route(f"{p}/account/devices", guard(remove_devices, write=True, lab=False), methods=["DELETE"]),
         Route(f"{p}/account/devices/{{id}}", guard(remove_device, write=True, lab=False), methods=["DELETE"]),
+        Route(f"{p}/account/passkeys", guard(begin_passkey, write=True, lab=False), methods=["POST"]),
+        Route(f"{p}/account/passkeys/{{id:int}}", guard(remove_passkey, write=True, lab=False), methods=["DELETE"]),
         Route(f"{p}/account/second-factor", guard(begin_second_factor, write=True, lab=False, limited=True), methods=["POST"]),
         Route(f"{p}/account/second-factor", guard(confirm_second_factor, write=True, lab=False, limited=True), methods=["PUT"]),
         Route(f"{p}/account/second-factor", guard(remove_second_factor, write=True, lab=False), methods=["DELETE"]),
@@ -1761,6 +1863,8 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         # The only two the proxy in front of Authelia passes on (deploy/web/nginx.conf).
         Route("/api/signin/info", signin_info, methods=["GET"]),
         Route("/api/signin/keep", stay_signed_in, methods=["POST"]),
+        Route("/api/signin/passkey", make_passkey, methods=["POST"]),
+        Route("/api/signin/passkey", finish_passkey, methods=["PUT"]),
         Route("/api/signin/password", temporary_password, methods=["POST"]),
         Route(f"{p}/teacher-app", guard(teacher_app, lab=False), methods=["GET"]),
         Route(f"{p}/pcs", guard(list_pcs), methods=["GET"]),
@@ -1827,6 +1931,11 @@ def routes(settings: Settings, db: Database, authenticator: Authenticator, direc
         Route("/api/accounts/{path:path}", guard(proxy, lab=False), methods=["GET"]),
         Route("/api/accounts/{path:path}", guard(change_accounts, lab=False, write=True), methods=["POST", "PATCH", "PUT", "DELETE"]),
     ], jobs
+
+
+def new_name(name: str, taken: set[str]) -> str:
+    """The name, or with the next number: Authelia wants them different."""
+    return next(n for i in itertools.count(1) if (n := name if i == 1 else f"{name} {i}") not in taken)
 
 
 def _is_code(code: object) -> bool:

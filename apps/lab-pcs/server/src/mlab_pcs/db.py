@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 24
+SCHEMA_VERSION = 25
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -380,6 +380,18 @@ CREATE TABLE web_session (                    -- a device's cookie for one site:
 );
 CREATE INDEX web_session_device ON web_session (device)
 """,
+    24: """
+CREATE TABLE passkey (                        -- passkeys that count (ADR 0039): Authelia has the keys and checks them, but only this says whose are still wanted
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    account    TEXT NOT NULL COLLATE NOCASE,
+    public     INTEGER NOT NULL,              -- 1: for the sign-in page's public address, 0: for the one inside. Browsers keep them apart
+    name       TEXT NOT NULL,                 -- the browser and system it was made in
+    kid        TEXT NOT NULL,                 -- its ID, by which Authelia's list is compared with this one
+    password_set TEXT NOT NULL,               -- AD's pwdLastSet then: another password ends it, as it ends the sign-ins
+    created_at TEXT NOT NULL
+);
+CREATE INDEX passkey_account ON passkey (account)
+""",
 }
 
 
@@ -528,6 +540,17 @@ class Device:
     code_at: str | None
     password_set: str
     checked_at: str
+
+
+@dataclass(frozen=True)
+class Passkey:
+    id: int
+    account: str
+    public: bool
+    name: str
+    kid: str
+    password_set: str
+    created_at: str
 
 
 @dataclass(frozen=True)
@@ -942,6 +965,8 @@ class Database:
                 conn.execute("UPDATE change SET by = ? WHERE by = ? COLLATE NOCASE AND at <= ?", (new_username, username, iso(at)))
             # In connected apps and on the start page (ADR 0038): under the new name they sign in again.
             conn.execute("DELETE FROM device WHERE account = ? AND created_at <= ?", (username, iso(at)))
+            # Authelia knows them by the old name, which may be someone else's by the time one is used.
+            conn.execute("DELETE FROM passkey WHERE account = ? AND created_at <= ?", (username, iso(at)))
         return True
 
     def changed_accounts(self) -> list[str]:
@@ -1299,6 +1324,31 @@ class Database:
         """A second factor was given in this sign-in, or turned on in it."""
         with self.connect() as conn:
             conn.execute("UPDATE device SET limited = 0, code_at = ? WHERE id = ?", (iso(now), device))
+
+    def passkeys(self, account: str, public: bool | None = None) -> list[Passkey]:
+        with self.connect() as conn:
+            return [Passkey(**{**dict(row), "public": bool(row["public"])}) for row in conn.execute(
+                "SELECT * FROM passkey WHERE account = ?1 AND (?2 IS NULL OR public = ?2) ORDER BY id", (account, public))]
+
+    def add_passkey(self, account: str, public: bool, name: str, kid: str, password_set: str, now: datetime) -> None:
+        with self.connect() as conn:
+            conn.execute("INSERT INTO passkey (account, public, name, kid, password_set, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                         (account, int(public), name, kid, password_set, iso(now)))
+
+    def end_old_passkeys(self, account: str, password_set: str) -> None:
+        """Those from before the password they have now: whoever knew the last one may have made them."""
+        with self.connect() as conn:
+            conn.execute("DELETE FROM passkey WHERE account = ?1 AND ?2 != '' AND password_set NOT IN ('', ?2)", (account, password_set))
+
+    def remove_passkeys(self, account: str, passkey: int | None = None) -> int:
+        """One, or all. What's left of them in Authelia lets nobody in any more."""
+        with self.connect() as conn:
+            return conn.execute("DELETE FROM passkey WHERE account = ?1 AND (?2 IS NULL OR id = ?2)", (account, passkey)).rowcount
+
+    def passkey_accounts(self) -> set[str]:
+        """Who has one; in lower case."""
+        with self.connect() as conn:
+            return {account for account, in conn.execute("SELECT DISTINCT LOWER(account) FROM passkey")}
 
     def new_password(self, device: str) -> None:
         """Its owner changed the password there. AD's new date isn't known yet: the next look at AD brings it."""

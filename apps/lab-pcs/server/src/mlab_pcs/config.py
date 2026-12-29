@@ -225,6 +225,7 @@ class Settings:
     public_issuer: str = ""
     connected: tuple[ConnectedApp, ...] = ()   # other apps behind this server's sign-in (ADR 0028)
     home_url: str = ""   # the start page's public address (ADR 0037); empty: there's no start page
+    public: bool = False         # these are for a public address (public_side)
     oidc_via: str = ""   # set by public_side(): where this server reaches that Authelia itself
     # Files admins share from the dashboard (ADR 0025): the folder, the public address of links that need no
     # sign-in, and how much all files may take.
@@ -352,7 +353,7 @@ class Settings:
     def public_side(self) -> Settings:
         """These settings as they apply to someone at the public address (ADR 0022): Authelia's
         public address, and a client of its own there."""
-        return replace(self, dashboard_url=self.public_url, oidc_issuer=self.public_issuer, oidc_via=self.oidc_issuer,
+        return replace(self, dashboard_url=self.public_url, oidc_issuer=self.public_issuer, oidc_via=self.oidc_issuer, public=True,
                        oidc_client_id=f"{self.oidc_client_id}-public")
 
     def home_side(self) -> Settings:

@@ -9,7 +9,7 @@ export interface Flow {
   flowID?: string
 }
 
-export type Problem = "wrong" | "blocked" | "staff" | "busy" | "unavailable"
+export type Problem = "wrong" | "blocked" | "staff" | "busy" | "unavailable" | "passkey" | "expired"
 
 export class SignInError extends Error {
   constructor(readonly problem: Problem) {
@@ -17,10 +17,10 @@ export class SignInError extends Error {
   }
 }
 
-async function request(path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
+async function request(path: string, body?: unknown, headers: Record<string, string> = {}, method = "POST"): Promise<Response> {
   try {
     return await fetch(path, {
-      method: body === undefined ? "GET" : "POST",
+      method: body === undefined ? "GET" : method,
       body: body === undefined ? undefined : JSON.stringify(body),
       headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...headers },
       credentials: "same-origin",
@@ -94,12 +94,53 @@ export async function temporaryPassword(username: string, password: string, next
   return { ok: false, code: answer?.code ?? "unavailable", message: answer?.error ?? "" }
 }
 
-/** Where the dashboard is, and for how many days a device can stay signed in (0: not offered). */
-export async function info(): Promise<{ dashboard: string; keepDays: number }> {
+/** Whether this browser can use passkeys here: not over plain HTTP, nor in old ones. */
+export const passkeysWork = () => typeof window.PublicKeyCredential?.parseRequestOptionsFromJSON === "function"
+
+/**
+ * Signs in with a passkey (ADR 0039): Authelia makes the challenge and checks the answer, the browser does the rest.
+ * Browsers don't say whether the person stopped it or it failed: either way it's "passkey".
+ */
+export async function sendPasskey(flow: Flow): Promise<string | null> {
+  const { ok, data } = await authelia<{ publicKey: PublicKeyCredentialRequestOptionsJSON }>("/api/firstfactor/passkey")
+  if (!ok || !data) throw new SignInError("unavailable")
+  const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(data.publicKey)
+  const key = (await navigator.credentials.get({ publicKey }).catch(() => null)) as PublicKeyCredential | null
+  if (!key) throw new SignInError("passkey")
+  const answer = await authelia<{ redirect?: string }>("/api/firstfactor/passkey", {
+    response: key.toJSON(),
+    keepMeLoggedIn: false,
+    ...flow,
+  })
+  if (!answer.ok) throw new SignInError("passkey")
+  return answer.data?.redirect ?? null
+}
+
+async function ticketed<T>(body: Record<string, unknown>, method?: string): Promise<T> {
+  const res = await request("/api/signin/passkey", body, { "X-MLab-Dashboard": "1" }, method)
+  if (res.status === 409) throw new SignInError("expired")
+  if (!res.ok) throw new SignInError(res.status === 400 ? "passkey" : "unavailable")
+  return res.json()
+}
+
+/** Whose passkey a ticket from "Hesabım" is for. */
+export const passkeyOwner = async (ticket: string) => (await ticketed<{ account: string }>({ ticket })).account
+
+/** Makes it, for this address. The ticket works once. */
+export async function addPasskey(ticket: string): Promise<void> {
+  const { options } = await ticketed<{ options: PublicKeyCredentialCreationOptionsJSON }>({ ticket, begin: true })
+  const publicKey = PublicKeyCredential.parseCreationOptionsFromJSON(options)
+  const key = (await navigator.credentials.create({ publicKey }).catch(() => null)) as PublicKeyCredential | null
+  if (!key) throw new SignInError("passkey")
+  await ticketed({ ticket, response: key.toJSON() }, "PUT")
+}
+
+/** Where the dashboard is, for how many days a device can stay signed in (0: not offered), and whether passkeys are set up. */
+export async function info(): Promise<{ dashboard: string; keepDays: number; passkeys: boolean }> {
   const res = await request("/api/signin/info")
   const answer = await res.json().catch(() => null)
   if (!res.ok || typeof answer?.dashboard !== "string") throw new SignInError("unavailable")
-  return { dashboard: answer.dashboard, keepDays: Number(answer.keepDays) || 0 }
+  return { dashboard: answer.dashboard, keepDays: Number(answer.keepDays) || 0, passkeys: answer.passkeys === true }
 }
 
 /**

@@ -130,7 +130,7 @@ export function useRequest() {
   return { busy, error, run }
 }
 
-function Form(props: {
+export function Form(props: {
   title: string
   action: string
   busy: boolean

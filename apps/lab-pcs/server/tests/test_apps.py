@@ -245,7 +245,7 @@ def test_version_1_database_is_upgraded(tmp_path: Path) -> None:
     conn.execute("DROP TABLE wallpaper")
     conn.execute("DROP TABLE pin")               # schema 22 (ADR 0037)
     conn.execute("DROP TABLE remote_command")
-    for table in ("setting", "room_teacher", "web_session", "device", "change", "program", "message"):
+    for table in ("setting", "room_teacher", "web_session", "device", "passkey", "change", "program", "message"):
         conn.execute(f"DROP TABLE {table}")
     conn.execute("ALTER TABLE room DROP COLUMN veyon_key")
     before_updates(conn)
@@ -338,6 +338,7 @@ def test_a_failed_migration_leaves_nothing_behind(tmp_path: Path, monkeypatch: p
     conn.execute("DROP TABLE room_teacher")
     conn.execute("DROP TABLE web_session")
     conn.execute("DROP TABLE device")
+    conn.execute("DROP TABLE passkey")
     conn.execute("DROP TABLE change")
     conn.execute("ALTER TABLE room DROP COLUMN veyon_key")
     conn.execute("DROP TABLE program")

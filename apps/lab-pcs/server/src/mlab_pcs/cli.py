@@ -277,6 +277,7 @@ def cmd_second_factor(args: argparse.Namespace, settings: Settings, db: Database
                 print(f"{account}: asked for a code from now on")
         else:
             was = db.second_factor(account)
+            was = bool(db.remove_passkeys(account)) or was
             db.set_second_factor(account, False)
             if was:
                 _changed(db, "second factor taken off", account)

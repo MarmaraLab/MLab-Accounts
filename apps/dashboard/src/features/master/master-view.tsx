@@ -72,7 +72,10 @@ export function MasterView() {
                       </div>
                     </TableCell>
                     <TableCell>
-                      <Badge variant={a.secondFactor ? "default" : "secondary"}>{a.secondFactor ? "Açık" : "Kapalı"}</Badge>
+                      <div className="flex flex-wrap gap-1">
+                        <Badge variant={a.secondFactor ? "default" : "secondary"}>{a.secondFactor ? "Açık" : "Kapalı"}</Badge>
+                        {a.passkey && <Badge variant="outline">Geçiş anahtarı</Badge>}
+                      </div>
                     </TableCell>
                     <TableCell className="tabular-nums">{a.sessions}</TableCell>
                     <TableCell>
@@ -81,7 +84,7 @@ export function MasterView() {
                           <EllipsisIcon />
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end" className="min-w-52">
-                          <DropdownMenuItem disabled={self || !a.secondFactor} onClick={() => setTaking(a)}>
+                          <DropdownMenuItem disabled={self || !(a.secondFactor || a.passkey)} onClick={() => setTaking(a)}>
                             <ShieldOffIcon /> Doğrulama kodunu kapat
                           </DropdownMenuItem>
                           <DropdownMenuItem disabled={a.sessions <= (self ? 1 : 0)} onClick={() => setEnding(a)}>
@@ -159,7 +162,7 @@ function TakeOff({ member, onClose, onDone }: { member: MasterAccount; onClose: 
       <DialogHeader>
         <DialogTitle>{member.name} için doğrulama kodunu kapat</DialogTitle>
       </DialogHeader>
-      <p className="text-muted-foreground text-sm">Yalnızca şifresiyle girebilir. Kendisinin istediğinden emin olun.</p>
+      <p className="text-muted-foreground text-sm">Geçiş anahtarları da silinir; yalnızca şifresiyle girebilir. Kendisinin istediğinden emin olun.</p>
       <div className="grid gap-2">
         <Label htmlFor="master-password">Kendi şifreniz</Label>
         <PasswordInput

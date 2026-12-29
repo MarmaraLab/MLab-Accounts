@@ -57,6 +57,8 @@ class Flow:
 class SignedIn:
     username: str
     second_factor: bool   # Authelia says the user gave a second factor ("mfa" in amr)
+    passkey: bool = False   # a passkey, instead of the password (ADR 0039)
+    verified: bool = False  # which asked for their finger, face or PIN
     keep: bool = False    # they asked to stay signed in on this device
 
 
@@ -131,8 +133,9 @@ class Oidc:
         username = info.get("preferred_username")
         if not isinstance(username, str) or not username:
             raise OidcError("userinfo has no preferred_username")
-        amr = claims.get("amr") or []
-        return SignedIn(username, isinstance(amr, list) and "mfa" in amr, flow.keep), flow.next
+        # RFC 8176: pop is a key, pin what Authelia writes when the device checked who holds it.
+        amr = claims.get("amr") if isinstance(claims.get("amr"), list) else []
+        return SignedIn(username, "mfa" in amr, "pop" in amr and "pwd" not in amr, "pin" in amr, flow.keep), flow.next
 
     async def _check(self, id_token: str, about: dict[str, Any], nonce: str) -> dict[str, Any]:
         registry = jwt.JWTClaimsRegistry(

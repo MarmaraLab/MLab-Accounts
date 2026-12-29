@@ -50,6 +50,7 @@ export interface MasterAccount {
   role: Role | null
   accounts: boolean
   secondFactor: boolean
+  passkey: boolean
   /** The devices they're signed in on. */
   sessions: number
 }
@@ -74,6 +75,18 @@ export interface OwnAccount {
   password: boolean
   /** Whether a password sign-in needs a code; null when the server has no password sign-in. */
   secondFactor: boolean | null
+  /** null: as above. */
+  passkeys: Passkey[] | null
+}
+
+/** A passkey, instead of the password and the code (ADR 0039). */
+export interface Passkey {
+  id: number
+  /** The browser and system it was made in. */
+  name: string
+  /** It works at the sign-in page's public address; else at the one inside the school. */
+  public: boolean
+  createdAt: string
 }
 
 /** A browser one is signed in in (ADR 0039). */

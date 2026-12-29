@@ -29,6 +29,7 @@ ACCOUNT = re.compile(r"^[^\"/\\\[\]:;|=,+*?<>@\s]{1,64}$")
 
 IN = "in"
 MUST_ADD = "must-add"          # in, but only to turn a second factor on
+PASSKEY = "passkey"            # came with a passkey that isn't theirs any more, or that asked for no proof
 CODE = "code"                  # has a second factor and didn't use it
 DENIED = "denied"
 FAILED = "failed"
@@ -92,11 +93,23 @@ async def judge(who: SignedIn, side: Settings, db: Database, directory: Director
     except DirectoryError as e:
         log.error("Password sign-in for %s: %s", who.username, e)
         return Verdict(UNAVAILABLE)
+    if person is not None and person.must_change:
+        # Authelia lets nobody in with a temporary password, but it may know them from before it was set.
+        log.info("Password sign-in refused for %s: a temporary password", who.username)
+        return Verdict(DENIED)
+    if person is not None:
+        await run_in_threadpool(db.end_old_passkeys, person.account, person.password_set)
+    if who.passkey and (person is None or not who.verified or not await run_in_threadpool(db.passkeys, person.account, side.public)):
+        # Authelia can't tell which ones were taken away without their owner's password: only the list here counts.
+        log.info("Passkey sign-in refused for %s", who.username)
+        return Verdict(PASSKEY)
     if students and (student := as_student(person)):
         return Verdict(IN, student)   # second factors are staff's: a student has no page to turn one on
     if person is None or not person.allowed:
         log.info("Password sign-in refused for %s: not a teacher or admin", who.username)
         return Verdict(DENIED)
+    if who.passkey:
+        return Verdict(IN, person)      # something they have, and their finger, face or PIN: both factors
     if who.second_factor:
         await run_in_threadpool(db.found_second_factor, person.account)
     elif await run_in_threadpool(db.second_factor, person.account):

@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Devices } from "@/features/account/devices"
+import { Passkeys } from "@/features/account/passkeys"
 import { SecondFactorDialog } from "@/features/account/second-factor"
 import { squarePhoto } from "@/features/account/photo"
 
@@ -60,6 +61,7 @@ export function AccountView() {
           </>
         )}
       </div>
+      {data?.passkeys && <Passkeys passkeys={data.passkeys} code={!!data.secondFactor} />}
       <Devices />
       <OwnPasswordDialog open={open === "password"} onClose={() => setOpen(null)} />
       <SecondFactorDialog

@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, type FormEvent } from "react"
+import { useSWRConfig } from "swr"
 import { toast } from "sonner"
 
 import { send } from "@/lib/api"
@@ -28,6 +29,7 @@ const FIELDS = [
 ] as const
 
 function OwnPasswordForm({ onClose }: { onClose: () => void }) {
+  const { mutate } = useSWRConfig()
   const [values, setValues] = useState({ password: "", next: "", again: "" })
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -40,6 +42,7 @@ function OwnPasswordForm({ onClose }: { onClose: () => void }) {
     try {
       await send("POST", "/password", { password: values.password, new: values.next })
       toast.success("Şifreniz değişti")
+      for (const key of ["/account", "/account/devices"]) void mutate(key) // the others end with the old one
       onClose()
     } catch (e) {
       const text = e instanceof Error ? e.message : "bir sorun oluştu"

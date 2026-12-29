@@ -135,7 +135,7 @@ def test_only_staff_from_outside(app, domain) -> None:
     assert replace(outside, "25-1409", "yanlis").json()["code"] == "wrong"
     assert domain.now["25-1409"] == "slip-1234"
     assert replace(outside, "ogretmen1", "gecici-1234").status_code == 200
-    assert outside.get("/api/signin/info").json() == {"dashboard": "https://panel.example.org", "keepDays": 30}
+    assert outside.get("/api/signin/info").json() == {"dashboard": "https://panel.example.org", "keepDays": 30, "passkeys": False}
 
 
 def test_another_site_cant_send_it(app) -> None:

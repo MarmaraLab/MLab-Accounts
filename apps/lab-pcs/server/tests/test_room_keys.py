@@ -122,6 +122,7 @@ def test_schema_7_rooms_get_keys(settings: Settings, keyed: Settings, auth) -> N
         conn.execute("ALTER TABLE change DROP COLUMN message")
         before_updates(conn)
         conn.execute("DROP TABLE device")            # schema 24 (ADR 0039)
+        conn.execute("DROP TABLE passkey")           # schema 25
         conn.execute("DROP TABLE web_session")       # as it was: later columns, and a rebuild in schema 23 (ADR 0038)
         conn.execute("CREATE TABLE web_session (id_hash TEXT PRIMARY KEY, account TEXT NOT NULL, name TEXT NOT NULL, role TEXT "
                      "CHECK (role IN ('admin', 'teacher')), accounts INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, "

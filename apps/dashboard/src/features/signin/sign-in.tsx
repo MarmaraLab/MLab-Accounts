@@ -2,14 +2,19 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 import Image from "next/image"
+import { KeyRoundIcon } from "lucide-react"
 
 import {
+  addPasskey,
   dashboardStart,
   factors,
   info,
   leave,
   level,
+  passkeyOwner,
+  passkeysWork,
   sendCode,
+  sendPasskey,
   sendPassword,
   SignInError,
   stay,
@@ -26,7 +31,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
 
-type Step = "loading" | "password" | "code" | "new" | "none" | "down"
+type Step = "loading" | "password" | "code" | "new" | "none" | "down" | "add"
 
 const PROBLEMS: Record<Problem, string> = {
   wrong: "Kullanıcı adı veya şifre yanlış.",
@@ -34,6 +39,8 @@ const PROBLEMS: Record<Problem, string> = {
   staff: "Okul dışından yalnızca öğretmenler ve yöneticiler girebilir.",
   busy: "Çok fazla deneme. Biraz sonra tekrar deneyin.",
   unavailable: "Şu an giriş yapılamıyor. Biraz sonra tekrar deneyin.",
+  passkey: "Geçiş anahtarı kullanılamadı.",
+  expired: "Süre doldu. Hesabım sayfasından yeniden başlayın.",
 }
 
 const TITLES: Record<Exclude<Step, "loading">, string> = {
@@ -42,6 +49,7 @@ const TITLES: Record<Exclude<Step, "loading">, string> = {
   new: "Yeni şifre belirleyin",
   none: "Doğrulama kodu gerekli",
   down: "Şu an giriş yapılamıyor",
+  add: "Geçiş anahtarı ekle",
 }
 
 const go = (address: string) => window.location.assign(address)
@@ -73,15 +81,16 @@ export function SignIn() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [keep, setKeep] = useState(false)
-  const [offered, setOffered] = useState(false)
+  const [offered, setOffered] = useState({ keep: false, passkey: false })
+  const [ticket, setTicket] = useState("")
 
   /**
    * After a right password or code: on to the app, or to the dashboard if no app asked. The dashboard knows who
    * needs a code, not Authelia, and sends them back here with ?kod=1 for it (ADR 0026).
    */
-  const next = useCallback(async (redirect: string | null, waiting: Flow, keep: boolean) => {
+  const next = useCallback(async (redirect: string | null, waiting: Flow, keep: boolean, passkey = false) => {
     const query = new URLSearchParams(window.location.search)
-    if ((await level()) === 1 && (query.has("kod") || (!redirect && waiting.flow))) {
+    if (!passkey && (await level()) === 1 && (query.has("kod") || (!redirect && waiting.flow))) {
       const has = await factors()
       if (has.code) return setStep("code")
       if (has.key) return autheliaPage("/2fa/webauthn")
@@ -96,15 +105,29 @@ export function SignIn() {
     // The dashboard serves this file too, at /giris/, where there's no Authelia behind it.
     if (window.location.pathname !== "/") return window.location.replace("/")
     const query = new URLSearchParams(window.location.search)
+    // From "Hesabım", to make a passkey: it belongs to the address of the page it's made on, which is this one.
+    const adding = new URLSearchParams(window.location.hash.slice(1)).get("anahtar")
+    if (adding) {
+      window.history.replaceState(null, "", window.location.pathname)
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setTicket(adding)
+      passkeyOwner(adding)
+        .then(setUsername, (e) => setError(PROBLEMS[problemOf(e)]))
+        .finally(() => setStep("add"))
+      return
+    }
     // Only an app's ordinary sign-in is handled here.
     if (["subflow", "user_code", "rd"].some((name) => query.has(name))) return autheliaPage()
     const waiting = flowOf(query)
     void (async () => {
       try {
         // Without the PC server the password still works, for the apps that ask Authelia by themselves.
-        const [now, days] = await Promise.all([level(), info().then((i) => i.keepDays, () => 0)])
+        const [now, { keepDays, passkeys }] = await Promise.all([
+          level(),
+          info().catch(() => ({ keepDays: 0, passkeys: false })),
+        ])
         setFlow(waiting)
-        setOffered(days > 0)
+        setOffered({ keep: keepDays > 0, passkey: passkeys && passkeysWork() })
         setKeep(query.has("k"))
         if (now === 0) setStep("password")
         else await next(null, waiting, query.has("k"))
@@ -143,6 +166,20 @@ export function SignIn() {
       return false
     })
   }
+
+  const signInWithKey = () =>
+    run(async () => {
+      await next(await sendPasskey(flow), flow, keep, true)
+      return false
+    })
+
+  const toAccount = async () => go(`${(await info()).dashboard}/account/`)
+
+  const makePasskey = () =>
+    run(async () => {
+      await addPasskey(ticket)
+      await toAccount()
+    })
 
   const saveNew = (value: string) =>
     run(async () => {
@@ -230,7 +267,7 @@ export function SignIn() {
                   onChange={(e) => setPassword(e.target.value)}
                 />
               </div>
-              {offered && (
+              {offered.keep && (
                 <Label className="font-normal">
                   <Checkbox checked={keep} onCheckedChange={(on) => setKeep(on === true)} />
                   Bu cihazda oturumum açık kalsın
@@ -238,6 +275,11 @@ export function SignIn() {
               )}
               <Problem text={error} />
               <Submit busy={busy}>Giriş yap</Submit>
+              {offered.passkey && (
+                <Button type="button" variant="outline" disabled={busy} onClick={() => void signInWithKey()}>
+                  <KeyRoundIcon /> Geçiş anahtarıyla gir
+                </Button>
+              )}
             </form>
           )}
           {step === "code" && <CodeForm busy={busy} error={error} onCode={checkCode} />}
@@ -246,6 +288,20 @@ export function SignIn() {
             <>
               <p className="text-muted-foreground">Bu hesapta kayıtlı uygulama yok. Bir yöneticiye başvurun.</p>
               <Problem text={error} />
+            </>
+          )}
+          {step === "add" && (
+            <>
+              {username && <p className="font-mono">{username}</p>}
+              <Problem text={error} />
+              {username && (
+                <Button disabled={busy || !passkeysWork()} onClick={() => void makePasskey()}>
+                  {busy ? <Spinner /> : <KeyRoundIcon />} Ekle
+                </Button>
+              )}
+              <Button variant="ghost" disabled={busy} onClick={() => void run(toAccount)}>
+                {username ? "Vazgeç" : "Hesabım"}
+              </Button>
             </>
           )}
           {step === "down" && <Button onClick={() => window.location.reload()}>Tekrar dene</Button>}

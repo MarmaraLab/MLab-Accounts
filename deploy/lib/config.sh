@@ -233,6 +233,17 @@ session:
 totp:
   issuer: 'MLab'
 
+webauthn:
+  # Passkeys instead of the password (ADR 0039). To Authelia one is a single factor; the PC server counts one that asked for a
+  # finger, face or PIN as both, and only those made in its dashboard.
+  enable_passkey_login: true
+  display_name: 'MLab'
+  attestation_conveyance_preference: 'none'
+  timeout: '2 minutes'
+  selection_criteria:
+    discoverability: 'required'
+    user_verification: 'required'
+
 regulation:
   max_retries: 5
   find_time: '2m'
